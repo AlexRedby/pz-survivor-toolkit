@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Align sustained-speed sections from two menu Host captures. No game launch or report changes."""
+"""Inspect one menu Host drive or align two drives without launching the game or modifying reports."""
 import argparse
 import csv
 import json
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
-from queue_checks.adapters import host_motion as motion
+from queue_checks.adapters import host_motion as motion, host_pacing
 
 MAX_MEAN_DELTA_KMH = 5
 
@@ -19,8 +19,13 @@ class Capture:
     source: str
 
 
-def _reconstruct(root, evidence):
-    """Older reports did not store sectors. Check the original swap summary before exploring raw data."""
+def _timings(root):
+    with (root / 'client1/host-drive-client.csv').open(newline='') as stream:
+        return list(csv.DictReader(stream))
+
+
+def _reconstruct(root, evidence, rows=None):
+    """Check original report clocks and timings before using raw data, including older drives."""
     log = (root / 'client1-launch.log').read_text(errors='replace')
     starts = re.findall(r'\[HOST_DRIVE\] BEGIN side=client vehicle=(-?\d+) driver=(-?\d+) x=\S+ y=(\S+)', log)
     if len(starts) != 1:
@@ -33,10 +38,10 @@ def _reconstruct(root, evidence):
     recorded = evidence['timing']['client']
     if [list(a) for a in motion.clock_anchors(log, 'client')] != recorded['clock_anchors']:
         raise ValueError('Client log clocks differ from the original capture')
-    with (root / 'client1/host-drive-client.csv').open(newline='') as stream:
-        rows = list(csv.DictReader(stream))
+    if rows is None:
+        rows = _timings(root)
     started, ended = motion.phase_bounds(log, rows)
-    # This legacy fixture recorded a single tick pose in the enclosing frameStep.
+    # The fixture records a single tick pose in the enclosing frameStep.
     # A swap distribution alone cannot identify the original speed samples.
     ticks, games = ([r for r in rows if r['phase'] == '2' and r['channel'] == channel]
                     for channel in ('tick', 'game'))
@@ -64,7 +69,7 @@ def _reconstruct(root, evidence):
     return result['sectors']
 
 
-def capture(root):
+def _verified(root):
     r = json.loads((root / 'report.json').read_text())
     sel, data = r['selection'], r['functional']
     if (sel['cases'] != ['driving-muldraugh'] or not sel['options'].get('world_template')
@@ -81,10 +86,41 @@ def capture(root):
                 r['window_size'].get('geometry'), sel['mods'], sel['options'].get('animal_encounters', False))
     if e['motion'].get('sustained_kmh', motion.FAST_KMH) != motion.FAST_KMH:
         raise ValueError('Different sustained speed threshold')
+    return identity, e
+
+
+def capture(root):
+    identity, e = _verified(root)
     sectors = e['motion'].get('sectors')
     if sectors is None:
         return Capture(identity, _reconstruct(root, e), 'exploratory reconstruction from original logs and CSV')
     return Capture(identity, sectors, 'reported')
+
+
+def diagnose(root):
+    """Replay the actual intervals. A legacy top ten alone cannot recover the sustained peaks."""
+    _, evidence = _verified(root)
+    rows = _timings(root)
+    sectors = _reconstruct(root, evidence, rows)
+    saved = evidence['motion'].get('sectors')
+    if saved is not None and saved != sectors:
+        raise ValueError('Sustained sectors differ from the original capture')
+    client = evidence['timing']['client']
+    pacing = host_pacing.summarize(rows, sectors)
+    windows = pacing['slowest_sustained']
+    with (root / 'client1/host-stages-client.csv').open(newline='') as stream:
+        count = sum(1 for _ in host_pacing.timed_stages(csv.DictReader(stream), windows))
+    if count != client['stage_rows']:
+        raise ValueError('Stage count differs from the original capture')
+    original = client['swap_pacing']
+    if 'slowest_sustained' in original and windows != original['slowest_sustained']:
+        raise ValueError('Sustained peaks differ from the original capture')
+    return dict(source='exploratory reconstruction' if saved is None else 'replayed from recorded sectors',
+                sustained_kmh=motion.FAST_KMH, threshold_ms=motion.LONG_NS / 1e6,
+                sustained=pacing['sustained'], sustained_coverage=pacing['sustained_coverage'],
+                slowest_sustained=windows,
+                note='Swap completion intervals only. Non-CPU minima use measured game-step overlaps. '
+                     'Stage spans can nest. Clipped calls have no assigned CPU.')
 
 
 def compare(first, second):
@@ -125,11 +161,15 @@ def compare(first, second):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('first', type=Path)
-    parser.add_argument('second', type=Path)
+    parser.add_argument('second', type=Path, nargs='?')
     args = parser.parse_args()
     try:
-        if args.first.samefile(args.second):
-            raise ValueError('Use two different run directories')
-        print(json.dumps(compare(capture(args.first), capture(args.second)), indent=2, allow_nan=False))
+        if args.second is None:
+            result = diagnose(args.first)
+        else:
+            if args.first.samefile(args.second):
+                raise ValueError('Use two different run directories')
+            result = compare(capture(args.first), capture(args.second))
+        print(json.dumps(result, indent=2, allow_nan=False))
     except (OSError, KeyError, ValueError, TypeError, csv.Error) as error:
         parser.error(str(error))

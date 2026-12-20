@@ -12,7 +12,7 @@ import shutil
 import sqlite3
 import zipfile
 from .. import preparation_process
-from . import fridge_trial, host_costs, host_map_items, host_motion
+from . import fridge_trial, host_costs, host_map_items, host_motion, host_pacing
 
 MARKER = '[HOST_DRIVE] '
 CASE = 'driving-muldraugh'
@@ -63,7 +63,7 @@ def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     extra = _seed(selection)[2] if selection['options'].get('world_template') else []
     return [Path(fridge_trial.__file__), Path(host_costs.__file__), Path(host_map_items.__file__),
-            Path(host_motion.__file__), *extra,
+            Path(host_motion.__file__), Path(host_pacing.__file__), *extra,
             *sorted((root / 'vehicle-diagnostics/host-driving').glob('*')),
             root / 'vehicle-lights/shared/VehicleLightsFixture.lua',
             root / 'optimizer-benchmark/java/ApproachClearance.java',
@@ -288,80 +288,6 @@ def _seed(selection):
     paths += [template / 'world.json']
     return seed, expected, paths
 
-def _swap_pacing(rows):
-    """Client swapBuffers completion intervals, not monitor presentation times."""
-    threshold_ns = host_motion.LONG_NS
-    fast_kmh = host_motion.FAST_KMH
-    previous = None
-    samples = []
-    for row in rows:
-        if row['channel'] != 'swap' or row['phase'] != '2':
-            continue
-        start, end = int(row['start_ns']), int(row['end_ns'])
-        speed = float(row['speed_kmh'])
-        if end <= start or not math.isfinite(speed):
-            raise ValueError('invalid driving swap')
-        if previous is not None:
-            if previous != start:
-                raise ValueError('discontinuous driving swaps')
-            # Phase and last sampled speed are recorded at completion. The
-            # first phase-2 swap can still include time parked before release.
-            samples.append((end - start, abs(speed), end))
-        previous = end
-    if not samples:
-        raise ValueError('missing complete driving swaps')
-
-    fast = [sample for sample in samples if sample[1] >= fast_kmh]
-    slowest = [dict(start_ns=end - ns, end_ns=end, speed_kmh=speed, interval_ms=ns / 1e6,
-                    frame_steps=[], inclusive_stages={})
-               for ns, speed, end in sorted(fast, key=lambda sample: -sample[0])[:10]]
-    for row in rows:
-        if row['channel'] != 'game':
-            continue
-        a, b = int(row['start_ns']), int(row['end_ns'])
-        for window, overlap in _overlaps(slowest, a, b):
-            before, after = int(row['cpu_start_ns']), int(row['cpu_end_ns'])
-            # Even a clipped frame has an observed full cost. Never prorate it.
-            cpu = after - before if 0 <= before <= after else None
-            window['frame_steps'].append(dict(start_ns=a, end_ns=b, overlap_ns=overlap, frame_cpu_ns=cpu))
-    return dict(threshold_ms=threshold_ns / 1e6, fast_kmh=fast_kmh,
-                driving=host_motion.describe_swaps([s[0] for s in samples]),
-                fast=host_motion.describe_swaps([s[0] for s in fast]),
-                slowest_fast=slowest)
-
-
-def _overlaps(windows, start, end):
-    """Same-JVM time overlap only. A swap can span several game frames and vice versa."""
-    for window in windows:
-        shared = min(end, window['end_ns']) - max(start, window['start_ns'])
-        if shared > 0:
-            yield window, shared
-
-
-# Children such as bake and zombie_fresh are already inside their parents.
-# These spans provide context, not a breakdown to sum or a frame-to-present mapping.
-SWAP_STAGES = {'cell', 'bake', 'network', 'chunk', 'zombie_packet', 'zombie_fresh',
-               'ui_update', 'ui_render', 'on_tick'}
-
-
-def _stage_at_swaps(windows, row, start, end):
-    for window, overlap in _overlaps(windows, start, end):
-        stats = window['inclusive_stages'].setdefault(
-            row['stage'], dict(overlap_ns=0, clipped_calls=0, full_calls=0, full_cpu_ns=None))
-        stats['overlap_ns'] += overlap
-        if overlap < end - start:
-            stats['clipped_calls'] += 1
-            continue
-        cpu = int(row.get('cpu_ns', -1))
-        if cpu < 0:
-            stats['full_cpu_ns'] = None
-        elif not stats['full_calls']:
-            stats['full_cpu_ns'] = cpu
-        elif stats['full_cpu_ns'] is not None:
-            stats['full_cpu_ns'] += cpu
-        stats['full_calls'] += 1
-
-
 def _cycle_costs(rows):
     """Match interval ends to frameStep. Time between calls has no CPU observation."""
     games = {}
@@ -473,7 +399,7 @@ def _driving_bursts(rows, stages):
     return peaks
 
 
-def _capture_files(cache, side, log, rows, issues):
+def _capture_files(cache, side, log, rows, issues, *, sectors=None):
     """Check that the stages and flight recording survived the stop on this JVM."""
     path = cache / f'host-drive-{side}.jfr'
     # Structural check only. Attribution still requires reading the JFR events.
@@ -500,8 +426,8 @@ def _capture_files(cache, side, log, rows, issues):
     windows = []
     if side == 'client':
         try:
-            result['swap_pacing'] = _swap_pacing(rows)
-            windows = result['swap_pacing']['slowest_fast']
+            result['swap_pacing'] = host_pacing.summarize(rows, sectors)
+            windows = host_pacing.peaks(result['swap_pacing'])
         except (KeyError, TypeError, ValueError) as exc:
             issues.append('Invalid client swap pacing: ' + str(exc))
 
@@ -514,13 +440,8 @@ def _capture_files(cache, side, log, rows, issues):
         start, end = int(ticks[0]['start_ns']), int(ticks[-1]['end_ns'])
         try:
             with path.open(newline='') as stream:
-                for row in csv.DictReader(stream):
-                    a, b = int(row['start_ns']), int(row['end_ns'])
-                    if b < a or not row['stage']:
-                        raise ValueError('Invalid stage')
+                for row, a, b in host_pacing.timed_stages(csv.DictReader(stream), windows):
                     total += 1
-                    if windows and row['stage'] in SWAP_STAGES:
-                        _stage_at_swaps(windows, row, a, b)
                     if side == 'client' and row['stage'] in BURST_STAGES:
                         burst_stages.append(row)
                     if a < end and b > start:
@@ -1212,7 +1133,17 @@ def verify(root, selection, catalog):
             if ordered:
                 stats[channel] = dict(p50_ms=ordered[len(ordered)//2], p99_ms=ordered[min(len(ordered)-1,int(len(ordered)*.99))], max_ms=max(ordered))
         evidence['timing'][side] = dict(path=str(path), channels=stats, clock_anchors=anchors)
-        evidence['timing'][side].update(_capture_files(path.parent, side, log, rows, issues))
+        trace = root / 'client1/Logs/PZToolkitVehicleTrace' / side / 'vehicle-sync.log'
+        content = trace.read_text(errors='replace') if trace.is_file() and not trace.is_symlink() else ''
+        if side == 'client' and route_recorded and samples:
+            try:
+                evidence['motion'].update(host_motion.route(
+                    text, rows, content, *samples[0][1:3], partial=partial,
+                    encounters=selection['options'].get('animal_encounters', False)))
+            except (KeyError, ValueError, TypeError) as exc:
+                issues.append('Invalid Host route evidence: ' + str(exc))
+        evidence['timing'][side].update(_capture_files(
+            path.parent, side, log, rows, issues, sectors=evidence['motion'].get('sectors')))
         if side == 'client':
             try:
                 evidence['timing'][side]['cycle_costs'] = _cycle_costs(rows)
@@ -1245,8 +1176,6 @@ def verify(root, selection, catalog):
                 issues.append('Invalid Host render probe: ' + str(exc))
         elif {'ui_lua', 'cull_zombies', 'translucent', 'floor', 'fog'} & stages.keys():
             issues.append('Unrequested render probe on ' + side)
-        trace = root / 'client1/Logs/PZToolkitVehicleTrace' / side / 'vehicle-sync.log'
-        content = trace.read_text(errors='replace') if trace.is_file() and not trace.is_symlink() else ''
         sessions = re.findall(r'event=session state=(active|off)', content)
         if sessions != ['active', 'off']:
             issues.append('Missing acknowledged ' + side + ' vehicle trace activation and stop')
@@ -1257,13 +1186,6 @@ def verify(root, selection, catalog):
         if samples:
             low, high = int(samples[0][0]), int(samples[-1][0])
             vehicle, driver = samples[0][1:3]
-            if side == 'client' and route_recorded:
-                try:
-                    evidence['motion'].update(host_motion.route(
-                        text, rows, content, vehicle, driver, partial=partial,
-                        encounters=selection['options'].get('animal_encounters', False)))
-                except (KeyError, ValueError, TypeError) as exc:
-                    issues.append('Invalid Host route evidence: ' + str(exc))
             for match in TRACE.finditer(content):
                 point = PACKET.search(match[12])
                 if (match[2] == side and match[3] == expected and match[4] == vehicle
@@ -1291,6 +1213,9 @@ def verify(root, selection, catalog):
     if partial:
         evidence['limits'].append('Partial workload. Compare only matching distance windows before contact.')
     if route_recorded:
+        evidence['limits'].append('Use slowest_sustained for whole swaps on steady sectors. Slowest_fast uses only '
+                                  'end speed. Frame non-CPU minima cover timed step overlaps only. '
+                                  'Stage spans can nest and do not identify which step was presented.')
         evidence['limits'].append('The primary window requires high entry and mean speed and at least 95% '
                                   'whole-swap coverage. LocalCollide only detects observed collision authority. '
                                   'Use only matching sustained sectors for a high-speed comparison. '

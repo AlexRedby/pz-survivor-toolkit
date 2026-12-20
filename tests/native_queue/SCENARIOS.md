@@ -59,6 +59,8 @@ Read `functional.evidence.motion` in the report. An obstruction, time limit or s
 
 The independent 50-tile sectors keep later measurements usable after a slow start. A sustained sector requires every tick at or above 60 km/h, coverage of both edges and no observed earlier vehicle contact. Compare two completed captures with `uv run --locked python tools/compare_host_drives.py RUN_A RUN_B`. It matches the same sectors within 5 km/h mean speed and reports the time fraction in swaps longer than 50 ms, including edge overlaps. Check scene and probe differences separately. Older captures with their original CSV and logs can produce exploratory matches. Failed captures stay excluded.
 
+Inspect an existing drive with `uv run --locked python tools/compare_host_drives.py RUN`. Use `slowest_sustained` for stutters on steady sections. The client report keeps `slowest_fast` for historical endpoint-speed analysis. Whole swaps across adjacent eligible sectors count once. Partial swaps contribute only their overlap to time in long swaps. Each peak gives a lower bound on time off the CPU inside overlapping game steps. Gaps and unknown CPU time add nothing to that bound. World includes chunks, cell includes bakes and network includes packet handlers. The client clock shows simultaneous events without identifying which frame reached the screen.
+
 `signal_ticks` counts the client ticks with each observed controller decision, invalid chunk check, registered character contact or positive wheel test in the owned car. Check the original `drive_flags` on the tick ending each interval. Repeated contacts need not be distinct and a wheel test does not measure a force applied by the physics engine. Natural contacts remain in the data.
 
 ## Startup and font loading
