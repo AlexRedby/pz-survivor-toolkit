@@ -1,7 +1,8 @@
 """One owned, populated menu-Host sports-car capture on the Muldraugh route."""
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
+from statistics import median
 import csv
 import math
 import uuid
@@ -494,12 +495,45 @@ TILE_PASSES = ('grid_stacks', 'visibility_checks', 'prepare_chunks', 'occlusion'
                'draw_tiles', 'exterior_walls', 'cutaways')
 
 
+def _lua_source(row):
+    """Match the outer and inner handlers without retaining a machine-specific path."""
+    path = row['container'].replace('\\', '/')
+    mod = path.rpartition('/mods/')[2].partition('/')[0] if '/mods/' in path else ''
+    return mod, path.rsplit('/', 1)[-1], int(row['level']), row['caller']
+
+
+def _exclusive_lua(groups):
+    """Elapsed time includes waits, Java calls and probe cost. Only nested Lua frames are subtracted."""
+    result = []
+    for (phase, widget), callers in sorted(groups.items()):
+        passes = {p for _, values in callers.values() for p in values}
+        handlers = []
+        by_mod = defaultdict(Counter)
+        for (mod, source, line, fn), (calls, values) in callers.items():
+            by_mod[mod].update(values)
+            handlers.append(dict(mod=mod, source=source, first_line=line, function=fn, calls=calls,
+                                 self_elapsed_ns=sum(values.values()),
+                                 median_self_ns_per_active_pass=median(values[p] for p in passes)))
+        # Count a missing handler as zero on a pass where the widget ran.
+        # Rank by the typical contribution so a single long wait cannot dominate.
+        handlers.sort(key=lambda h: (-h['median_self_ns_per_active_pass'], -h['self_elapsed_ns']))
+        # An empty mod ID includes base files and unidentified Lua sources.
+        totals = [dict(mod=mod, self_elapsed_ns=sum(values.values()),
+                       median_self_ns_per_active_pass=median(values[p] for p in passes))
+                  for mod, values in sorted(by_mod.items())]
+        result.append(dict(phase=phase, widget=widget, active_passes=len(passes),
+                           self_elapsed_ns=sum(h['self_elapsed_ns'] for h in handlers),
+                           by_mod=totals, top_handlers=handlers[:10]))
+    return result
+
+
 def _render_detail(rows, start, end):
     """Check sibling tile passes and VM calls emitted in entry order inside sampled Lua spans."""
     cell = outer = ui = None
     stack = []
     tile_totals = {name: [0, 0] for name in TILE_PASSES}
     widgets = {}
+    exclusive = {}
     imports = {}
     lookup_costs = {}
     last_tile_end = last_frame_start = -1
@@ -521,7 +555,7 @@ def _render_detail(rows, start, end):
                 tile_totals[kind][0] += 1
                 tile_totals[kind][1] += cost
         elif kind in ('ui_update', 'ui_render'):
-            ui = (a, b)
+            ui = (a, b, kind, row['caller'])
             outer = None
         elif kind == 'ui_require':
             if not ui or a < ui[0] or b > ui[1]:
@@ -534,6 +568,8 @@ def _render_detail(rows, start, end):
                 totals['elapsed_ns'] += b - a
                 totals['max_elapsed_ns'] = max(totals['max_elapsed_ns'], b - a)
         elif kind == 'ui_lua':
+            if not ui or ui[3] != 'sample' or a < ui[0] or b > ui[1] or (outer and a < outer[1]):
+                raise ValueError('Unpaired or overlapping detailed UI dispatch')
             outer = (a, b, row['widget'])
             stack.clear()
             last_frame_start = a
@@ -541,17 +577,30 @@ def _render_detail(rows, start, end):
             if not outer or row['widget'] != outer[2] or a < last_frame_start or b > outer[1]:
                 raise ValueError('Lua frame outside its dispatch')
             last_frame_start = a
-            while stack and stack[-1] <= a:
+            while stack and stack[-1][0] <= a:
                 stack.pop()
-            if stack and b > stack[-1]:
+            if stack and b > stack[-1][0]:
                 raise ValueError('Crossing Lua frames')
-            stack.append(b)
-            if start <= outer[0] and outer[1] <= end:
+            times = None
+            if start <= ui[0] and ui[1] <= end:
                 key = row['widget'].split('/')[0]
                 widgets[key] = widgets.get(key, 0) + 1
+                callers = exclusive.setdefault((ui[2], row['widget']), {})
+                source = _lua_source(row)
+                if source not in callers:
+                    callers[source] = [0, Counter()]
+                callers[source][0] += 1
+                times = callers[source][1]
+                # Entry order gives the direct parent. Subtract the full child
+                # span exactly once, even for recursion or several siblings.
+                times[ui[0]] += b - a
+                if stack:
+                    stack[-1][1][ui[0]] -= b - a
+            stack.append((b, times))
     if not all(n for n, _ in tile_totals.values()) or not {'ISInventoryPage', 'ISVehicleDashboard'} <= widgets.keys():
         raise ValueError('Missing detailed tile passes or nested inventory/dashboard calls')
-    return dict(lua_frames=widgets, bc_options_lookups=imports, bc_options_costs=lookup_costs, tile_passes={
+    return dict(lua_frames=widgets, exclusive_lua=_exclusive_lua(exclusive),
+                bc_options_lookups=imports, bc_options_costs=lookup_costs, tile_passes={
         name: dict(calls=n, mean_cpu_ms=round(ns / n / 1e6, 6)) for name, (n, ns) in tile_totals.items()})
 
 
@@ -587,10 +636,7 @@ def _render_passes(stages, start, end):
             if parent[4]:
                 phase = parent[2]
                 passes[phase]['calls'] += 1
-                source = row['container'].replace('\\', '/')
-                # Keep the originating mod when known, never the machine-specific prefix.
-                mod = source.rpartition('/mods/')[2].partition('/')[0] if '/mods/' in source else ''
-                key = (mod, source.rsplit('/', 1)[-1], int(row['level']), row['caller'], row['widget'])
+                key = (*_lua_source(row), row['widget'])
                 totals = callbacks[phase].setdefault(key, [0, 0])
                 totals[0] += cost
                 totals[1] += 1
