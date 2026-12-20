@@ -25,11 +25,11 @@ object GeneratorDropObservation {
     val SUPPORTED =
         BytecodeSupport.supports(
             "zombie/iso/objects/IsoGenerator.class",
-            "c5c58877781d10c0eb72c8af7dd71746de10a33a9a730a8c39637d49ef23cbc7",
+            "38e28010df9c7e58ceb3b16cc46c8ed859bde1477154f5b9fd9507161d33e9dd",
         ) &&
             BytecodeSupport.supports(
                 "zombie/iso/IsoGridSquare.class",
-                "b8cef32a10bb76433bad174397b51f1a046be1eef47997dc1e79dd8547d726c5",
+                "18df2aee0b4ddadc394acd6ff2e6ed036210d1c671531312282c1b0154fa2ad7",
             )
 
     private class Scope(handle: KahluaTable, source: InventoryItem) {

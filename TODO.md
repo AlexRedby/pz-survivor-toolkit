@@ -2,8 +2,7 @@
 
 ## Build 42.23 compatibility
 
-- [ ] Verify the same native Equip checks in generator recovery with real `ISEquipWeaponAction` and `ISTakeGenerator` sources. Require rejection for changed sources before updating the authority-side check.
-  - Check the native constructor and drop call chain against the installed game. Restore the Java observation only if `GeneratorDropObservationChecks` validates exact item identity and rejects unrelated or stale conversions. Verify both component versions and packaged outputs against main.
+- [ ] Compare CleanUI menu producers with the previously checked source. Recheck `magazine-unload/equip-edit` with `equip_prepared` in isolated SP and menu Host using the selected pack.
 - [ ] Check the native makeup UI binding and output sync against the installed sources. Recheck `OwnershipMakeup` and `OwnershipMakeupSync` in `test_action_queue_ownership`.
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
 - [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.

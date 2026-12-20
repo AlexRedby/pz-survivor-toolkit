@@ -19,7 +19,7 @@ for name, value in pairs(take) do if type(value) == 'function' then takeMethods[
 local supported
 local function qualify()
     if supported == nil then
-        supported = Proof.matches('media/lua/shared/TimedActions/ISEquipWeaponAction.lua', 4004646560, nil, true)
+        supported = Proof.matches('media/lua/shared/TimedActions/ISEquipWeaponAction.lua', 2424315264, nil, true)
             and Proof.matches('media/lua/shared/TimedActions/ISTakeGenerator.lua', 2180174053)
             and Proof.closure(nativeComplete, 'ISEquipWeaponAction.lua')
             and Proof.closure(nativeTake, 'ISTakeGenerator.lua')

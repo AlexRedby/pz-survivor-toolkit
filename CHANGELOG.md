@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.187
+
+- Restored automatic generator pickup after grooming on Build 42.23.0 with Java Patches 0.2.46. Only the generator put down for the tool is eligible. Choosing a different primary item leaves the generator on the ground.
+
 ### 0.2.186
 
 - Restored queue editing for pending equipment actions on Build 42.23.0. Eligible actions that fetch an item from a carried bag can again be moved or cancelled as a group. Started actions and commands already sent to the server remain protected.
@@ -2535,6 +2539,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.46
+
+- Restored the link between a carried generator and the world object created when the game puts it down on Build 42.23.0. Toolkit 0.2.187 uses this link to pick up the same generator after grooming.
 
 ### 0.2.45
 
