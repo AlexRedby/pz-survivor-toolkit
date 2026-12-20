@@ -7,8 +7,8 @@ import java.util.HexFormat
 /** Send the restored flag with the first world-item packet from a Neat Crafting return. */
 internal object NeatPlacementSource {
     const val TARGET = "media/lua/shared/TimedActions/ISDropWorldItemAction.lua"
-    private const val INPUT = "1a1db7308a9cee66889ed197320d8ceb9a8373fcdf557d8e14d27b10ef644db3"
-    private const val OUTPUT = "bae78923bf9a30eadc4577b23708c30c788a9335087bf489543c98b89969138e"
+    private const val INPUT = "0ec61d6099040c580307b1ea7429626c8f484af1505739eca7017c606bf43791"
+    private const val OUTPUT = "4cbcd9efc479f9b48802889c496eaaa2d3e09c27f9d63a9dbdf70f558a28086c"
     private const val STOCK = "worldItem:getWorldItem():setExtendedPlacement(false)"
     private const val RESTORED = "worldItem:getWorldItem():setExtendedPlacement(" +
         "self.Type == \"NC_ReturnPlacedItemAction\" and self.ncExtendedPlacement == true)"

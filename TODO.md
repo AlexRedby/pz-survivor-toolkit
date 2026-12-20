@@ -1,10 +1,15 @@
 # Toolkit maintenance plan
 
-## Neat Crafting placement on Build 42.23
+## WashFix completion on Build 42.23
 
-- [ ] Verify the game drop source, first placement packet and selected Neat Crafting return. Requalify only the exact supported compiler input and output and test the new missing-item refusal alongside ordinary drops.
-- [ ] Recheck the Toolkit binding for active placed returns and the current Workshop checks against the physical sources. Exercise the active action in SP and menu Host and fail on unrelated drop providers.
-- [ ] Verify a placed return with the selected pack on menu Host, including the first broadcast, identity and placement after return. Compare both versions and changelog with current main.
+- [ ] Reproduce the leaked temporary water rule with the installed WashFix and current native validity checks. Verify exact source ownership, unchanged normal completion, recovery on throw, and rejection without water or inventory mutation.
+- [ ] Recheck the selected washing controls in SP and menu Host, including transformations. Verify both Lua and native Kahlua fixtures before delivery.
+
+## Java Patches compatibility on Build 42.23
+
+- [ ] Confirm the disabled item and recipe readers against the installed game. Verify fields, callbacks, no-write behavior and fallback before restoring the reviewed class checks. Test the corresponding tags and highlight decisions.
+- [ ] Review exact ownership of Java-created food, jar lids and drainable replacements before admitting their results again. Check real recipe and replacement callbacks and selected SP and menu Host outcomes without inventing outputs or replaying effects.
+- [ ] Compare the native alarm, cooldown and interrupted pickup paths with their contracts. Keep unrelated updates, cleanup and native rejection rules intact. Confirm stock fallback and matching supported behavior, then recheck versions and changelog for each finished group.
 
 ## Build 42.23 compatibility
 

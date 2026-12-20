@@ -12,9 +12,11 @@ import unittest
 
 from lupa.lua51 import LuaRuntime
 
+from tools.check_source_compatibility import reader_lines
 from tools.queue_checks.mod_selection import game_version, mod_layers
 
 ROOT = Path(__file__).resolve().parents[1]
+DROP_SOURCE = 'media/lua/shared/TimedActions/ISDropWorldItemAction.lua'
 HANDCRAFT_SOURCE = 'shared/Entity/TimedActions/ISHandcraftAction.lua'
 HANDCRAFT_SHA256 = 'f00613e1f2fb8b0f2b1297fa5aada0935ef22ecda104243a2f2364ec0c67b4c7'
 SOURCES = {
@@ -46,18 +48,38 @@ class NeatNativeReturnTests(unittest.TestCase):
 
     def setUp(self):
         version = game_version(Path(os.environ['PZ_GAME']))
-        self.assertEqual(version[:2], (42, 22), 'Review native return ownership on another game branch')
+        self.assertEqual(version[:2], (42, 23), 'Review native return ownership on another game branch')
         layers = mod_layers(Path(os.environ['PZ_NEAT_CRAFTING_SOURCE']), version)
-        sources = {}
-        for relative in SOURCES:
-            path = next((layer / 'media/lua' / relative for layer in reversed(layers)
-                         if (layer / 'media/lua' / relative).is_file()), None)
-            self.assertIsNotNone(path, 'Missing effective Neat source: ' + relative)
-            sources[relative] = reviewed_source(relative, path.read_bytes())
+
+        def effective(path):
+            result = next((layer / path for layer in reversed(layers) if (layer / path).is_file()), None)
+            self.assertIsNotNone(result, 'Missing effective Neat source: ' + path)
+            return result
+
+        sources = {key: reviewed_source(key, effective('media/lua/' + key).read_bytes()) for key in SOURCES}
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.globals().selectedSource = sources.__getitem__
         self.lua.globals().neatAdapterBootstrap = self.adapter_bootstrap
         if self.adapter_bootstrap:
+            game = Path(os.environ['PZ_GAME'])
+            self.drop_source = (game / DROP_SOURCE).read_text(encoding='utf-8')
+
+            def source_reader(path, mod=None):
+                if mod == 'Neat_Crafting':
+                    text = effective(path).read_text(encoding='utf-8')
+                elif mod is None:
+                    text = self.drop_source if path == DROP_SOURCE else (game / path).read_text(encoding='utf-8')
+                elif mod == 'PZSurvivorToolkit':
+                    text = (ROOT / 'PZSurvivorToolkit/42' / path).read_text(encoding='utf-8')
+                else:
+                    raise ValueError(f'Unexpected return source {mod!r} {path}')
+                lines = iter(reader_lines(text))
+                return self.lua.table(readLine=lambda _: next(lines, None), close=lambda _: None)
+
+            self.lua.globals().neatSourceReader = source_reader
+            self.lua.globals().neatProof = self.lua.execute(
+                (ROOT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua').read_text()
+            )
             self.lua.globals().neatTransferOutcomeSource = (
                 ROOT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/ActionQueueTransferOutcome.lua'
             ).read_text()
@@ -101,9 +123,8 @@ class NeatNativeReturnTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get('PZ_GAME') and os.environ.get('PZ_NEAT_CRAFTING_SOURCE'),
                      'Requires PZ_GAME and PZ_NEAT_CRAFTING_SOURCE')
 class NeatSingleAdapterBehaviorTests(unittest.TestCase):
-    # SourceProof and operation/queue integration are explicitly scoped doubles;
-    # unchanged Neat entry points still run, but this test grants no provenance
-    # or controller/native cancellation qualification.
+    # Check the adapter's source pins against the installed files. Closure
+    # metadata, live bindings and queue integration are still modeled here.
     adapter_bootstrap = True
     setUp = NeatNativeReturnTests.setUp
 
@@ -147,6 +168,11 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
     def test_keep_materialized_placement_requires_exact_unspent_stock_target(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterStopMaterializedPlacement(source.read_text())
+
+    def test_unreviewed_native_drop_keeps_active_placement_protected(self):
+        self.drop_source += '\n-- changed drop handler\n'
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterStopMaterializedPlacement(source.read_text(), None, None, True)
 
     def test_host_placed_keep_only_skips_exact_slot_on_confirmed_cancellation(self):
         source = (ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua').read_text()

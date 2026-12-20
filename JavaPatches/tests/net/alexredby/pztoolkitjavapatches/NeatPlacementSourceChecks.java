@@ -1,9 +1,9 @@
 package net.alexredby.pztoolkitjavapatches;
 
-import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import me.zed_0xff.zombie_buddy.PatchEngine;
 import se.krka.kahlua.j2se.J2SEPlatform;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
 import se.krka.kahlua.vm.KahluaThread;
@@ -18,8 +18,8 @@ public final class NeatPlacementSourceChecks {
         ISBaseTimedAction = {derive = function(self, name) return {Type=name} end}
         instanceof = function() return false end
 
-        function drop(actionType, flag, expected)
-            local transmitted, removed, notified = 0, 0, 0
+        function drop(actionType, flag, expected, missing)
+            local added, transmitted, removed, notified = 0, 0, 0, 0
             local world = {
                 setIgnoreRemoveSandbox = function(self, value) self.persistent=value end,
                 setExtendedPlacement = function(self, value) self.extended=value end,
@@ -31,23 +31,35 @@ public final class NeatPlacementSourceChecks {
             local item = {getType=function() return 'Hammer' end,
                 getWorldItem=function() return world end,
                 setWorldZRotation=function(self, angle) assert(angle==37) end}
-            local inventory = {Remove=function(self, value)
-                assert(value==item and transmitted==1)
-                removed=removed+1
-            end}
+            local inventory = {
+                contains=function(self, value)
+                    assert(value==item)
+                    return not missing
+                end,
+                Remove=function(self, value)
+                    assert(value==item and transmitted==1)
+                    removed=removed+1
+                end
+            }
             sendRemoveItemFromContainer=function(container, value)
                 assert(container==inventory and value==item and removed==1)
                 notified=notified+1
             end
             local square = {AddWorldInventoryItem=function(self, value, x, y, z, transmit)
                 assert(value==item and x==.23 and y==.34 and z==.12 and transmit==false)
+                added=added+1
                 return value
             end}
             local action = {Type=actionType, ncExtendedPlacement=flag, item=item,
                 character={getInventory=function() return inventory end}, sq=square,
                 xoffset=.23, yoffset=.34, zoffset=.12, rotation=37}
-            assert(ISDropWorldItemAction.complete(action))
-            assert(transmitted==1 and removed==1 and notified==1)
+            local result = ISDropWorldItemAction.complete(action)
+            if missing then
+                assert(result==false and added==0 and world.extended==nil and world.persistent==nil)
+                assert(transmitted==0 and removed==0 and notified==0)
+            else
+                assert(result and added==1 and transmitted==1 and removed==1 and notified==1)
+            end
         end
         """;
 
@@ -84,15 +96,16 @@ public final class NeatPlacementSourceChecks {
         thread.call(LuaCompiler.loadstring(SETUP + stock, "stock-world-drop", env), new Object[0]);
         thread.call(LuaCompiler.loadstring("drop('NC_ReturnPlacedItemAction',true,false)", "stock-return", env), new Object[0]);
 
-        var previous = NativeIgnitionSource.begin(target, true);
+        PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches", NeatPlacementSourceChecks.class.getClassLoader());
+        var previous = NativeIgnitionSource.begin(target, NativeIgnitionSource.SUPPORTED);
         try {
-            var input = NativeIgnitionSource.compilerInput(new StringReader(stock), "ISDropWorldItemAction.lua", true);
-            thread.call(LuaCompiler.loadis(input, "ISDropWorldItemAction.lua", env), new Object[0]);
+            thread.call(LuaCompilerProbe.compile(stock, "ISDropWorldItemAction.lua", env), new Object[0]);
         } finally {
             NativeIgnitionSource.end(previous);
         }
         thread.call(LuaCompiler.loadstring("""
             drop('NC_ReturnPlacedItemAction',true,true)
+            drop('NC_ReturnPlacedItemAction',true,true,true)
             drop('NC_ReturnPlacedItemAction',false,false)
             drop('NC_ReturnPlacedItemAction',nil,false)
             drop('NC_ReturnPlacedItemAction','true',false)

@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.207
+
+- Restored the queue controls for keeping a placed tool or moving its active return after crafting with Neat Crafting on Build 42.23.
+
 ### 0.2.206
 
 - Fixed Host keeping unrelated clothing actions locked after swapping clothes through CleanUI. Toolkit waits for both server confirmation and the matching change in worn items before allowing those queue edits.
@@ -2616,6 +2620,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.50
+
+- Fixed tools dropping to floor level on Host when Neat Crafting returns them to their original position on Build 42.23.
 
 ### 0.2.49
 

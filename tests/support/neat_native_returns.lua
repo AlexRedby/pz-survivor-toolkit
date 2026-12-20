@@ -412,11 +412,11 @@ function NeatNativeFixture.crossBarrier(f)
 end
 function NeatNativeFixture.installAdapter(source)
  assert(neatAdapterBootstrap and not NC_CraftActionPanel)
- -- Deliberately scoped adapter-behavior doubles: these checks grant no source
- -- provenance. The native tests above still authenticate unchanged Neat files.
- -- Queue scope/insertion models the public runWith/beginAddingActions contract;
- -- it does not qualify the production controller or native reset lifecycle.
- adapterProof={matches=function()return true end,closure=function(fn)return type(fn)=='function'and not foreignReturnClosures[fn]end}
+ -- Check the same physical files the adapter reads. Callback identity and
+ -- the public runWith/beginAddingActions queue contract are modeled below.
+ function getModFileReader(mod,path)return neatSourceReader(path,mod)end
+ function getGameFilesInput(path)return neatSourceReader(path)end
+ adapterProof={matches=neatProof.matches,closure=function(fn)return type(fn)=='function'and not foreignReturnClosures[fn]end}
  function adapterProof.captureBindings(watch)
   local records={}
   for _,entry in ipairs(watch)do
@@ -1179,7 +1179,7 @@ function adapterStopMaterializedPutBack(source,defer,fixed)
   assert(f.root.items[1]==f.bagTool)
  end
 end
-function adapterStopMaterializedPlacement(source, hostOutcome, defer)
+function adapterStopMaterializedPlacement(source, hostOutcome, defer, unreviewedDrop)
  neatFixtureClient=false
  -- The full mod pack wraps both base callbacks while leaving stock stop intact.
  for _,name in ipairs({'isValid','complete'})do
@@ -1234,6 +1234,10 @@ function adapterStopMaterializedPlacement(source, hostOutcome, defer)
  local decision={allowed=true,first=1,last=1,snapshot=queue.queue}
  local function denied()return not behavior.inspect(ret).cancelOperation and not adapter.requestKeepPutBack(queue,ret,decision)end
  assert(behavior.matches(ret))
+ if unreviewedDrop then
+  assert(denied()and not behavior.inspect(ret,{movePlanning=true}).deferPutBack)
+  return
+ end
  assert(behavior.inspect(ret,{movePlanning=true}).deferPutBack)
  neatFixtureClient=true
  local receipt, receive, acknowledge

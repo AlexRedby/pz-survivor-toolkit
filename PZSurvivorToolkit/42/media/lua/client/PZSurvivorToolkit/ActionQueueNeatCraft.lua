@@ -1575,7 +1575,7 @@ local function capturePlacedReturn()
     local class, drop = NC_ReturnPlacedItemAction, ISDropWorldItemAction
     if not class or not drop or getmetatable(class) ~= drop
         or not Proof.matches("media/lua/shared/Neat_Crafting/" .. placedReturnType .. ".lua", 1912816228, mod, true)
-        or not Proof.matches("media/lua/shared/TimedActions/ISDropWorldItemAction.lua", 293284531, nil, true) then return end
+        or not Proof.matches("media/lua/shared/TimedActions/ISDropWorldItemAction.lua", 3502657450, nil, true) then return end
     local owners = {
         {class, placedReturnType, {"new", "isValid", "complete"}},
         -- SaucedCarts wraps base new, isValid and complete, including after
