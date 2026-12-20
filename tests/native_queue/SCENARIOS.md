@@ -5,6 +5,7 @@
 Choose a suite with `python3 tools/check_action_queue.py matrix`, then read its acceptance contract below or its contribution guide. Run commands from the repository root. Preparation, desktop placement, resource admission, pack locks and report verdicts are shared; follow the runner guide before using these recipes.
 
 - [Common behavior contracts](#common-behavior-contracts)
+- [Muldraugh driving](#muldraugh-driving)
 - [Startup and font loading](#startup-and-font-loading)
 - [Registered contribution suites](#registered-contribution-suites)
 - [Medical disconnect](#medical-disconnect)
@@ -49,6 +50,12 @@ Every `coverage.json` includes a `scenarios` view alongside the original case ro
 To add an action, reuse `support/QueueScenarioChecks.lua` for queue edits and the suite's existing fixture/session lifecycle. Supply real action handles, preparation, exact effects, server verification and cleanup in that suite; register the helper in the adapter's `sources()` and `stage()`. Bind only behavior actually exercised. Explicitly justify inapplicable scenarios; leave the rest visible as unimplemented. A scenario may require several cases (for example occupied and empty hand restoration), all of which must pass. Do not add another scheduler or infer success from the queue becoming empty.
 
 This first mapping does not implement the empty-queue, rapid repeated request, disappearing/replaced resource, return failure, network fault or physical input gaps. The vocabulary is an extensible checklist, not a claim that every possible game-state combination has been enumerated. Add concrete regressions and variants to the relevant action contract as they are identified.
+
+## Muldraugh driving
+
+Use `--suite vehicle-diagnostics --cases driving-muldraugh --kind mp --mode toolkit --language EN --exclusive` with the selected pack and `mp_host` enabled. For repeated measurements set `driving_traffic` to `controlled` when creating a disposable `driving_seed` and when restoring its saved world with `--world-template`. This disables random vehicles and their road stories, including extra story zombies. The SportsCar, natural population, migration, streaming and driving physics stay active. Omit the option for ordinary traffic. Never mix profiles or starting worlds in a comparison.
+
+Read `functional.evidence.motion` in the report. An obstruction, time limit or slow finish can yield a valid partial capture. Use the fixed 50 to 200 tile section before comparing longer prefixes. It requires an entry and time-weighted mean speed of at least 60 km/h, no observed collision authority for another vehicle, and at least 95% coverage by complete swaps with both edges observed. Check actual speed exposure, visibility and viewport across runs. `long_overlap_fraction` includes the portion of long swaps crossing either edge. A missing section stays unavailable. Preserve the diagnostics and investigate the cause before scheduling another drive.
 
 ## Startup and font loading
 

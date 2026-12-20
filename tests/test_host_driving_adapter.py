@@ -68,6 +68,142 @@ class HostDrivingTests(unittest.TestCase):
                          dict(overlap_ns=1000, full_calls=1, clipped_calls=0, full_cpu_ns=None))
         self.assertNotIn('swap_pacing', result['evidence']['timing']['server'])
 
+    def record_route(self, *, partial=False, finish=65):
+        self.selection['options']['driving_traffic'] = 'controlled'
+        receipt = '[HOST_DRIVE] TRAFFIC mode=controlled carSpawnRate=1\n'
+        server = self.root / 'server-launch.log'
+        server.write_text(receipt + server.read_text())
+        path = self.root / 'client1-launch.log'
+        log = path.read_text().replace('side=client population=', 'side=client x=10594 y=10650 population=')
+        if partial:
+            log = ''.join(line for line in log.splitlines(True)
+                          if 'SAMPLE t=' not in line or int(line.split('SAMPLE t=')[1].split()[0]) <= 1500)
+        if partial or finish < 30:
+            log = log.replace('COMPLETE driving-', 'PARTIAL driving-')
+        progress, speed, reason, slow = (255, .4, 'low_speed', 5000) if partial else (500, finish, 'distance', 0)
+        end = (f'[HOST_DRIVE] ROUTE reason={reason} target=500 progress={progress} speed={speed} '
+               f'elapsed_ms=30000 slow_ms={slow}\n')
+        path.write_text(receipt + end + log)
+        csv_path = self.root / 'client1/host-drive-client.csv'
+        with csv_path.open() as stream:
+            rows = list(csv.DictReader(stream))
+        for i, row in enumerate(r for r in rows if r['channel'] == 'tick'):
+            row.update(y=str(10650 - min(20 * i, progress)), wall_ms=str(1000 + i * 50))
+        rows.append(dict(row, phase='3', start_ns='15000', end_ns='16000', speed_kmh=speed, y=10650-progress))
+        with csv_path.open('w') as stream:
+            writer = csv.DictWriter(stream, fieldnames=rows[0])
+            writer.writeheader()
+            writer.writerows(rows)
+        return path
+
+    def test_fast_finish_is_eligible_for_whole_route_analysis(self):
+        self.record_route(finish=30)
+        result = self.verify()
+        self.assertEqual(result['issues'], [])
+        self.assertTrue(result['evidence']['motion']['full_route'])
+        self.assertFalse(result['outcomes'][0]['outcome']['partialCoverage'])
+
+    def test_slow_finish_keeps_distance_but_only_qualifies_for_section_analysis(self):
+        path = self.record_route(finish=26)
+        result = self.verify()
+        self.assertEqual(result['issues'], [])
+        motion = result['evidence']['motion']
+        self.assertTrue(motion['reached_target'])
+        self.assertEqual((motion['full_route'], motion['end_speed_kmh']), (False, 26))
+        self.assertTrue(motion['primary_available'])
+        self.assertTrue(result['outcomes'][0]['outcome']['partialCoverage'])
+        log = path.read_text()
+        for changed in (log.replace('PARTIAL', 'COMPLETE'), log.replace('speed=26 elapsed', 'speed=24 elapsed')):
+            path.write_text(changed)
+            self.assertTrue(self.verify()['issues'])
+
+    def test_blocked_drive_closes_both_traces_without_claiming_full_coverage(self):
+        path = self.record_route(partial=True)
+        result = self.verify()
+        self.assertEqual(result['issues'], [])
+        row = result['outcomes'][0]
+        self.assertEqual(row['status'], 'captured')
+        self.assertTrue(row['outcome']['partialCoverage'])
+        self.assertFalse(result['evidence']['motion']['full_route'])
+        from queue_checks import report
+        summary = report.summary(dict(status='needs-review', execution=dict(status='completed'),
+            functional=dict(result, clients={}, status='captured'), runtime=dict(roles={}, status='clean'),
+            provenance=dict(verified=True, issues=[])))
+        self.assertIn('Host drive partial, controlled traffic, low_speed at 255.0 tiles', summary)
+        self.assertIn('primary section eligible', summary)
+        log = path.read_text()
+        self.assertTrue(adapter.complete(self.selection, 'client1', log))
+        for changed in (log.replace('PARTIAL', 'COMPLETE'), log.replace('slow_ms=5000', 'slow_ms=4999'),
+                        log.replace('reason=low_speed', 'reason=time_limit'), log.replace('ROUTE ', 'MISSING '),
+                        log.replace('carSpawnRate=1', 'carSpawnRate=3'), log.replace('dropped=0', 'dropped=1'),
+                        log + '[HOST_DRIVE] COMPLETE driving-muldraugh client1\n'):
+            path.write_text(changed)
+            self.assertTrue(self.verify()['issues'])
+        path.write_text(log)
+        (self.root / 'client1/host-drive-server.jfr').unlink()
+        self.assertTrue(self.verify()['issues'])
+
+    def test_fixed_section_includes_entire_slow_swap_and_detects_contact(self):
+        from queue_checks.adapters import host_motion
+        rows = []
+        for i in range(13):
+            for channel in ('tick', 'swap'):
+                rows.append(dict(channel=channel, phase='2', y=1000-i*20, wall_ms=1000+i*100,
+                                 start_ns=i*100_000_000, end_ns=(i+1)*100_000_000,
+                                 speed_kmh=5 if i==7 else 70))
+        trace = ('[VEHICLE_SYNC] t=1750 side=client event=owner vehicle=8 local=0 driver=-1 '
+                 'owner=0 auth=LocalCollide pos=10,850,0 nextOwner=0\n')
+        result = host_motion.windows(rows, trace, '7', '0', 1000)
+        self.assertFalse(result['primary_available'])
+        self.assertEqual(result['first_local_collide']['vehicle'], '8')
+        self.assertEqual([w['contact'] for w in result['windows']], [False, True, True])
+        window = result['windows'][-1]
+        self.assertEqual((window['through_tiles'], window['swaps']['long_count']), (200, 7))
+        self.assertAlmostEqual(window['fast_fraction'], 6/7)
+        with self.assertRaises(ValueError):
+            host_motion.windows(rows[:6]+rows[8:], trace, '7', '0', 1000)
+
+    def test_long_edges_late_swaps_and_late_road_gaps(self):
+        from queue_checks.adapters import host_motion
+        # Tick crossings at 400 and 1100 ms. Only 100 ms are fully inside.
+        ticks = [dict(channel='tick', phase='2', y=1000-i*20, wall_ms=1000+i*100, speed_kmh=70,
+                      start_ns=i*100_000_000, end_ns=(i+1)*100_000_000) for i in range(13)]
+
+        def measure(times):
+            swaps = [dict(channel='swap', phase='2', start_ns=a*1_000_000, end_ns=b*1_000_000)
+                     for a, b in zip(times, times[1:])]
+            return host_motion.windows(ticks + swaps, '', '7', '0', 1000)
+
+        result = measure([0, 100, 700, 800, 1200])
+        self.assertFalse(result['primary_available'])
+        w = result['windows'][-1]
+        self.assertEqual([s['overlap_ns'] for s in w['edge_swaps']], [300_000_000, 300_000_000])
+        self.assertEqual(w['long_overlap_fraction'], 1)
+        self.assertAlmostEqual(w['complete_fraction'], 1/7)
+        self.assertFalse(measure(range(400, 1200, 10))['primary_available'])
+        self.assertFalse(measure(range(0, 1100, 10))['primary_available'])
+        ticks[-1]['y'] = 698
+        result = measure(range(0, 1200, 10))
+        self.assertEqual(result['missed_checkpoint'], 250)
+        self.assertTrue(result['primary_available'])
+        ticks[6]['speed_kmh'] = 0
+        ticks[7]['speed_kmh'] = 0
+        result = measure(range(0, 1200, 10))
+        self.assertFalse(result['primary_available'])
+        self.assertEqual(result['windows'][-1]['swaps']['intervals'], 70)
+
+    def test_traffic_profile_is_explicit_and_must_match_seed(self):
+        for invalid in (False, None, 'off'):
+            with self.assertRaisesRegex(ValueError, 'driving_traffic'):
+                adapter.validate(dict(self.selection, options=dict(mp_host=True, driving_traffic=invalid)))
+        self.selection['options'].update(world_template=str(self.root), driving_traffic='controlled')
+        world = dict(source_suite='vehicle-diagnostics', source_cases=['driving-muldraugh'], mp_host=True,
+                     roles=['server','client1'], mods=self.selection['mods'])
+        with patch('queue_checks.worlds.completed_source_run', return_value=self.root), \
+             patch('queue_checks.report.read_json', side_effect=[world, dict(options={})]):
+            with self.assertRaisesRegex(ValueError, 'traffic profile differs'):
+                adapter._seed(self.selection)
+
     def test_viewport_must_hold_through_capture_even_if_restored(self):
         path = self.root / 'client1-launch.log'
         clean = path.read_text()
@@ -570,6 +706,30 @@ class HostDrivingWorldTests(unittest.TestCase):
             config.expected={}
             for k,v in pairs(record) do config.expected[k]=v end
             vehicles={original}
+        """)
+
+    def test_traffic_and_stop_boundaries(self):
+        self.lua.execute("""
+            config.traffic='controlled'
+            SandboxVars={EnableVehicles=true,CarSpawnRate=1}
+            world.checkTraffic()
+            SandboxVars.CarSpawnRate=3
+            assert(not pcall(world.checkTraffic))
+            config.traffic='native'
+            world.checkTraffic()
+            local stop=world.stopReason
+            assert(stop(500,500,26,31000)=='distance')
+            assert(stop(465,465,9,27000,20000)=='distance')
+            local reason,since=stop(20,500,1,8000)
+            assert(not reason and not since)
+            reason,since=stop(230,500,1,15000)
+            assert(not reason and since==15000)
+            assert(not stop(230,500,1,19999,since))
+            assert(stop(230,500,1,20000,since)=='low_speed')
+            reason,since=stop(232,500,15,19999,since)
+            assert(not reason and not since)
+            assert(not stop(234,500,1,21000,since))
+            assert(stop(420,500,22,90000)=='time_limit')
         """)
 
     def test_parking_guard_only_clears_damage_before_go_when_role_declines_cheats(self):

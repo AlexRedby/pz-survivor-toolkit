@@ -10,7 +10,7 @@ local M='HostDrivingPilot'
 -- The controlled cohort ends at 383 tiles. Leave space to brake before the next intersection.
 local distance=Config.encounters and 465 or 500
 local phase,since='joining',getTimestampMs()
-local car,id,window,origin,started,stepAt,slowAt
+local car,id,window,origin,started,stepAt,slowAt,completeRoute
 local function log(s) print('[HOST_DRIVE] '..s) end
 local function set(nextPhase) phase=nextPhase;since=getTimestampMs();log('STAGE '..phase) end
 local function send(cmd,args) sendClientCommand(M,cmd,args or {}) end
@@ -86,7 +86,8 @@ local function receive(cmd,args)
   hostDrivePhase(2);set('driving')
  elseif cmd=='finished' then
   assert(phase=='finishing')
-  set('done');log('COMPLETE driving-muldraugh client1')
+  set('done')
+  log((completeRoute and 'COMPLETE' or 'PARTIAL')..' driving-muldraugh client1')
  else error('Unexpected server message '..tostring(cmd)) end
 end
 local function tick()
@@ -99,6 +100,7 @@ local function tick()
   if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:onClose() end
   local ui=getPlayerData(p:getPlayerNum())
   if ui and ui.characterInfo then ui.characterInfo:setVisible(false) end
+  World.checkTraffic()
   local z=SandboxVars.ZombieConfig
   assert(z and z.PopulationMultiplier==1.2 and z.PopulationStartMultiplier==1.5 and z.PopulationPeakMultiplier==2
    and z.PopulationPeakDay==28 and z.RespawnHours==0 and z.RespawnUnseenHours==0 and z.RespawnMultiplier==0
@@ -162,14 +164,19 @@ local function tick()
   assert(math.abs(lateral)<3 and progress>=-1,'Left Muldraugh route')
   local square=car:getSquare();local floor=square and square:getFloor();local sprite=floor and floor:getSprite()
   assert(sprite and sprite:getName():find('street',1,true),'Left native loaded street')
-  if now-since>8000 and speed<15 then slowAt=slowAt or now else slowAt=nil end
-  assert(not slowAt or now-slowAt<5000,'Sustained low speed; moving workload invalid')
-  assert(now-since<90000,'Moving route timed out')
-  if progress>=distance then
-   assert(speed>=30,'Insufficient route-end speed');hostDrivePhase(3);send('brake',{id=id});set('braking')
+  -- A blocked road ends the workload, not the capture. Finish both traces outside the driving tick.
+  local elapsed=now-since
+  local routeEnd
+  routeEnd,slowAt=World.stopReason(progress,distance,speed,elapsed,slowAt)
+  if routeEnd then
+   -- Keep COMPLETE reserved for existing full-route tools. Classify at the crossing,
+   -- before braking can move the car back across the line.
+   completeRoute=routeEnd=='distance' and speed>=30 and elapsed<90000
+   hostDrivePhase(3);send('brake',{id=id});set('braking')
+   log('ROUTE reason='..routeEnd..' target='..distance..' progress='..progress..' speed='..speed
+    ..' elapsed_ms='..elapsed..' slow_ms='..(slowAt and elapsed-slowAt or 0))
   end
  elseif phase=='braking' and math.abs(car:getCurrentSpeedKmHour())<=.2 then
-  assert(origin.y-car:getY()>=distance,'Missing actual northbound displacement')
   window=Window.show();set('check-traces')
  elseif phase=='check-traces' then
   -- Refresh requests a new asynchronous status when the window was closed for >2s.

@@ -10,6 +10,7 @@ local function set(p) phase=p;since=getTimestampMs();log('SERVER_STAGE '..phase)
 local function send(cmd,args) sendServerCommand(player,M,cmd,args or {}) end
 local function receive(cmd,p,args)
  assert(p:getUsername()=='client1' and (not player or player==p),'Foreign Host pilot actor')
+ if cmd=='spawn' or cmd=='restore' then World.checkTraffic() end
  if cmd=='restore' then
   assert(Config.mode=='restore' and phase=='joining' and not car and not p:getVehicle(),'Invalid restore request')
   World.whileParked(p)

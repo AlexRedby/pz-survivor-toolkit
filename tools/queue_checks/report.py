@@ -765,6 +765,14 @@ def summary(report):
                              + '; game=' + 'x'.join(map(str, value['core'])))
     trees = report['provenance'].get('game_input_trees')
     lines.append('Live game trees: ' + ('unsealed (legacy report)' if trees is None else ', '.join(trees) if trees else 'NOT VERIFIED'))
+    evidence = report['functional'].get('evidence') or {}
+    motion = evidence.get('motion') if isinstance(evidence, dict) else None
+    if isinstance(motion, dict) and 'primary_available' in motion and report['functional']['status'] == 'captured':
+        extent = 'full' if motion['full_route'] else 'partial'
+        primary = 'eligible' if motion['primary_available'] else 'unavailable'
+        lines.append(f"Host drive {extent}, {evidence['traffic']} traffic, {motion['end_reason']} at "
+                     f"{motion['end_progress_tiles']:.1f} tiles and {motion['end_speed_kmh']:.1f} km/h, "
+                     f"primary section {primary}")
     for role, counts in report["functional"]["clients"].items():
         lines.append(role + ": " + ", ".join(str(counts.get(status, 0)) + " " + status for status in ("passed", "skipped", "failed", 'captured') if status != 'captured' or counts.get(status)))
     for role, audit in report["runtime"]["roles"].items():
