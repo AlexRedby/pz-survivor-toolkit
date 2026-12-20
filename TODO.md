@@ -4,8 +4,8 @@
 
 - [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
 - [ ] Before enabling animal animation preparation outside diagnostics, test a real same-JVM Host rejoin, late overrides and Lua reload. Verify startup cost and natural driving benefit without altering action groups or server authority.
-- [ ] Profile common character animation variable registration during fresh Host zombie arrivals. Separate immutable setup from per-instance bindings and measure the complete native creation path without pre-spawning zombies or changing RNG.
-- [ ] Attribute the separate chunk processing spike near Y 10476 on the sealed Muldraugh route by square and object workload, independent of zombie packets and downstream drawing.
+- [ ] Measure repeated neighbour and collision work during client loadInMainThread on dense multilevel chunks. Distinguish pathfinding from collision and visibility. Require equivalent matrices, links and lower whole chunk CPU before retaining a shortcut.
+- [ ] Time building-key checks and nearest-building searches within Host zombie synchronization, outside creation. Verify actual packet savings before changing the search. Preserve candidate order, key eligibility, RNG and server authority.
 - [ ] Check repeated animation variable lookups inside one zombie action evaluation. Preserve state transitions, callbacks, network AI and visibility. Do not infer skip safety for remote zombies from the single-driver sample.
 - [ ] Compare the cost of OnClothingUpdated subscribers on equivalent inventory and equipment with the current recipe lifecycle fix. Separate catalogue access, Lua projection, backpacks and other callbacks.
 - [ ] Only revisit animation slot reservation for proven allocation-related stalls or repeatable whole-activation savings across both call orders. Keep the original creation and reuse paths, RNG, callbacks and authority intact.

@@ -23,9 +23,11 @@ class HostDrivingTests(unittest.TestCase):
             anchors = ''.join('[HOST_DRIVE] CLOCK side='+side+' event='+event+' before_ns=100 wall_ms=1000 after_ns=110 pid=42 thread=1\n'
                 for event in ('begin','phase-2','phase-3','phase-4','finish'))
             if side == 'client':
+                anchors = anchors.replace('[HOST_DRIVE] CLOCK side=client event=phase-2',
+                    '[HOST_DRIVE] BEGIN side=client population=native zoom=2.5\n[HOST_DRIVE] CLOCK side=client event=phase-2')
                 anchors += '[HOST_DRIVE] NAVIGATOR ready=true t=950 wait_ms=2500\n'
                 anchors += '[HOST_DRIVE] SCENE t=1100 phase=driving visible=20 navigatorReady=true\n'
-                anchors += ''.join('[HOST_DRIVE] SAMPLE t='+str(1000+i*100)+' phase=driving vehicle=7 driver=0 pos=10594,'+str(10650-i*50)+' speed=90\n' for i in range(11))
+                anchors += ''.join('[HOST_DRIVE] SAMPLE t='+str(1000+i*100)+' phase=driving vehicle=7 driver=0 pos=10594,'+str(10650-i*50)+' speed=90 zoom=2.5\n' for i in range(11))
                 anchors += '[HOST_DRIVE] COMPLETE driving-muldraugh client1\n'
             stages = ['logic', 'on_tick', 'render', 'cell', 'chunk'] if side == 'client' else ['chunk']
             if side == 'client': anchors += '[HOST_DRIVE] CALLBACKS observed=123\n'
@@ -54,6 +56,22 @@ class HostDrivingTests(unittest.TestCase):
     def test_real_capture_shape_passes(self):
         adapter.validate(self.selection)
         self.assertEqual(self.verify()['issues'],[])
+    def test_viewport_must_hold_through_capture_even_if_restored(self):
+        path = self.root / 'client1-launch.log'
+        clean = path.read_text()
+        resize = 'Screen resolution changed from 1600x900 to 1728x1020 fullScreen=false\n'
+        path.write_text(resize + clean)
+        self.assertEqual(self.verify()['issues'], [])
+        phase = '[HOST_DRIVE] CLOCK side=client event=phase-2'
+        for bad in (clean.replace(phase, resize + phase, 1),
+                    clean.replace(phase, 'Maximum zoom changed\n' + phase, 1),
+                    clean.replace('speed=90 zoom=2.5', 'speed=90 zoom=1', 1),
+                    clean.replace('speed=90 zoom=2.5', 'speed=90', 1)):
+            path.write_text(bad)
+            result = self.verify()
+            self.assertEqual(result['outcomes'][0]['status'], 'failed')
+            self.assertTrue(any('zoom' in issue for issue in result['issues']))
+
     def test_slow_cycle_retains_speed_dip_and_separates_time_outside_frame(self):
         rows = [dict(channel='game_interval', phase='2', start_ns='1000000', end_ns='9000000'),
                 dict(channel='game', phase='2', start_ns='3000000', end_ns='9000000',
@@ -399,6 +417,52 @@ class HostDrivingWorldTests(unittest.TestCase):
                 self.assertFalse(self.lua.eval('function() return pcall(world.find) end')()[0])
 
 
+class GridEvidence(unittest.TestCase):
+    def setUp(self):
+        cache = tempfile.TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        self.root = Path(cache.name)
+        self.path = self.root / 'client1/grid.csv'
+        self.path.parent.mkdir()
+        self.stages = self.path.with_name('host-stages-client.csv')
+        self.stages.write_text('stage,start_ns,end_ns,chunk_x,chunk_y,cpu_ns\n'
+                               'chunk,100,900,15,20,600\nchunk_main_load,105,200,0,0,90\n')
+        self.rows = ('start_ns,wall_ns,x,y,z,objects,mask,0_listener.lua_10\n'
+                     '250,100,120,160,1,7,1,75\n500,200,127,167,0,1,-1,0\n')
+        self.path.write_text(self.rows)
+        self.receipt = '[HOST_DRIVE] GRID squares=2 listeners=1\n'
+
+    def verify(self, enabled=True, server=''):
+        return adapter._grid_probe(self.root, dict(options=dict(grid_probe=enabled)), self.receipt, server)
+
+    def test_grid_probe_requires_real_nested_measurements(self):
+        result = self.verify()
+        self.assertEqual((result['chunk_cpu_ns'], result['native_load_cpu_ns'], result['grid_event_wall_ns']),
+                         (600, 90, 300))
+        self.assertEqual(result['sampled_listener_ns'], {'0_listener.lua_10': 75})
+        for before, after in [('250,100', '130,100'), ('127,167', '128,167'), ('1,75', '1,150'), ('-1,0', '-1,1'),
+                              ('500,200', '330,200'), ('500,200', '810,200'), ('-1,0', '1,1')]:
+            with self.subTest(change=after), self.assertRaises(ValueError):
+                self.path.write_text(self.rows.replace(before, after))
+                self.verify()
+        self.path.write_text(self.rows)
+        stages = self.stages.read_text()
+        for changed in (stages.replace('105,200', '50,200'), stages.replace('0,0,90', '0,0,700'),
+                        stages + 'chunk,950,980,15,21,10\n', stages + 'chunk_main_load,201,220,0,0,10\n'):
+            with self.subTest(stages=changed), self.assertRaises(ValueError):
+                self.stages.write_text(changed)
+                self.verify()
+
+    def test_grid_probe_is_client_only_and_opt_in(self):
+        with self.assertRaises(ValueError):
+            self.verify(False)
+        with self.assertRaises(ValueError):
+            self.verify(server=self.receipt)
+        self.receipt = self.receipt.replace('squares=2', 'squares=3')
+        with self.assertRaises(ValueError):
+            self.verify()
+
+
 class ActorEvidence(unittest.TestCase):
     def setUp(self):
         cache = tempfile.TemporaryDirectory()
@@ -463,10 +527,12 @@ class ActorEvidence(unittest.TestCase):
             resources={'exclusive':True},options=self.options)
         adapter.validate(selection)
         for change in (dict(world_template=None),dict(driving_seed=True),dict(animal_trial='invalid'),
-                       dict(animal_trial=False),dict(animal_encounters='false')):
+                       dict(animal_trial=False),dict(animal_encounters='false'),dict(grid_probe='false')):
             with self.assertRaises(ValueError):
                 adapter.validate(dict(selection,options={**self.options,**change}))
         self.options = {'mp_host':True}
+        with self.assertRaises(ValueError):
+            adapter.validate(dict(selection, options={**self.options, 'grid_probe': True}))
         with self.assertRaises(ValueError):
             self.check(self.text)
         self.file.unlink()

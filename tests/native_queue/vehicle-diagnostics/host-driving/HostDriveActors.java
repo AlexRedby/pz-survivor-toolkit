@@ -51,7 +51,9 @@ public final class HostDriveActors {
         return t;
     }
 
-    public static int beginEvent(zombie.Lua.Event e) {
+    public static int beginEvent(zombie.Lua.Event e, Object[] args) {
+        if (Thread.currentThread() == owner && "LoadGridsquare".equals(e.name))
+            return -HostDriveGrid.square(args);
         if (Thread.currentThread() != owner || !"OnZombieUpdate".equals(e.name)) return 0;
         seenEvent++;
         if (event != 0) { failed++; return 0; }
@@ -63,6 +65,7 @@ public final class HostDriveActors {
     }
 
     public static void end(int t) {
+        if (t < 0) { HostDriveGrid.closeSquare(-t); return; }
         if (t == 0) return;
         time[t - 1] = System.nanoTime() - start[t - 1];
         if (anim == t) anim = 0;
@@ -131,7 +134,7 @@ public final class HostDriveActors {
     public static class Dispatch {
         @Patch.OnEnter public static void enter(@Patch.This zombie.Lua.Event e, @Patch.Argument(0) se.krka.kahlua.vm.KahluaTable env,
                 @Patch.Argument(1) se.krka.kahlua.integration.LuaCaller caller, @Patch.Argument(2) Object[] args,
-                @Patch.Local("tok") int tok) { tok = HostDriveActors.beginEvent(e); }
+                @Patch.Local("tok") int tok) { tok = HostDriveActors.beginEvent(e, args); }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("tok") int tok) { HostDriveActors.end(tok); }
     }
 

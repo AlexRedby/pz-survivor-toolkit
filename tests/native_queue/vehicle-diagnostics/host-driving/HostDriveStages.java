@@ -18,7 +18,7 @@ public final class HostDriveStages {
         "ui_frame", "grid_stacks", "visibility_checks", "prepare_chunks", "occlusion", "lighting",
         "draw_tiles", "exterior_walls", "cutaways", "ui_require",
         "animal_packet", "animal_init", "animal_load", "state_parse", "node_parse", "find_dirs", "find_files",
-        "zombie_packet", "zombie_fresh", "zombie_reuse", "character_callbacks", "zombie_states"};
+        "zombie_packet", "zombie_fresh", "zombie_reuse", "character_callbacks", "zombie_states", "chunk_main_load"};
     private static volatile Thread owner;
     private static boolean renderProbe;
     private static int uiPhase, uiRandom, uiCall;
@@ -107,13 +107,18 @@ public final class HostDriveStages {
         // accept Object here. Binding Object[] prevents class transformation.
         @Patch.OnEnter public static void before(@Patch.Argument(0) se.krka.kahlua.vm.KahluaThread thread,
                 @Patch.Argument(1) Object function, @Patch.Argument(2) Object args,
-                @Patch.Local("began") long began, @Patch.Local("zombieBegin") long zombieBegin) {
+                @Patch.Local("began") long began, @Patch.Local("zombieBegin") long zombieBegin,
+                @Patch.Local("gridListener") int gridListener) {
+            gridListener = HostDriveGrid.beginCallback(function);
+            if (gridListener != 0) return;
             zombieBegin = HostDriveActors.beginCallback(function);
             if (zombieBegin == 0) began = callbackBegin(function);
         }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("began") long began,
-                @Patch.Local("zombieBegin") long zombieBegin, @Patch.Argument(1) Object function) {
-            if (zombieBegin != 0) HostDriveActors.endCallback(zombieBegin);
+                @Patch.Local("zombieBegin") long zombieBegin, @Patch.Local("gridListener") int gridListener,
+                @Patch.Argument(1) Object function) {
+            if (gridListener != 0) HostDriveGrid.endCallback(gridListener);
+            else if (zombieBegin != 0) HostDriveActors.endCallback(zombieBegin);
             else callbackEnd(began, function);
         }
     }
@@ -147,6 +152,8 @@ public final class HostDriveStages {
         actorClient = !server && Files.isRegularFile(cache.resolve("host-animal-trial.txt"));
         animalDepth = zombiePacket = zombieCreation = 0;
         if (actorClient) HostDriveActors.start(cache);
+        if (actorClient && Files.isRegularFile(cache.resolve("host-grid-probe.txt")))
+            HostDriveGrid.start(cache);
         owner = Thread.currentThread();
         renderProbe = !server && Files.isRegularFile(cache.resolve("host-render-enabled.txt"));
         widget = renderProbe ? new String[capacity] : null;
@@ -352,6 +359,7 @@ public final class HostDriveStages {
         owner = null;
         HostDriveLighting.finish();
         HostDriveActors.finish();
+        HostDriveGrid.finish();
         System.out.println("[HOST_DRIVE] CALLBACKS observed=" + callbacks);
         int trailing = 0;
         try (var out = Files.newBufferedWriter(file)) {
@@ -382,8 +390,10 @@ public final class HostDriveStages {
     public static class Admission {
         @Patch.OnEnter public static void enterChunk(@Patch.This IsoChunk chunk, @Patch.Local("token") int token) {
             token = HostDriveStages.enter(0, chunk, 0);
+            if (token != 0) HostDriveGrid.admission(true);
         }
         @Patch.OnExit(onThrowable=Throwable.class) public static void exit(@Patch.Local("token") int token) {
+            if (token != 0) HostDriveGrid.admission(false);
             leave(token);
         }
     }
