@@ -1,6 +1,5 @@
 package net.alexredby.pztoolkitjavapatches;
 
-import java.io.ByteArrayOutputStream;
 import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,8 +11,6 @@ import me.zed_0xff.zombie_buddy.PatchEngine;
 import net.alexredby.pztoolkitjavapatches.GridScanSource.Target;
 import se.krka.kahlua.converter.KahluaConverterManager;
 import se.krka.kahlua.j2se.J2SEPlatform;
-import se.krka.kahlua.luaj.compiler.LuaCompiler;
-import se.krka.kahlua.vm.ChunkOrigin;
 import se.krka.kahlua.vm.KahluaThread;
 import sun.misc.Unsafe;
 import zombie.Lua.KahluaNumberConverter;
@@ -33,12 +30,6 @@ import zombie.network.GameServer;
 public final class GridScanChecks {
     private static void check(boolean pass, String message) {
         if (!pass) throw new AssertionError(message);
-    }
-
-    private static byte[] compiled(String source, String name) throws Exception {
-        var bytes = new ByteArrayOutputStream();
-        LuaCompiler.loadis(new StringReader(source), name, LuaManager.env, ChunkOrigin.NONE).prototype.dump(bytes);
-        return bytes.toByteArray();
     }
 
     private static void provider(Path workshop, Target target, String relative) throws Exception {
@@ -63,8 +54,8 @@ public final class GridScanChecks {
         files.getModIDs().add(target.mod);
         String name = selected.getFileName().toString();
         check(target.ready() && GridScanSource.candidate(target.path) != null, "missing provider or bridge " + target);
-        var expected = compiled(reviewed, name);
-        var vanilla = compiled(original, name);
+        var expected = LuaCompilerProbe.dump(reviewed, name);
+        var vanilla = LuaCompilerProbe.dump(original, name);
         check(!Arrays.equals(expected, vanilla), "no change " + target);
         var scope = GridScanSource.begin(target.path);
         try {
@@ -75,12 +66,12 @@ public final class GridScanChecks {
             } finally {
                 GridScanSource.end(nested);
             }
-            check(Arrays.equals(compiled(original, name), expected), "woven input " + target);
-            check(Arrays.equals(compiled(original, name), vanilla), "reader scope reused");
+            check(Arrays.equals(LuaCompilerProbe.dump(original, name), expected), "woven input " + target);
+            check(Arrays.equals(LuaCompilerProbe.dump(original, name), vanilla), "reader scope reused");
         } finally {
             GridScanSource.end(scope);
         }
-        check(Arrays.equals(compiled(original, name), vanilla), "scope leaked");
+        check(Arrays.equals(LuaCompilerProbe.dump(original, name), vanilla), "scope leaked");
         scope = GridScanSource.begin(selected.toString());
         try {
             files.activeFileMap.put(key, version.resolve("mod.info").toString());
