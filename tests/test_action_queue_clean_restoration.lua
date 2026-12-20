@@ -381,5 +381,30 @@ for _,terminal in ipairs({'completed','canceled'})do
 end
 end
 end
+-- A matching last dose is insufficient if a different graffiti object has
+-- already appeared on this square. A late terminal must not revive the queue.
+do
+    local f=prep('graffiti',{client=true,editor=false,exact=true})
+    local body=assert(f.enqueue())
+    tail(f)
+    drive(f,body);f.start(body)
+    body.toolkitNativeTransaction,body.toolkitNativeKind=112,body.Type
+    f.acknowledge(body,'started')
+    local replacement={getSquare=function()return f.square end,getObjectIndex=function()return 0 end}
+    f.square.getGraffitiObject=function()return replacement end
+    f.fluid.amount=0
+    assert(f.square:haveGraffiti() and not body:isValid(),'expected last-dose invalidity on replaced graffiti')
+    f.phase(body,'stop')
+    assert(not f.queue.toolkitOutcomeWait and not f.queue.toolkitCancel,
+        'Host kept a completion wait for a different graffiti object')
+    f.remove(body);f.queue:tick()
+    assert(not f.queue.current and #f.queue.queue==0,'replacement graffiti did not take the native stop path')
+    f.acknowledge(body,'completed');f.queue:tick()
+    assert(not f.queue.current and not f.player.readItem and not f.payments
+        and f.square:haveGraffiti() and f.square:getGraffitiObject()==replacement
+        and f.cleanTool.container==f.inventory and f.cleaner.container==f.inventory
+        and f.player.primary==f.cleanTool and f.player.secondary==f.cleaner,
+        'late completion restored gear or resumed work after a native stop')
+end
 if TestCoverage then TestCoverage('source-contract','passed')end
 print('PASS source-backed blood/graffiti cleanup: stock selection/grips, paid fluid/world effects, exact empty bottle return, cancellation and Host terminal wait')

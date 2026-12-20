@@ -4,22 +4,21 @@ local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Ground = require 'PZSurvivorToolkit/ActionQueueShovelGround'
 local installGround = Ground.install
-local observeGroundInputs, groundEffectVisible = Ground.observeInputs, Ground.effectVisible
-local groundPending, groundOutputGrips, groundReturnTicket = Ground.pending, Ground.outputGrips, Ground.returnTicket
+local groundOutputGrips, groundReturnTicket = Ground.outputGrips, Ground.returnTicket
 local FuelBatch = require 'PZSurvivorToolkit/ActionQueueDeviceFuelBatch'
 local captureFuelBatch, runFuelBatch = FuelBatch.capture, FuelBatch.run
 local VehicleFuel = require 'PZSurvivorToolkit/ActionQueueVehicleFuel'
 local bindFuelMenu, bindFuelContinuation = VehicleFuel.bindMenu, VehicleFuel.bindContinuation
 local fuelReleaseHand = VehicleFuel.releaseHand
 local Cleaning = require 'PZSurvivorToolkit/ActionQueueCleaning'
-local cleaning, installCleaning = Cleaning.applies, Cleaning.install
-local selectCleaner, observeCleaningInputs = Cleaning.selectCleaner, Cleaning.observeInputs
-local lastDoseVisible = Cleaning.lastDoseVisible
+local installCleaning, selectCleaner = Cleaning.install, Cleaning.selectCleaner
 local Ashes = require 'PZSurvivorToolkit/ActionQueueAshes'
-local installAshes, ashApproachObject, ashesRemoved = Ashes.install, Ashes.approachObject, Ashes.completed
+local installAshes, ashApproachObject = Ashes.install, Ashes.approachObject
 local Plants = require 'PZSurvivorToolkit/ActionQueueVegetation'
-local installPlants, selectHeldAxe, usedSelectedAxe = Plants.install, Plants.selectHeldAxe, Plants.usedSelectedAxe
-local treeFelled, bushRemoved = Plants.treeFelled, Plants.bushRemoved
+local installPlants, selectHeldAxe = Plants.install, Plants.selectHeldAxe
+local Outcomes = require 'PZSurvivorToolkit/ActionQueueWorldOutcomes'
+local registerOutcomes, cleanupCheck = Outcomes.register, Outcomes.cleanupCheck
+local successful, preserveStop = Outcomes.successful, Outcomes.preserveStop
 
 -- Classify and validate each native body from the same list. The menu mode
 -- determines which preparation rows may precede it.
@@ -102,41 +101,8 @@ end
 local function live(episode)
     return enabled(episode.actor) and owned(episode)
 end
-local function completedChild(episode)
-    local action=episode.nativeChild
-    if not action then return true end
-    if not episode.childCompleted or not episode.target.binding.acceptsChild(episode.target,action) then return false end
-    if not isClient() then return true end
-    local receipt=episode.childReceipt
-    return receipt and Toolkit.ActionQueueAcknowledgements.observe(action,receipt)=='completed'
-end
 local function command(episode,callback)
-    local function ready()
-        if episode.clientTool and episode.clientTool.paid then
-            if episode.stopped or episode.invalid or not live(episode) or not episode.completed then return true end
-            if episode.paid then return true end
-            local outcome
-            if episode.clientTool.nativeOutcome and isClient() and episode.receipt then
-                outcome=Toolkit.ActionQueueAcknowledgements.observe(episode.body,episode.receipt)
-                if outcome=='canceled' or outcome=='rejected' then return true end
-            end
-            if (not episode.clientTool.nativeOutcome or not isClient() or outcome=='completed') and completedChild(episode) and episode.paidSnapshot then
-                local paid,terminal=episode.target.binding.paid(episode.body,episode.target,episode.paidSnapshot,outcome,episode.receipt)
-                if paid then episode.paid=true;return true end
-                if terminal then return true end
-            end
-            episode.deadline=episode.deadline or getTimestampMs()+30000
-            return getTimestampMs()>=episode.deadline
-        end
-        if not isClient() or episode.stopped or not episode.receipt then return true end
-        local ack=Toolkit.ActionQueueAcknowledgements
-        local state=episode.receipt and ack.observe(episode.body,episode.receipt)
-        if state and state~='started' then
-            return state~='completed' or episode.mode~='ground' or not groundPending(episode)
-        end
-        episode.deadline=episode.deadline or getTimestampMs()+30000
-        return getTimestampMs()>=episode.deadline
-    end
+    local ready=cleanupCheck(episode,live)
     local action=Toolkit.ActionQueueOperations.command(episode.actor,callback,{}, {ready=ready})
     action[commandMarker]=function(candidate) return candidate==action and action.addActionsFunction==callback end
     return action
@@ -185,89 +151,7 @@ local function install()
                 equipment=action.character,deferred=true,cancelWaiting=true}
         end,
     })
-    local function observeInputs(action)
-        local episode=action[bodyMarker]
-        if not episode then return end
-        if cleaning(episode) then observeCleaningInputs(action,episode)
-        elseif episode.mode=='ground' then observeGroundInputs(action,episode) end
-    end
-    local function observePaid(action,starting)
-        local episode=action[bodyMarker]
-        -- A shared dose must start from the preceding paid balance. A late
-        -- Host perform can already see the second result.
-        if episode and episode.clientTool and episode.clientTool.paid and not episode.paidSnapshot
-            and (starting or not episode.target.previousPayment)
-            and action==episode.body and live(episode) then
-            episode.paidSnapshot=episode.target.binding.observeStarted(action,episode.target)
-        end
-    end
-    lifecycle.registerObserver('world-scrap-restoration',{
-        started=function(action) observeInputs(action);observePaid(action,true) end,
-        begin=function(action,phase)
-            if phase=='perform' then
-                local episode=action[bodyMarker]
-                if episode and episode.clientTool then episode.performEntered=true end
-                observePaid(action)
-            end
-            -- Host replication may already contain the paid amount by client
-            -- perform. Its start snapshot plus authenticated terminal owns the
-            -- result; SP also checks the dose immediately before native payment.
-            if not isClient() and phase=='complete' then
-                observeInputs(action)
-                local episode=action[bodyMarker]
-                if episode and episode.clientTool and episode.clientTool.completionWitness
-                    and episode.paidSnapshot and not episode.stopped then
-                    episode.target.binding.observeCompleting(action,episode.target,episode.paidSnapshot)
-                end
-            end
-            return action[bodyMarker]~=nil or action[childMarker]~=nil
-        end,
-        finish=function(action,phase,succeeded)
-            local parent=action[childMarker]
-            if parent and (isClient() and phase=='perform' or not isClient() and phase=='complete') then
-                parent.childCompleted=succeeded==true
-            end
-            local episode=action[bodyMarker]
-            if episode and episode.clientTool then
-                local witness=episode.clientTool.completionWitness
-                if phase=='complete' and (episode.mode=='vehiclePart' or witness) and episode.paidSnapshot
-                    and (succeeded==true or witness) then
-                    episode.target.binding.observeCompleted(action,episode.target,episode.paidSnapshot,succeeded)
-                end
-                if phase=='perform' and action==episode.body and succeeded==true then
-                    episode.completed=(not episode.clientTool.paid or episode.paidSnapshot~=nil) and (not episode.clientTool.vehicle or (action.part==episode.target.object
-                        and action.vehicle==action.part:getVehicle() and same(action.item,episode.loans[1].item)))
-                end
-            elseif episode and phase=='complete' and succeeded==true and not isClient() then
-                if episode.mode=='tree' then episode.completed=treeFelled(action,episode)
-                elseif episode.mode=='ashes' then episode.completed=ashesRemoved(action,episode)
-                else episode.completed=true end
-            end
-        end,
-    })
-    -- Acknowledgements receives first. Capture the authenticated Started
-    -- receipt while the exact row is still current; observe remains valid after
-    -- native Done advances the queue and the terminal packet follows it.
-    Events.OnServerCommand.Add(function(module,name,args)
-        if module~='PZSurvivorToolkitActions' or name~='State' or not isClient() or type(args)~='table' then return end
-        for actor,queue in pairs(ISTimedActionQueue.queues) do
-            local action=queue.current
-            local episode=action and action[bodyMarker]
-            if episode and (not episode.clientTool or episode.clientTool.nativeOutcome) and episode.actor==actor and actor:getOnlineID()==args.player and not episode.receipt then
-                local receipt=Toolkit.ActionQueueAcknowledgements.capture(action)
-                if receipt then
-                    episode.receipt=receipt
-                    -- Host may publish the picked-up replica or grip after the
-                    -- local allocation boundary. Recheck on native admission.
-                    if episode.mode=='deviceFuel' or episode.mode=='extinguisher' then pcall(observePaid,action) end
-                end
-            end
-            local parent=action and action[childMarker]
-            if parent and parent.actor==actor and actor:getOnlineID()==args.player and not parent.childReceipt then
-                parent.childReceipt=Toolkit.ActionQueueAcknowledgements.capture(action)
-            end
-        end
-    end)
+    registerOutcomes(lifecycle,bodyMarker,childMarker,live)
     installed=true
     return true
 end
@@ -641,15 +525,6 @@ function Scrap.observeNative(action)
     if not active then return end
     local ok=pcall(observe,action)
     if not ok and active then active.invalid=true end
-end
-local function successful(episode)
-    if episode.stopped or episode.invalid or cleaning(episode) and episode.cleanerFunded~=true
-        or episode.mode=='ground' and episode.groundFunded~=true then return false end
-    if episode.clientTool and episode.clientTool.paid then return episode.completed==true and episode.paid==true end
-    if not isClient() or episode.clientTool then return episode.completed==true end
-    if episode.mode=='tree' and not usedSelectedAxe(episode,episode.body) then return false end
-    local ack=Toolkit.ActionQueueAcknowledgements
-    return ack~=nil and episode.receipt~=nil and ack.observe(episode.body,episode.receipt)=='completed'
 end
 local function cleanupAllowed(episode)
     return successful(episode) or (episode.mode=='ashes' or episode.mode=='ground') and episode.skipped==true
@@ -1128,68 +1003,13 @@ function Scrap.cursor(callback,cursor,...)
     if not ok or not episode then return callback(cursor,...) end
     return runEpisode(episode,callback,cursor,...)
 end
--- Object replication can precede the standard Done packet. Only this exact
--- admitted native body with its already-captured Started receipt may retain its
--- queue until that terminal; missing objects alone grant no successful effect.
-local function removedTarget(episode,action)
-    if episode.mode=='ground' then
-        return action==episode.body and native(action,episode) and groundEffectVisible(action,episode)
-    end
-    if episode.mode=='petrol' or episode.mode=='deviceFuel' or episode.mode=='extinguisher' or episode.mode=='wreck' then
-        local binding=episode.target.binding
-        if action~=episode.body or not episode.paidSnapshot or not binding.resultVisible then return false end
-        local visible,replacement=binding.resultVisible(action,episode.target,episode.paidSnapshot)
-        return visible and native(action,episode,nil,replacement)
-    end
-    if cleaning(episode) then
-        return action==episode.body and native(action,episode) and lastDoseVisible(action,episode)
-    end
-    if episode.mode=='tree' then
-        return action==episode.body and native(action,episode) and treeFelled(action,episode)
-    end
-    if episode.mode=='bush' then
-        return action==episode.body and native(action,episode) and bushRemoved(action,episode)
-    end
-    return action==episode.body and action.Type=='ISMoveablesAction' and action.mode=='scrap'
-        and action.object==episode.target.object and action.square==episode.target.square
-        and action.moveProps==episode.bodyProps and native(action,episode) and not action:isValidObject()
-end
-local function preserveRemovedTarget(episode,action,queue)
-    local actor=episode.actor
-    if not isClient() or not removedTarget(episode,action) or not action.action
-        or action.action:getTable()~=action or actor:pressedCancelAction()
-        or actor:isPlayerMoving() or actor:pressedMovement(false)
-        or action.stopOnRun and (actor:isRunning() or actor:isSprinting())
-        or action.stopOnAim and actor:isAiming() or queue.toolkitGroupCancel or queue.toolkitResume then return false end
-    local ack,lifecycle=Toolkit.ActionQueueAcknowledgements,Toolkit.ActionQueueLifecycle
-    local receipt=episode.receipt
-    if not receipt or ack.capture(action)~=receipt then return false end
-    local state=ack.state(action,receipt)
-    if state~='started' and state~='completed' then return false end
-    if episode.removalWait then
-        return queue.toolkitCancel==action and queue.toolkitOutcomeWait==episode.removalWait
-            and queue.toolkitStopIntent==episode.removalIntent and episode.removalWait.acknowledgement==receipt
-    end
-    if queue.toolkitCancel or queue.toolkitStopIntent or queue.toolkitOutcomeWait
-        or not Proof.closure(lifecycle.prepareStop,'ActionQueueLifecycle.lua') then return false end
-    -- Called inside the existing native Base.stop bridge. This does not request
-    -- another stop, perform the body, or grant generic cancellation/edit rights.
-    if not lifecycle.prepareStop(queue,action,'scrap-target-completion','action') then return false end
-    episode.removalWait,episode.removalIntent=queue.toolkitOutcomeWait,queue.toolkitStopIntent
-    local waiting=episode.removalWait~=nil and episode.removalWait.acknowledgement==receipt
-    if waiting and (episode.mode=='petrol' or episode.mode=='deviceFuel' or episode.mode=='extinguisher' or episode.mode=='wreck') then
-        -- A replicated result can invalidate the client action before Done.
-        -- The correlated completion and the provider still have to prove payment.
-        episode.completed=true
-    end
-    return waiting
-end
+
 function Scrap.stopped(action,queue)
     local episode=action[bodyMarker] or action[memberMarker] or action[childMarker]
     if not episode or not queue or queue.current~=action or queue.queue[1]~=action or not owned(episode) then return end
     -- The server may have removed the target before Done reaches this client.
     -- The admitted body's receipt still protects later actions after opt-out.
-    if preserveRemovedTarget(episode,action,queue) then return end
+    if preserveStop(episode,action,queue,native) then return end
     -- Stock SP can stop after the final dose or cleaning stroke. Only the
     -- binding that observed the paid endpoint may keep the rest of the queue.
     local reason=episode.mode=='animalCare' and episode.target.effect=='water' and 'animal-watering-finished'

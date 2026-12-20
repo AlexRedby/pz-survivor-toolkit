@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.191
+
+- Separated Host confirmation and resource checks from the queue that returns borrowed tools. A new regression test covers graffiti replaced during cleaning. A late server reply cannot restart the canceled queue or return the tools automatically.
+
 ### 0.2.190
 
 - Moved tool selection for queued cutting, cleaning and shoveling into a shared module. A new regression test checks that repeated clicks on a cleared ash pile leave the next sweep waiting for its turn and the broom returns to its original container.
