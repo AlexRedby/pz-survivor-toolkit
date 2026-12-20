@@ -55,7 +55,12 @@ class HostDrivingTests(unittest.TestCase):
     def verify(self): return adapter.verify(self.root,self.selection,{})
     def test_real_capture_shape_passes(self):
         adapter.validate(self.selection)
-        self.assertEqual(self.verify()['issues'],[])
+        result = self.verify()
+        self.assertEqual(result['issues'], [])
+        pacing = result['evidence']['timing']['client']['swap_pacing']
+        self.assertEqual(pacing['driving']['intervals'], 14)
+        self.assertEqual(pacing['fast']['long_count'], 0)
+
     def test_viewport_must_hold_through_capture_even_if_restored(self):
         path = self.root / 'client1-launch.log'
         clean = path.read_text()
@@ -71,6 +76,32 @@ class HostDrivingTests(unittest.TestCase):
             result = self.verify()
             self.assertEqual(result['outcomes'][0]['status'], 'failed')
             self.assertTrue(any('zoom' in issue for issue in result['issues']))
+
+    def test_swap_pacing_excludes_release_and_keeps_threshold_and_speed_boundaries(self):
+        rows = []
+        start = 0
+        for ms, speed in [(500, 70), (50, 60), (51, 59), (80, 65), (19, 62)]:
+            end = start + ms * 1_000_000
+            rows.append(dict(channel='swap', phase='2', start_ns=start, end_ns=end, speed_kmh=speed))
+            start = end
+        result = adapter._swap_pacing(rows)
+        driving = result['driving']
+        self.assertEqual((driving['intervals'], driving['long_count'], driving['long_total_ms'],
+                          driving['excess_ms'], driving['p99_ms']), (4, 2, 131, 31, 80))
+        self.assertAlmostEqual(driving['excess_ms_per_second'], 155)
+        fast = result['fast']
+        self.assertEqual((fast['intervals'], fast['long_count'], fast['long_total_ms']), (3, 1, 80))
+        self.assertIsNone(adapter._swap_pacing([dict(row, speed_kmh=40) for row in rows])['fast'])
+        with self.assertRaisesRegex(ValueError, 'discontinuous'):
+            adapter._swap_pacing(rows[:2] + rows[3:])
+
+    def test_swap_p99_uses_nearest_rank_for_complete_intervals(self):
+        rows = [dict(channel='swap', phase='2', start_ns=i * 10_000_000,
+                     end_ns=(i + 1) * 10_000_000, speed_kmh=70) for i in range(101)]
+        rows[-1]['end_ns'] += 100_000_000
+        result = adapter._swap_pacing(rows)['driving']
+        self.assertEqual((result['intervals'], result['p99_ms'], result['max_ms']), (100, 10, 110))
+        self.assertAlmostEqual(result['long_time_fraction'], 0.1)
 
     def test_slow_cycle_retains_speed_dip_and_separates_time_outside_frame(self):
         rows = [dict(channel='game_interval', phase='2', start_ns='1000000', end_ns='9000000'),
