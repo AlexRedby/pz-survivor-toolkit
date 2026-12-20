@@ -1,6 +1,7 @@
 -- Behavioural tests: the world and UI are doubles, not an in-game render test.
 local luaRoot = ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/"
 local client = luaRoot .. "client/"
+local useModOptionsFile = dofile(ProjectRoot .. "/tests/support/mod_options_file.lua")
 local count = 0
 
 local function equal(actual, expected, message)
@@ -66,19 +67,7 @@ local function setup(savedFile, mediaActive, medicineActive, navigatorActive, ex
     getCore = function() return core end
     Core, UIManager = nil, nil
     MainOptions = { instance = { isVisible = function() return world.optionsVisible == true end } }
-    getFileWriter = function()
-        world.saves = world.saves + 1
-        world.file = ""
-        return { write = function(_, text) world.file = world.file .. text end,
-            close = function() end }
-    end
-    getFileReader = function()
-        local lines = {}
-        for line in world.file:gmatch("[^\r\n]+") do lines[#lines + 1] = line end
-        local index = 0
-        return { readLine = function() index = index + 1; return lines[index] end,
-            close = function() end }
-    end
+    if NativeModOptionsSource then useModOptionsFile(world) end
     luautils = { split = function(text, separator)
         local parts = {}
         for part in text:gmatch("[^" .. separator .. "]+") do parts[#parts + 1] = part end

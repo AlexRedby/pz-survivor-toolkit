@@ -1,4 +1,5 @@
 local moduleRoot = ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/'
+local useModOptionsFile = dofile(ProjectRoot .. "/tests/support/mod_options_file.lua")
 table.wipe = table.wipe or function(values)
     for key in pairs(values) do values[key] = nil end
 end
@@ -41,11 +42,7 @@ local function run(initialEnhanced, lateVanilla)
             return parts
         end}
     local function loadPersisted(text)
-        getFileReader=function()
-            local lines={}; for line in text:gmatch('[^\r\n]+') do lines[#lines+1]=line end
-            local index=0
-            return {readLine=function() index=index+1; return lines[index] end,close=function() end}
-        end
+        useModOptionsFile({file = text})
         PZAPI.ModOptions:load()
     end
     round = function(value, precision) local scale=10^(precision or 0); return math.floor(value*scale+0.5)/scale end
