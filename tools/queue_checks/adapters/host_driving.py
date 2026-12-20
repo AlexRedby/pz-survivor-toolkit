@@ -19,6 +19,9 @@ CASE = 'driving-muldraugh'
 def validate(selection):
     fridge_trial.environment(selection, "client1")
     options = selection['options']
+    if type(options.get('grid_probe', False)) is not bool or (
+            options.get('grid_probe') and not options.get('animal_trial')):
+        raise ValueError('Grid diagnostics require an explicit actor trial')
     if 'animal_trial' in options and (options['animal_trial'] not in ('lazy', 'prepare')
             or not options.get('world_template') or options.get('driving_seed')):
         raise ValueError('Animal trial requires a sealed driving restore and lazy or prepare')
@@ -110,6 +113,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         probe = role == 'client1' and selection['options'].get('lighting_probe', False)
         render_probe = role == 'client1' and selection['options'].get('render_probe', False)
         detail = render_probe and selection['options'].get('render_detail', False)
+        grid = role == 'client1' and selection['options'].get('grid_probe', False)
+        if grid:
+            (cache / 'host-grid-probe.txt').write_text(CASE)
         if trial and role == 'client1':
             (cache / 'host-animal-trial.txt').write_text(trial)
         if detail:
@@ -127,6 +133,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
                 # checks in the Java fixture remain necessary.
                 if (not trial or role != 'client1') and source.name.startswith((
                         'HostDriveActors$', 'HostDriveStages$AnimalTiming', 'HostDriveStages$ZombieTiming')):
+                    continue
+                if not grid and source.name.startswith('HostDriveGrid$'):
                     continue
                 if not detail and source.name.startswith('HostDriveDetail$'):
                     continue
@@ -555,6 +563,78 @@ def _lighting(cache, log):
     return stats
 
 
+def _grid_probe(root, selection, text, server_text):
+    """Check that timed and reference events belong to the owning client chunk."""
+    cache = root / 'client1'
+    path = cache / 'grid.csv'
+    requested = selection['options'].get('grid_probe')
+    marker = MARKER + 'GRID '
+    if marker in server_text or (not requested and (marker in text or path.exists())):
+        raise ValueError('Grid diagnostics ran outside the selected client')
+    if not requested:
+        return None
+    receipt = re.findall(re.escape(marker) + r'squares=(\d+) listeners=(\d+)\s*$', text, re.M)
+    if len(receipt) != 1 or path.is_symlink() or not path.is_file():
+        raise ValueError('Missing grid diagnostics')
+    chunks = []
+    load_ends = []
+    chunk_cpu = native_cpu = event_wall = 0
+    with (cache / 'host-stages-client.csv').open(newline='') as stream:
+        for row in csv.DictReader(stream):
+            if row['stage'] not in ('chunk', 'chunk_main_load'):
+                continue
+            start, end, cpu = (int(row[k]) for k in ('start_ns', 'end_ns', 'cpu_ns'))
+            if end < start or cpu < 0:
+                raise ValueError('Invalid chunk timing')
+            if row['stage'] == 'chunk':
+                if chunks and start < chunks[-1][1]:
+                    raise ValueError('Overlapping chunk admissions')
+                chunks.append((start, end, int(row['chunk_x']), int(row['chunk_y']), cpu))
+                chunk_cpu += cpu
+            else:
+                # The current client calls loadInMainThread once, before the grid events.
+                if (len(load_ends) + 1 != len(chunks) or not chunks[-1][0] <= start <= end <= chunks[-1][1]
+                        or cpu > chunks[-1][4]):
+                    raise ValueError('Orphaned or inconsistent native chunk load')
+                load_ends.append(end)
+                native_cpu += cpu
+    if not chunks or len(load_ends) != len(chunks):
+        raise ValueError('Missing native chunk load timings')
+    starts = [c[0] for c in chunks]
+    timed = reference = last_end = 0
+    with path.open(newline='') as stream:
+        reader = csv.DictReader(stream)
+        listeners = (reader.fieldnames or [])[7:]
+        if (not listeners or reader.fieldnames[:7] != ['start_ns', 'wall_ns', 'x', 'y', 'z', 'objects', 'mask']
+                or any(not name.startswith(f'{i}_') for i, name in enumerate(listeners))):
+            raise ValueError('Missing or ambiguous listener columns')
+        totals = dict.fromkeys(listeners, 0)
+        for row in reader:
+            start, wall, x, y, objects, mask = (int(row[k]) for k in ('start_ns', 'wall_ns', 'x', 'y', 'objects', 'mask'))
+            i = bisect_right(starts, start) - 1
+            if (i < 0 or start < last_end or start < load_ends[i] or start + wall > chunks[i][1]
+                    or (x // 8, y // 8) != chunks[i][2:4] or objects < 0 or None in row):
+                raise ValueError('Invalid grid event placement')
+            last_end = start + wall
+            event_wall += wall
+            times = [int(row[k]) for k in listeners]
+            if (not -1 <= mask < 1 << len(times) or min(times) < 0 or sum(times) > wall
+                    or any(t and (mask < 0 or not mask & (1 << j)) for j, t in enumerate(times))):
+                raise ValueError('Invalid listener timing or mask')
+            if mask == -1:
+                reference += 1
+            else:
+                timed += 1
+                for name, duration in zip(listeners, times):
+                    totals[name] += duration
+    if (not reference or not timed or not all(totals.values())
+            or (timed + reference, len(listeners)) != tuple(map(int, receipt[0]))):
+        raise ValueError('Incomplete grid diagnostics')
+    return dict(native_loads=len(load_ends), chunk_cpu_ns=chunk_cpu, native_load_cpu_ns=native_cpu,
+                grid_event_wall_ns=event_wall, timed_squares=timed, reference_squares=reference,
+                sampled_listener_ns=totals)
+
+
 def _encounter_packets(cache, cohorts):
     """Match first use by kind and route position. This does not identify a network entity."""
     # The server creates an animal six tiles ahead of the marker. It can move before
@@ -656,11 +736,35 @@ def _animal_trial(root, selection, text, server_text):
                 first_packets=packets)
 
 
+def _check_drive_camera(text, sample_count):
+    """Catch transient resizes and zoom exceptions even if the Lua tick continued."""
+    marker = re.escape(MARKER)
+    capture = text.partition(MARKER + 'CLOCK side=client event=begin ')[2]
+    capture = capture.partition(MARKER + 'CLOCK side=client event=finish ')[0]
+    if 'Screen resolution changed from ' in capture or 'Maximum zoom changed' in capture:
+        raise ValueError('Host viewport or maximum zoom changed during capture')
+    initial = re.findall(marker + r'BEGIN side=client [^\r\n]*? zoom=(\S+)', capture)
+    zooms = re.findall(marker + r'SAMPLE t=\d+ phase=driving [^\r\n]*? zoom=(\S+)', text)
+    if len(initial) != 1 or len(zooms) != sample_count or not zooms:
+        raise ValueError('Missing Host driving zoom measurements')
+    expected = float(initial[0])
+    if not math.isfinite(expected) or expected <= 0 or any(
+            not math.isclose(float(z), expected, rel_tol=0, abs_tol=.001) for z in zooms):
+        raise ValueError('Inconsistent Host driving zoom')
+    return expected
+
+
 def verify(root, selection, catalog):
     root = Path(root)
     text = (root / 'client1-launch.log').read_text(errors='replace')
     server_text = (root / 'server-launch.log').read_text(errors='replace')
     issues, evidence = [], {'timing': {}, 'motion': {}, 'trace': {}}
+    try:
+        grid = _grid_probe(root, selection, text, server_text)
+        if grid:
+            evidence['grid_probe'] = grid
+    except (OSError, ValueError, TypeError, KeyError, csv.Error) as exc:
+        issues.append('Invalid Host grid probe: ' + str(exc))
     try:
         actor = _animal_trial(root, selection, text, server_text)
         if actor:
@@ -717,6 +821,10 @@ def verify(root, selection, catalog):
         issues.append('Missing native driving samples')
     ready = re.findall(re.escape(MARKER) + r'NAVIGATOR ready=true t=(\d+) wait_ms=(\d+)', text)
     scenes = re.findall(re.escape(MARKER) + r'SCENE t=(\d+) phase=driving ([^\r\n]*)', text)
+    try:
+        evidence['motion']['zoom'] = _check_drive_camera(text, len(samples))
+    except ValueError as exc:
+        issues.append('Invalid Host zoom or viewport: ' + str(exc))
     # Scene and driver sample are emitted from the same tick, using the same clock.
     sample_times = {r[0] for r in samples}
     begin = re.search(re.escape(MARKER) + r'CLOCK side=client event=begin before_ns=\d+ wall_ms=(\d+)', text)
@@ -760,6 +868,8 @@ def verify(root, selection, catalog):
             except (KeyError, TypeError, ValueError) as exc:
                 issues.append('Invalid client cycle costs: ' + str(exc))
         stages = evidence['timing'][side]['driving_stages']
+        if ('chunk_main_load' in stages) != (side == 'client' and bool(selection['options'].get('grid_probe'))):
+            issues.append('Missing or unrequested native grid probe on ' + side)
         detail = selection['options'].get('render_detail') and side == 'client'
         if not detail and ({'ui_frame', 'ui_require', *TILE_PASSES} & stages.keys()):
             issues.append('Unrequested render detail on ' + side)
@@ -813,6 +923,8 @@ def verify(root, selection, catalog):
         'Native Extinction population is enabled with respawn off and migration on; no zombies or traffic are spawned or removed for the route.']
     if selection['options'].get('animal_trial'):
         evidence['limits'].append('Actor samples measure elapsed time. Model and bone spans can overlap.')
+    if selection['options'].get('grid_probe'):
+        evidence['limits'].append('LoadGridsquare listener times cover sampled squares across the capture. They are included in event wall time.')
     if selection['options'].get('animal_encounters'):
         evidence['limits'].append('Controlled 465-tile drive with server-added animals. First use is matched by kind and position, not entity ID.')
     return dict(issues=issues, evidence=evidence, outcomes=[dict(actor='client1', case=CASE,
