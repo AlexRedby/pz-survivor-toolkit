@@ -209,19 +209,21 @@ local function beginScan(context)
     }
 end
 
-local function visitSlice(entry, context, budget)
-    local square = entry.square
+local function visitSlice(square, pending, context, budget)
     if context.cell:getGridSquare(square:getX(), square:getY(), square:getZ()) ~= square then
         return 0, true
     end
     local objects = square:getWorldObjects()
     local processed = 0
-    while entry.index < objects:size() and processed < math.min(SQUARE_SLICE, budget) do
-        visit(objects:get(entry.index), context)
-        entry.index = entry.index + 1
+    while true do
+        -- A fresh visit starts at zero. Only unfinished sweeps need a saved cursor.
+        local index = pending and pending.index or processed
+        if index >= objects:size() then return processed, true end
+        if processed >= SQUARE_SLICE or processed >= budget then return processed, false end
+        visit(objects:get(index), context)
+        if pending then pending.index = pending.index + 1 end
         processed = processed + 1
     end
-    return processed, entry.index >= objects:size()
 end
 
 local function forgetSquare(entry)
@@ -236,15 +238,14 @@ end
 
 local function visitSquare(square, context, budget, enqueue)
     local pending = scan.bySquare[square]
-    local entry = pending or {square = square, index = 0}
-    local processed, done = visitSlice(entry, context, budget)
+    local processed, done = visitSlice(square, pending, context, budget)
     if pending and done then
-        forgetSquare(entry)
+        forgetSquare(pending)
     elseif not pending and not done and enqueue and #scan.pending < #scan.offsets then
         -- Only finite sweeps admit cursors; priority resumes existing ones.
         -- The cap also covers transient stale identities after square reloads.
-        entry.x, entry.y = square:getX(), square:getY()
-        entry.slot = #scan.pending + 1
+        local entry = {square = square, index = processed, x = square:getX(), y = square:getY(),
+            slot = #scan.pending + 1}
         scan.pending[entry.slot], scan.bySquare[square] = entry, entry
     end
     return processed, done

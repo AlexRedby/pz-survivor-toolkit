@@ -677,6 +677,33 @@ test("dense pile has bounded per-tick work, all items eventually covered", funct
     for _, object in ipairs(pile) do equal(object.flags[0], false) end
 end)
 
+test("a drop appended while checking the last item in a slice is still discovered", function()
+    local w, last, dropped = setup()
+    for i = 1, 16 do last = w:add(0.5, 0.5, 0, "Mod.Item" .. i) end
+    local getWorldItem = last.item.getWorldItem
+    function last.item:getWorldItem()
+        if not dropped then dropped = w:add(0.5, 0.5, 0, "Mod.NewDrop") end
+        return getWorldItem(self)
+    end
+    w:advance(1)
+    equal(dropped:isHighlighted(0), true)
+    equal(w.itemReads, 17, "resuming the slice must not reread its prefix")
+    equal(w.highlighter.getStatus().pendingSquares, 0)
+end)
+
+test("emptying an unfinished pile releases its cursor on the next visit", function()
+    local w, pile = setup(), {}
+    for i = 1, 150 do pile[i] = w:add(0.5, 0.5, 0, "Mod.Item" .. i) end
+    w:advance(1)
+    equal(w.highlighter.getStatus().pendingSquares, 1)
+    for _, object in ipairs(pile) do w:pickup(object) end
+    w.player.x = 1.5
+    w:advance(1)
+    equal(w.highlighter.getStatus().pendingSquares, 0)
+    equal(w.itemReads, 0)
+    equal(pile[1]:isHighlighted(0), false)
+end)
+
 test("movement beside a dense pile discovers the new nearest tile immediately", function()
     local w = setup()
     for i = 1, 3000 do w:add(0.5, 0.5, 0, "Mod.Item" .. i) end
