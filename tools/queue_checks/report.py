@@ -770,9 +770,11 @@ def summary(report):
     if isinstance(motion, dict) and 'primary_available' in motion and report['functional']['status'] == 'captured':
         extent = 'full' if motion['full_route'] else 'partial'
         primary = 'eligible' if motion['primary_available'] else 'unavailable'
+        sections = ', '.join(f"{w['from_tiles']}-{w['through_tiles']}" for w in motion.get('sectors', [])
+                             if w['steady'])
         lines.append(f"Host drive {extent}, {evidence['traffic']} traffic, {motion['end_reason']} at "
                      f"{motion['end_progress_tiles']:.1f} tiles and {motion['end_speed_kmh']:.1f} km/h, "
-                     f"primary section {primary}")
+                     f"primary section {primary}, sustained speed sections (tiles) {sections or 'none'}")
     for role, counts in report["functional"]["clients"].items():
         lines.append(role + ": " + ", ".join(str(counts.get(status, 0)) + " " + status for status in ("passed", "skipped", "failed", 'captured') if status != 'captured' or counts.get(status)))
     for role, audit in report["runtime"]["roles"].items():

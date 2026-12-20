@@ -6,8 +6,9 @@ from .vehicle_diagnostics_drive import TRACE
 
 FAST_KMH = 60
 LONG_NS = 50_000_000
-# The car accelerates over the first 32 tiles. Keep the primary window fixed before inspecting frames.
-START = 50
+# Keep the original primary window fixed even when a different seed delays acceleration.
+STEP = 50
+START = STEP
 PRIMARY_END = 200
 MIN_COVERAGE = .95
 MARKER = '[HOST_DRIVE] '
@@ -77,10 +78,11 @@ def _coverage(swaps, lo, hi):
             edges.append(dict(start_ns=a, end_ns=b, overlap_ns=overlap))
     span = hi - lo
     fraction = sum(durations) / span
-    covered = swaps and swaps[0][0] <= lo and swaps[-1][1] >= hi
+    covered = bool(swaps and swaps[0][0] <= lo and swaps[-1][1] >= hi)
     return dict(seconds=span / 1e9, swaps=describe_swaps(durations), edge_swaps=edges,
-                complete_fraction=fraction, long_overlap_fraction=long_ns / span,
-                coverage_ok=bool(covered and fraction >= MIN_COVERAGE))
+                edges_observed=covered, complete_fraction=fraction,
+                long_overlap_ns=long_ns, long_overlap_fraction=long_ns / span if covered else None,
+                coverage_ok=covered and fraction >= MIN_COVERAGE)
 
 
 def windows(rows, trace, vehicle, driver, origin_y):
@@ -98,7 +100,7 @@ def windows(rows, trace, vehicle, driver, origin_y):
                 raise ValueError('Discontinuous driving swaps')
             swaps.append((a, b))
             continue
-        speed, progress = abs(float(row['speed_kmh'])), origin_y - float(row['y'])
+        speed, progress = float(row['speed_kmh']), origin_y - float(row['y'])
         if not math.isfinite(speed) or not math.isfinite(progress) or (ticks and ticks[-1][0] != a):
             raise ValueError('Invalid Host driving tick')
         ticks.append((b, progress, speed, int(row['wall_ms'])))
@@ -112,37 +114,52 @@ def windows(rows, trace, vehicle, driver, origin_y):
     missed = None
     for i, (_, progress, _, _) in enumerate(ticks):
         if progress >= next_mark:
-            if progress >= next_mark + 50 or i == 0:
+            if progress >= next_mark + STEP or i == 0:
                 missed = next_mark
                 break
             marks[next_mark] = i
-            next_mark += 50
-    result = []
-    for distance, last in marks.items():
-        if distance == START:
-            continue
-        start = marks[START]
+            next_mark += STEP
+    # The first swap in phase 2 may start while parked.
+    swaps = swaps[1:]
+
+    def section(begin, end):
+        start, last = marks[begin], marks[end]
         lo, first_y, entry_speed, _ = ticks[start]
-        hi, last_y, _, wall = ticks[last]
-        # The first swap in phase 2 may start while parked. No filtering by end-of-frame speed.
-        timing = _coverage(swaps[1:], lo, hi)
+        hi, last_y, exit_speed, wall = ticks[last]
+        timing = _coverage(swaps, lo, hi)
         fast_ns = weighted = 0
+        minimum = exit_speed
         for j in range(start, last):
             duration = ticks[j + 1][0] - ticks[j][0]
             speed = ticks[j][2]
+            minimum = min(minimum, speed)
             weighted += speed * duration
             if speed >= FAST_KMH:
                 fast_ns += duration
         mean = weighted / (hi - lo)
         touched = contact is not None and contact['wall_ms'] <= wall
-        eligible = timing['coverage_ok'] and not touched and min(entry_speed, mean) >= FAST_KMH
-        result.append(dict(from_tiles=START, through_tiles=distance, start_ns=lo, end_ns=hi,
-                           first_y=origin_y-first_y, last_y=origin_y-last_y, entry_kmh=entry_speed,
-                           mean_kmh=mean, fast_fraction=fast_ns / (hi - lo), contact=touched,
-                           eligible_fast=eligible, **timing))
+        return dict(from_tiles=begin, through_tiles=end, start_ns=lo, end_ns=hi,
+                    first_y=origin_y-first_y, last_y=origin_y-last_y, entry_kmh=entry_speed,
+                    min_kmh=minimum, mean_kmh=mean, fast_fraction=fast_ns / (hi - lo),
+                    contact=touched, **timing)
+
+    result, sectors = [], []
+    for end in marks:
+        if end == START:
+            continue
+        prefix = section(START, end)
+        prefix['eligible_fast'] = (prefix['coverage_ok'] and not prefix['contact']
+                                   and min(prefix['entry_kmh'], prefix['mean_kmh']) >= FAST_KMH)
+        result.append(prefix)
+        # Select by the whole speed trace, never by frame duration. A long swap across
+        # a boundary contributes exactly its overlap to each adjacent sector.
+        sector = section(end - STEP, end)
+        sector['steady'] = (sector['edges_observed'] and not sector['contact']
+                            and sector['min_kmh'] >= FAST_KMH)
+        sectors.append(sector)
     primary = next((w for w in result if w['through_tiles'] == PRIMARY_END), None)
     return dict(primary_end_tiles=PRIMARY_END, primary_available=bool(primary and primary['eligible_fast']),
-                first_local_collide=contact, missed_checkpoint=missed, windows=result)
+                first_local_collide=contact, missed_checkpoint=missed, windows=result, sectors=sectors)
 
 
 def route(text, rows, trace, vehicle, driver, *, partial, encounters):
