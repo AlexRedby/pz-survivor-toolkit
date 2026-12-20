@@ -87,6 +87,45 @@ class HostDrivingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'discontinuous'):
             adapter._cycle_costs(rows)
 
+    def test_packet_and_chunk_peaks_are_separate_and_creation_is_nested(self):
+        cache = self.root / 'client1'
+        path = cache / 'host-stages-client.csv'
+        old = path.read_text().splitlines()[1:]
+        extra = [
+            'zombie_packet,100,400,210,2100', 'zombie_fresh,125,275,115,1000',
+            'character_callbacks,150,180,25,550', 'zombie_reuse,280,380,70,100',
+            'chunk,450,600,100,-1', 'zombie_packet,700,850,90,900',
+            'zombie_fresh,715,790,65,800', 'chunk,2100,2600,405,-1',
+        ]
+        rows = extra[:-1] + [r + ',10,-1' for r in old] + extra[-1:]
+        path.write_text('stage,start_ns,end_ns,cpu_ns,allocated_bytes\n' + '\n'.join(rows) + '\n')
+        log = self.root / 'client1-launch.log'
+        log.write_text(log.read_text().replace(f'STAGES rows={len(old)} ', f'STAGES rows={len(rows)} '))
+        result = self.verify()
+        self.assertEqual(result['issues'], [])
+        peaks = result['evidence']['timing']['client']['peak_frame_cpu']
+        packet, chunk = peaks['zombie_packet'], peaks['chunk']
+        self.assertEqual((packet['packets'], packet['packet_cpu_ns'], packet['fresh'], packet['fresh_cpu_ns'],
+                          packet['reuse_cpu_ns'], packet['other_packet_cpu_ns'], packet['chunk_cpu_ns']),
+                         (2, 300, 2, 180, 70, 50, 100))
+        self.assertEqual(packet['fresh_allocated_bytes'], 1800)
+        self.assertEqual((chunk['start_ns'], chunk['chunk_cpu_ns'], chunk['packets']), (2000, 405, 0))
+
+    def test_packet_costs_reject_wrong_parent_overlap_and_inconsistent_cpu(self):
+        frame = dict(channel='game', phase='2', start_ns=20, end_ns=500, cpu_start_ns=100, cpu_end_ns=400)
+        packet = dict(stage='zombie_packet', start_ns=50, end_ns=350, cpu_ns=150)
+        fresh = dict(stage='zombie_fresh', start_ns=70, end_ns=230, cpu_ns=90)
+        chunk = dict(stage='chunk', start_ns=360, end_ns=480, cpu_ns=100)
+        self.assertIsNone(adapter._driving_bursts([frame], [dict(packet, cpu_ns=-1)]))
+        incomplete = adapter._driving_bursts([frame], [packet, fresh])
+        self.assertIsNone(incomplete['zombie_packet']['fresh_allocated_bytes'])
+        for bad in ([fresh], [packet, dict(fresh, end_ns=370)], [packet, fresh, dict(fresh, cpu_ns=1)],
+                    [packet, fresh, dict(fresh, start_ns=240, end_ns=320, cpu_ns=61)],
+                    [packet, dict(chunk, start_ns=340)], [packet, dict(chunk, cpu_ns=151)],
+                    [packet, dict(chunk, end_ns=510)], [dict(packet, start_ns=10), fresh]):
+            with self.subTest(stages=bad), self.assertRaises(ValueError):
+                adapter._driving_bursts([frame], bad)
+
     def seed_logs(self):
         token='a'*32
         witness='token='+token+' sql=42 x=10589 y=10648 z=0 angle=3.1415927410125732 state='+'b'*64
