@@ -285,7 +285,8 @@ class HostDrivingTests(unittest.TestCase):
                 adapter.validate(selection)
 
         def span(stage, start, end, widget=''):
-            return dict(stage=stage, start_ns=start, end_ns=end, cpu_ns=end-start, widget=widget)
+            return dict(stage=stage, start_ns=start, end_ns=end, cpu_ns=end-start, widget=widget,
+                        container='media/lua/Panel.lua', level='12', caller='sample' if not widget else 'update')
         rows = [span('cell', 0, 25)]
         rows += [span(name, i*3, i*3+2) for i, name in enumerate(adapter.TILE_PASSES)]
         for i, label in enumerate(('ISInventoryPage/loot', 'ISVehicleDashboard')):
@@ -310,6 +311,35 @@ class HostDrivingTests(unittest.TestCase):
                     [*rows[:-1], dict(rows[-1], widget='ISInventoryPage/loot')]):
             with self.assertRaises(ValueError):
                 adapter._render_detail(bad, 0, 70)
+
+    def test_ui_exclusive_elapsed_accounts_for_recursion_and_absent_handlers(self):
+        def span(stage, start, end, widget='ISVehicleDashboard', source='game/Base.lua', fn='update'):
+            return dict(stage=stage, start_ns=start, end_ns=end, cpu_ns=-1 if stage == 'ui_frame' else 1,
+                        widget=widget, container=source, level='7', caller=fn)
+
+        rows = [span('cell', 0, 25)]
+        rows += [span(name, i*3, i*3+2) for i, name in enumerate(adapter.TILE_PASSES)]
+        rows += [span('ui_render', 30, 60, fn='sample'), span('ui_lua', 31, 59),
+                 span('ui_frame', 32, 58, source=r'private\mods\A\client\Wrapper.lua'),
+                 span('ui_frame', 33, 50), span('ui_frame', 36, 39),
+                 span('ui_frame', 51, 56, source='mods2/mods/B/Helpers.lua'),
+                 span('ui_render', 60, 80, fn='sample'), span('ui_lua', 62, 78), span('ui_frame', 63, 77),
+                 span('ui_update', 80, 95, fn='sample'), span('ui_lua', 81, 93, 'ISInventoryPage/player'),
+                 span('ui_frame', 82, 92, 'ISInventoryPage/player'),
+                 span('ui_render', 95, 120, fn='sample'), span('ui_lua', 96, 110), span('ui_frame', 97, 108)]
+        render, update = adapter._render_detail(rows, 0, 115)['exclusive_lua']
+        self.assertEqual((render['phase'], render['widget'], render['active_passes'], render['self_elapsed_ns']),
+                         ('ui_render', 'ISVehicleDashboard', 2, 40))
+        self.assertEqual([(h['mod'], h['source'], h['calls'], h['self_elapsed_ns'], h['median_self_ns_per_active_pass'])
+                          for h in render['top_handlers']],
+                         [('', 'Base.lua', 3, 31, 15.5), ('B', 'Helpers.lua', 1, 5, 2.5), ('A', 'Wrapper.lua', 1, 4, 2)])
+        self.assertEqual([(h['mod'], h['self_elapsed_ns']) for h in render['by_mod']],
+                         [('', 31), ('A', 4), ('B', 5)])
+        self.assertEqual((update['phase'], update['widget'], update['self_elapsed_ns']),
+                         ('ui_update', 'ISInventoryPage/player', 10))
+        for bad in (dict(rows[-3], caller='reference'), dict(rows[-3], end_ns=103)):
+            with self.assertRaisesRegex(ValueError, 'dispatch'):
+                adapter._render_detail(rows[:-3] + [bad] + rows[-2:], 0, 115)
 
     def test_seed_options_are_explicit_and_fresh(self):
         for options in ({'driving_seed':'true'}, {'driving_seed':True,'world_template':'/tmp/world'},
