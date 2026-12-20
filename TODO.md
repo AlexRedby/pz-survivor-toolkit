@@ -2,6 +2,7 @@
 
 ## Build 42.23 compatibility
 
+- [ ] Confirm the intended return behavior for a borrowed firearm when a Build 42.23 reload queues `ISChamberRound`. Compare Reloading 4 and 5 with an empty chamber, `RackAfterShoot` and spare ammunition. Before supporting this child, check its own ammo debit, cancellation and Host receipt separately from `ISRackFirearm`.
 - [ ] Check the native makeup UI binding and output sync against the installed sources. Recheck `OwnershipMakeup` and `OwnershipMakeupSync` in `test_action_queue_ownership`.
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
 - [ ] Check Wishlist and preset reloads in-game when an existing profile is available. Use an isolated copy of the old `Lua/` data and the new `mod_storage/pzsurvivortoolkit/` files.

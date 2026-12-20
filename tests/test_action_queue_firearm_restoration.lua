@@ -273,7 +273,8 @@ end
 
 -- Separate context selections must retain one physical loan and the first hand
 -- baseline, including a selection made after the borrowed gun is already held.
-local function consecutiveSelections(client,queueEnabled,duringEject,explicitBetween)
+local function consecutiveSelections(client,queueEnabled,duringEject,interruption)
+    local explicitBetween=interruption=='equip'
     local f,gun,clip,primary,secondary,tail=fixture(client,true,queueEnabled)
     local e,p,inventory,queue=f.env,f.player,f.inventory,f.queue
     gun:setContainsClip(true);gun:setCurrentAmmoCount(2);gun:setRoundChambered(true)
@@ -304,7 +305,22 @@ local function consecutiveSelections(client,queueEnabled,duringEject,explicitBet
         assert(tailRow,'independent tail was not queued')
     end
     menu.onEjectMagazine(p,gun)
+    local firstCleanup=queue.queue[#queue.queue]
     if not duringEject then selectInsert() end
+    local reader
+    if interruption=='late-read' then
+        -- The addAfter wrapper copies the operation token even to a row the
+        -- second menu never queued. Recheck the chain when cleanup runs.
+        local nextBody
+        for _,action in ipairs(queue.queue)do
+            if action.Type=='ISInsertMagazine' then nextBody=action end
+        end
+        assert(firstCleanup.Type=='ISQueueActionsAction' and nextBody and nextBody.toolkitQueueOperation
+            and nextBody.toolkitQueueOperation==firstCleanup.toolkitQueueOperation,'expected an admitted chain')
+        reader=e.ISReadABook:new(p,f.book(3795,inventory))
+        local _,added=e.ISTimedActionQueue.addAfter(firstCleanup,reader)
+        assert(added==reader and reader.toolkitQueueOperation==nextBody.toolkitQueueOperation,'the inserted row must share the token')
+    end
     local eject,insert,read,explicitEquip
     local pickups,returns,preparations=0,0,0
     local pending,trace={},{}
@@ -312,6 +328,12 @@ local function consecutiveSelections(client,queueEnabled,duringEject,explicitBet
         local row=queue.current
         if not row then break end
         trace[#trace+1]=row.Type..':'..tostring(row.item and row.item.id)
+        if row==reader then
+            assert(eject and not insert and returns==1 and gun.container==f.source
+                and p.primary==primary and p.secondary==secondary,
+                'a late unrelated row inherited the borrowed gun through the shared token')
+            return
+        end
         -- Owned commands deliberately yield on their first wait probe.
         if row.Type=='ISQueueActionsAction' then row:waitToStart() end
         if row.Type=='ISQueueActionsAction' and row:waitToStart() then
@@ -332,7 +354,7 @@ local function consecutiveSelections(client,queueEnabled,duringEject,explicitBet
                 if row.destContainer==inventory then pickups=pickups+1
                 elseif row.destContainer==f.source then
                     returns=returns+1
-                    assert(explicitBetween or insert,'gun made a round trip between adjacent commands')
+                    assert(explicitBetween or reader or insert,'gun made a round trip between adjacent commands')
                 end
             end
             if client then
@@ -399,6 +421,7 @@ local function consecutiveSelections(client,queueEnabled,duringEject,explicitBet
         end
         f.dispatch(row,'perform')
     end
+    assert(not reader,'the late independent row never reached the front of the queue')
     assert(eject and insert and read and #pending==0 and not queue.current,
         'consecutive context selections or their exact terminal receipts did not finish: '
             ..tostring(client)..'/'..tostring(queueEnabled)..'/'..tostring(duringEject)..'/'..tostring(explicitBetween)
@@ -787,6 +810,7 @@ for _,client in ipairs({false,true})do
     end
 end
 
+consecutiveSelections(false,true,false,'late-read')
 fixture(false,false,true)
 rackResultIdentity(false)
 rackResultIdentity(true)
@@ -801,7 +825,7 @@ for _,enabled in ipairs({false,true}) do
     for _,client in ipairs({false,true})do
         consecutiveSelections(client,enabled,false)
         consecutiveSelections(client,enabled,true)
-        consecutiveSelections(client,enabled,false,true)
+        consecutiveSelections(client,enabled,false,'equip')
     end
 end
 if TestCoverage then TestCoverage('source-contract','passed','Stock insert/reload, context chains, native run stops before/after paid preparation and chamber debit, exact cancellation receipts, pocket state and newer hand intent.') end

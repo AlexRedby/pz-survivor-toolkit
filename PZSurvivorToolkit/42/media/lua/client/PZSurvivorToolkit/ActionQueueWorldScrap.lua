@@ -66,7 +66,6 @@ local clientTools={
 }
 local memberMarker, bodyMarker, childMarker = {}, {}, {}
 local commandMarker = {}
-local firearmCleanup = {}
 local WearMenu = require 'PZSurvivorToolkit/ActionQueueWearMenu'
 local wearMenu, matchesInventoryMenu = WearMenu.new(), WearMenu.matchesSource
 local function pack(...) return {n=select('#',...),...} end
@@ -257,30 +256,6 @@ local function native(action,episode,continuingFuel,replacement)
     return action.character==episode.actor and binding(action,action.Type=='ISWearClothing' and wearMenu.validation(action) or nil)
         and not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc
 end
--- The second menu callback also requests a pickup and grip. Check those
--- native requests at their real queue positions, after the first has paid.
-local function sharedPreparation(episode, action)
-    local prior=episode.predecessor
-    if not prior or not native(action,episode) or not same(action.item,episode.target.weapon) then return end
-    local actor,root=episode.actor,episode.root
-    local transfer=action.Type=='ISInventoryTransferAction'
-    if transfer then
-        local loan=prior.firearmLoan
-        if not loan or action.srcContainer~=loan.source or action.destContainer~=root then return end
-    elseif action.Type~='ISEquipWeaponAction' then return end
-    local gate=Toolkit.ActionQueueOperations.command(actor,function()
-        local gun=rootItem(episode,episode.target.weapon)
-        if live(episode) and native(action,episode) and gun
-            and (transfer or actor:getPrimaryHandItem()==gun and actor:getSecondaryHandItem()~=gun) then return end
-        action.ignoreAction=false
-        ISTimedActionQueue.add(action)
-    end,{})
-    episode.seen[gate]=true
-    Toolkit.ActionQueueOperations.adopt(gate,action.toolkitQueueOperation)
-    ISTimedActionQueue.add(gate)
-    action.ignoreAction=true
-    return true
-end
 -- Each selected slot has its own native action and (on Host) terminal receipt.
 -- Its gear is owned by the batch and settles only after every slot is resolved.
 local function addAttachmentSlot(owner,action)
@@ -318,7 +293,7 @@ local gear = Gear.new({
     mark=function(action, episode) action[memberMarker] = episode end,
 })
 
-local runEpisode, selection
+local runEpisode, selection, firearms
 local function observingEpisode() return active~=nil end
 local function currentFuelBody(episode,body)
     local queue=episode.queue
@@ -391,7 +366,7 @@ local function observe(action)
             if disposition~='native-pickup' or tool.nativeReturnOrder~='before-cleanup' then episode.invalid=true;return end
             nativePickup=true
         end
-        if episode.predecessor and sharedPreparation(episode,action) then return end
+        if episode.predecessor and firearms.sharedPreparation(episode,action) then return end
         -- Heater requests wear twice before either request has executed. Keep
         -- the original exact native preparation once rather than clearing its
         -- repair behind an already-satisfied second wear.
@@ -635,32 +610,6 @@ local function restore(episode,parent,previous)
     end
     step(parent)
 end
--- Keep the old cleanup until its actual expansion. A removed successor or
--- an unrelated row between the bodies leaves the original return in place.
-local function handOff(episode,parent)
-    local use=episode.successor
-    if not use or not successful(episode) or not live(use) or use.invalid or use.stopped
-        or not use.cleanup or use.body.toolkitQueueOperation~=episode.token
-        or not native(use.body,use) then return false end
-    local grip,loan=episode.firearmGrip,episode.firearmLoan
-    local settlement=Toolkit.ActionQueueSettlement
-    if not grip or episode.equipment[1]~=grip or not settlement.earned(grip.handle)
-        or loan and not settlement.earned(loan.handle) then return false end
-    local list=episode.queue.queue
-    if list[1]~=parent or episode.queue.current~=parent then return false end
-    for index=2,#list do
-        local row=list[index]
-        if row.toolkitQueueOperation~=episode.token or not use.seen[row] then return false end
-        if row==use.body then
-            if list[index+1]~=use.cleanup then return false end
-            table.insert(use.equipment,1,grip)
-            if loan then table.insert(use.loans,1,loan) end
-            returns.enqueueExcept(episode, loan, settlement)
-            return true
-        end
-    end
-    return false
-end
 local function finish(episode)
     local prior=episode.predecessor
     if episode.invalid or not episode.body or (#episode.handles==0 and not prior and not episode.deviceFuelBatch)
@@ -679,23 +628,11 @@ local function finish(episode)
             if episode.attachmentRemaining~=0 then return end
             episode.paid,episode.completed=true,true
         end
-        if not (episode.successor and handOff(episode,parent)) then restore(episode,parent) end
+        if not (episode.successor and firearms.handOff(episode,parent)) then restore(episode,parent) end
     end)
     local ops,settlement=Toolkit.ActionQueueOperations,Toolkit.ActionQueueSettlement
     ops.adopt(parent,episode.token)
-    if prior then
-        episode.firearmGrip,episode.firearmLoan=prior.firearmGrip,prior.firearmLoan
-        episode.handles[#episode.handles+1]=prior.firearmGrip.handle
-        if prior.firearmLoan then episode.handles[#episode.handles+1]=prior.firearmLoan.handle end
-    elseif episode.mode=='firearm' and #episode.equipment==1 then
-        local grip=episode.equipment[1]
-        if grip.primary and not grip.twoHands and same(grip.item.item,episode.target.weapon) then
-            episode.firearmGrip=grip
-            for _,loan in ipairs(episode.loans) do
-                if same(loan.item.item,episode.target.weapon) then episode.firearmLoan=loan;break end
-            end
-        end
-    end
+    if episode.mode=='firearm' then firearms.prepareCleanup(episode,prior) end
     if settlement.cleanupAfter(parent,episode.handles) then
         if episode.previous then ISTimedActionQueue.addAfter(body,parent)
         elseif episode.trailingReturn and episode.clientTool.nativeReturnOrder=='after-cleanup' then
@@ -704,9 +641,7 @@ local function finish(episode)
         else ops.runWith(episode.token,ISTimedActionQueue.add,parent) end
         if (episode.mode=='deviceFuel' or episode.mode=='refuel') and queue:indexOf(parent)>0 then episode.cleanup=parent end
         if episode.mode=='firearm' and queue:indexOf(parent)>0 then
-            episode.cleanup=parent
-            if episode.firearmGrip then parent[firearmCleanup]=episode end
-            if prior then prior.successor=episode end
+            firearms.cleanupQueued(episode,parent,prior)
         end
         selection.cleanupQueued(episode)
     end
@@ -852,71 +787,24 @@ function Scrap.weaponUpgradeBatch(callback,actor,target,binding,producer)
     return true,Toolkit.ActionQueueOperations.run(runEpisode,episode,producer)
 end
 
--- Only a menu selection looks for a live owner. Stop sharing at an independent
--- row and let the next producer plan its own native pickup after that row.
-local function pendingFirearm(actor,target)
-    local queue=ISTimedActionQueue.queues[actor]
-    local list=queue and queue.queue
-    if not list or not queue.current or queue.current._isAddingActions then return end
-    for index=#list,1,-1 do
-        local cleanup=list[index]
-        local prior=cleanup[firearmCleanup]
-        if prior and prior.cleanup==cleanup and prior.actor==actor and prior.queue==queue
-            and (not cleanup.action or queue.current==cleanup) and not prior.stopped and not prior.invalid and not prior.successor
-            and prior.token and not prior.token.toolkitCancelled and cleanup.toolkitQueueOperation==prior.token
-            and same(target.object,prior.target.weapon) and (isClient() or target.object==prior.target.object)
-            and live(prior) and native(prior.body,prior) then
-            local preceding=list[index-1]
-            local attached=preceding==prior.body or (preceding and preceding==prior.nativeChild
-                and prior.target.binding.acceptsChild(prior.target,preceding))
-                or index==1 and queue.current==cleanup and prior.completed
-            local source=target.object:getContainer()
-            return prior,index==#list and attached and (source==prior.root or prior.firearmLoan and source==prior.firearmLoan.source)
-        end
-    end
-end
+local FirearmChain = require 'PZSurvivorToolkit/ActionQueueFirearmChain'
+firearms = FirearmChain.new({
+    live=live, native=native, successful=successful,
+    prepare=prepare, runEpisode=runEpisode, enqueueExcept=returns.enqueueExcept,
+})
 function Scrap.firearm(callback, actor, target, binding, ...)
     local source='ActionQueueFirearmRestoration.lua'
     if not matchesProducer(source,callback,binding) or not Proof.closure(binding.acceptsChild,source)
         or not Proof.closure(binding.resume,source) then return callback(...) end
     target.binding=binding
-    local prior,adjacent=pendingFirearm(actor,target)
-    if prior and not adjacent then
-        local ops=Toolkit.ActionQueueOperations
-        local fields={toolkitWorldOperation='firearm',toolkitFirearmBody=target.body,gun=target.object,
-            magazine=target.magazine and target.magazine.item}
-        ISTimedActionQueue.add(ops.command(actor,function()
-            if getSpecificPlayer(actor:getPlayerNum())==actor and actor:getInventory()==target.inventory then
-                binding.resume(target)
-            end
-        end,{}, {fields=fields}))
-        return
-    end
-    if target.object==actor:getPrimaryHandItem() and not prior then return callback(...) end
-    local ok,episode=pcall(prepare,actor,target,callback,'firearm')
-    if not ok or not episode then return callback(...) end
-    if prior then
-        episode.predecessor=prior
-        episode.restorationOwner=prior.restorationOwner or prior
-        return Toolkit.ActionQueueOperations.runWith(prior.token,runEpisode,episode,callback,...)
-    end
-    return Toolkit.ActionQueueOperations.run(runEpisode,episode,callback,...)
+    return firearms.dispatch(callback,actor,target,binding,...)
 end
 
--- addAfter supplies the exact parent only after native insertion succeeds.
--- The rack already precedes cleanup by stock queue order.
 function Scrap.observeNativeChild(previous, action, queue)
     local episode=previous[bodyMarker]
-    if not episode or episode.mode~='firearm' or not previous.action
-        or queue~=episode.queue or queue.current~=previous or queue.queue[1]~=previous
-        or queue.queue[2]~=action or previous.toolkitQueueOperation~=episode.token
-        or action.toolkitQueueOperation~=episode.token or action.character~=episode.actor or not live(episode) then return end
-    if episode.nativeChild or not episode.target.binding.acceptsChild(episode.target,action) then
-        episode.invalid=true
-        return
+    if episode and episode.mode=='firearm' and firearms.observeChild(episode,previous,action,queue) then
+        action[childMarker]=episode
     end
-    episode.nativeChild=action
-    action[childMarker]=episode
 end
 
 -- Keep each binding private to this queue owner. A rejected installation

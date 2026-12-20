@@ -1,0 +1,163 @@
+-- Adjacent inventory menu actions can share one borrowed firearm. Keep the
+-- original return queued until the next action can actually take ownership.
+local Toolkit = PZSurvivorToolkit
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
+local same, inRoot = Preparation.sameSelection, Preparation.inRoot
+local Chain = {}
+
+-- Register dependencies before settlement schedules the new cleanup. Moving
+-- the actual grip and pickup waits until the previous cleanup runs.
+local function prepareCleanup(episode, prior)
+    if prior then
+        episode.firearmGrip, episode.firearmLoan = prior.firearmGrip, prior.firearmLoan
+        local handles = episode.handles
+        handles[#handles+1] = prior.firearmGrip.handle
+        if prior.firearmLoan then handles[#handles+1] = prior.firearmLoan.handle end
+        return
+    end
+    if #episode.equipment ~= 1 then return end
+    local grip = episode.equipment[1]
+    if not grip.primary or grip.twoHands or not same(grip.item.item, episode.target.weapon) then return end
+    episode.firearmGrip = grip
+    for _, loan in ipairs(episode.loans) do
+        if same(loan.item.item, episode.target.weapon) then
+            episode.firearmLoan = loan
+            return
+        end
+    end
+end
+
+-- addAfter can give unrelated rows the same token. Require the exact rows
+-- observed during the second callback, followed by its own cleanup.
+local function stillAdjacent(episode, parent, use)
+    local queue = episode.queue
+    local list = queue.queue
+    if list[1] ~= parent or queue.current ~= parent then return false end
+    for index = 2, #list do
+        local row = list[index]
+        if row.toolkitQueueOperation ~= episode.token or not use.seen[row] then return false end
+        if row == use.body then return list[index+1] == use.cleanup end
+    end
+    return false
+end
+
+function Chain.new(context)
+    local live, native, successful = context.live, context.native, context.successful
+    local prepare, runEpisode, enqueueExcept = context.prepare, context.runEpisode, context.enqueueExcept
+    local cleanupMarker = {}
+    local chain = {prepareCleanup=prepareCleanup}
+
+    function chain.cleanupQueued(episode, parent, prior)
+        episode.cleanup = parent
+        if episode.firearmGrip then parent[cleanupMarker] = episode end
+        if prior then prior.successor = episode end
+    end
+
+    -- Only a menu selection searches for an owner. An intervening action
+    -- makes the new producer resolve the original items again at its turn.
+    local function pending(actor, target)
+        local queue = ISTimedActionQueue.queues[actor]
+        local list = queue and queue.queue
+        if not list or not queue.current or queue.current._isAddingActions then return end
+        for index = #list, 1, -1 do
+            local cleanup = list[index]
+            local prior = cleanup[cleanupMarker]
+            if prior and prior.cleanup == cleanup and prior.actor == actor and prior.queue == queue
+                and (not cleanup.action or queue.current == cleanup) and not prior.stopped and not prior.invalid and not prior.successor
+                and prior.token and not prior.token.toolkitCancelled and cleanup.toolkitQueueOperation == prior.token
+                and same(target.object, prior.target.weapon) and (isClient() or target.object == prior.target.object)
+                and live(prior) and native(prior.body, prior) then
+                local preceding = list[index-1]
+                local attached = preceding == prior.body or (preceding and preceding == prior.nativeChild
+                    and prior.target.binding.acceptsChild(prior.target, preceding))
+                    or index == 1 and queue.current == cleanup and prior.completed
+                local source = target.object:getContainer()
+                return prior, index == #list and attached
+                    and (source == prior.root or prior.firearmLoan and source == prior.firearmLoan.source)
+            end
+        end
+    end
+
+    function chain.dispatch(callback, actor, target, binding, ...)
+        local prior, adjacent = pending(actor, target)
+        if prior and not adjacent then
+            local ops = Toolkit.ActionQueueOperations
+            local fields = {toolkitWorldOperation='firearm', toolkitFirearmBody=target.body, gun=target.object,
+                magazine=target.magazine and target.magazine.item}
+            ISTimedActionQueue.add(ops.command(actor, function()
+                if getSpecificPlayer(actor:getPlayerNum()) == actor and actor:getInventory() == target.inventory then
+                    binding.resume(target)
+                end
+            end, {}, {fields=fields}))
+            return
+        end
+        if target.object == actor:getPrimaryHandItem() and not prior then return callback(...) end
+        local ok, episode = pcall(prepare, actor, target, callback, 'firearm')
+        if not ok or not episode then return callback(...) end
+        if prior then
+            episode.predecessor = prior
+            episode.restorationOwner = prior.restorationOwner or prior
+            return Toolkit.ActionQueueOperations.runWith(prior.token, runEpisode, episode, callback, ...)
+        end
+        return Toolkit.ActionQueueOperations.run(runEpisode, episode, callback, ...)
+    end
+
+    -- The second menu also requests pickup and equip. Recheck each request
+    -- in its native slot, when the first action has already run.
+    function chain.sharedPreparation(episode, action)
+        local prior = episode.predecessor
+        if not prior or not native(action, episode) or not same(action.item, episode.target.weapon) then return end
+        local actor, root = episode.actor, episode.root
+        local transfer = action.Type == 'ISInventoryTransferAction'
+        if transfer then
+            local loan = prior.firearmLoan
+            if not loan or action.srcContainer ~= loan.source or action.destContainer ~= root then return end
+        elseif action.Type ~= 'ISEquipWeaponAction' then return end
+        local gate = Toolkit.ActionQueueOperations.command(actor, function()
+            local gun = inRoot(episode.root, episode.target.weapon)
+            if live(episode) and native(action, episode) and gun
+                and (transfer or actor:getPrimaryHandItem() == gun and actor:getSecondaryHandItem() ~= gun) then return end
+            action.ignoreAction = false
+            ISTimedActionQueue.add(action)
+        end, {})
+        episode.seen[gate] = true
+        Toolkit.ActionQueueOperations.adopt(gate, action.toolkitQueueOperation)
+        ISTimedActionQueue.add(gate)
+        action.ignoreAction = true
+        return true
+    end
+
+    -- Native addAfter inserts the rack before cleanup. Only that exact child
+    -- can contribute its own completion receipt to the parent's outcome.
+    function chain.observeChild(episode, previous, action, queue)
+        if not previous.action or queue ~= episode.queue or queue.current ~= previous or queue.queue[1] ~= previous
+            or queue.queue[2] ~= action or previous.toolkitQueueOperation ~= episode.token
+            or action.toolkitQueueOperation ~= episode.token or action.character ~= episode.actor or not live(episode) then return end
+        if episode.nativeChild or not episode.target.binding.acceptsChild(episode.target, action) then
+            episode.invalid = true
+            return
+        end
+        episode.nativeChild = action
+        return true
+    end
+
+    function chain.handOff(episode, parent)
+        local use = episode.successor
+        if not use or not successful(episode) or not live(use) or use.invalid or use.stopped
+            or not use.cleanup or use.body.toolkitQueueOperation ~= episode.token
+            or not native(use.body, use) then return false end
+        local grip, loan = episode.firearmGrip, episode.firearmLoan
+        local settlement = Toolkit.ActionQueueSettlement
+        if not grip or episode.equipment[1] ~= grip or not settlement.earned(grip.handle)
+            or loan and not settlement.earned(loan.handle) then return false end
+        if not stillAdjacent(episode, parent, use) then return false end
+        table.insert(use.equipment, 1, grip)
+        if loan then table.insert(use.loans, 1, loan) end
+        enqueueExcept(episode, loan, settlement)
+        return true
+    end
+
+    return chain
+end
+
+return Chain
