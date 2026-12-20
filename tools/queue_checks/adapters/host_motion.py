@@ -10,6 +10,9 @@ LONG_NS = 50_000_000
 STEP = 50
 START = STEP
 PRIMARY_END = 200
+# Both finishes (465 and 500) switch to braking before the crossing tick is recorded.
+# Keep the approach to the finish in the route data, outside the common comparison grid.
+LAST = 450
 MIN_COVERAGE = .95
 MARKER = '[HOST_DRIVE] '
 # Per-tick presence, never a count of individual zombies, wheels or applied impulses.
@@ -49,6 +52,25 @@ def check_traffic(mode, client, server):
         actual = re.findall(re.escape(MARKER) + r'TRAFFIC mode=(\w+) carSpawnRate=(\S+)', log)
         if len(actual) != 1 or actual[0][0] != mode or float(actual[0][1]) != (1 if mode == 'controlled' else 3):
             raise ValueError('Missing or inconsistent Host driving traffic profile on ' + side)
+
+
+def clock_anchors(text, side):
+    return re.findall(re.escape(MARKER) + r'CLOCK side=' + side
+                      + r' event=(\S+) before_ns=(\d+) wall_ms=(\d+) after_ns=(\d+) pid=(\d+) thread=(\d+)', text)
+
+
+def phase_bounds(text, rows):
+    # Both transitions occur before sampling the tick in the new phase.
+    phases = {a[0]: a for a in clock_anchors(text, 'client')}
+    bounds = []
+    for phase in ('2', '3'):
+        anchor = phases.get('phase-' + phase)
+        tick = next((r for r in rows if r['channel'] == 'tick' and r['phase'] == phase), None)
+        if not (anchor and tick and
+                int(tick['start_ns']) <= int(anchor[1]) <= int(anchor[3]) <= int(tick['end_ns'])):
+            raise ValueError('Missing tick across Host phase ' + phase)
+        bounds.append(int(anchor[2]))
+    return bounds
 
 
 def _first_contact(trace, vehicle, driver, low, high):
@@ -93,7 +115,36 @@ def _signal_ticks(flags):
             for bit, name in enumerate(SIGNALS)}
 
 
-def windows(rows, trace, vehicle, driver, origin_y):
+def _slowdown(ticks, flags):
+    """From the last fast reading to the deepest dip. Ignore initial acceleration."""
+    fast = deepest = None
+    for i, (_, _, speed, _) in enumerate(ticks):
+        if speed >= FAST_KMH:
+            fast = i
+        elif fast is not None and (deepest is None or speed < ticks[deepest[1]][2]):
+            deepest = fast, i
+    if deepest is None:
+        return None
+    start, low = deepest
+    a, begin, entry, _ = ticks[start]
+    b, end, minimum, _ = ticks[low]
+    return dict(from_tiles=begin, through_tiles=end, start_ns=a, end_ns=b,
+                entry_kmh=entry, min_kmh=minimum, intervals=low - start,
+                signal_ticks=_signal_ticks(flags[start + 1:low + 1]) if flags else None)
+
+
+def sector_exclusions(sector):
+    reasons = []
+    if not sector['edges_observed']:
+        reasons.append('missing_swap_coverage')
+    if sector['contact']:
+        reasons.append('vehicle_local_collide')
+    if sector['min_kmh'] < FAST_KMH:
+        reasons.append('below_speed_threshold')
+    return reasons
+
+
+def windows(rows, trace, vehicle, driver, origin_y, *, started_ms=None):
     """All complete swaps between actual tick crossings, never filtered by FPS or end speed."""
     ticks = []
     flags = []
@@ -124,13 +175,16 @@ def windows(rows, trace, vehicle, driver, origin_y):
         raise ValueError('Missing Host route ticks or swaps')
     if flags and len(flags) != len(ticks):
         raise ValueError('Incomplete Host drive signals')
-    contact = _first_contact(trace, vehicle, driver, ticks[0][3], ticks[-1][3])
+    low = ticks[0][3] if started_ms is None else started_ms
+    contact = _first_contact(trace, vehicle, driver, low, ticks[-1][3])
     # Choose the first crossing of each checkpoint. A later reverse, stop or restart cannot
     # replace a slow section. Report other prefixes for comparing identical shorter/longer routes.
     marks = {}
     next_mark = START
     missed = None
     for i, (_, progress, _, _) in enumerate(ticks):
+        if next_mark > LAST:
+            break
         if progress >= next_mark:
             if progress >= next_mark + STEP or i == 0:
                 missed = next_mark
@@ -175,13 +229,15 @@ def windows(rows, trace, vehicle, driver, origin_y):
         # Select by the whole speed trace, never by frame duration. A long swap across
         # a boundary contributes exactly its overlap to each adjacent sector.
         sector = section(end - STEP, end)
-        sector['steady'] = (sector['edges_observed'] and not sector['contact']
-                            and sector['min_kmh'] >= FAST_KMH)
+        sector['steady'] = not sector_exclusions(sector)
         sectors.append(sector)
     primary = next((w for w in result if w['through_tiles'] == PRIMARY_END), None)
     return dict(primary_end_tiles=PRIMARY_END, primary_available=bool(primary and primary['eligible_fast']),
                 first_local_collide=contact, missed_checkpoint=missed, windows=result, sectors=sectors,
-                signal_ticks=_signal_ticks(flags) if flags else None)
+                sustained_kmh=FAST_KMH, comparison_tiles=[START, LAST], slowdown=_slowdown(ticks, flags),
+                # Only intervals with both endpoints in the driving phase. The first
+                # tick may still contain the parked controller's braking decision.
+                drive_intervals=len(ticks) - 1, signal_ticks=_signal_ticks(flags[1:]) if flags else None)
 
 
 def route(text, rows, trace, vehicle, driver, *, partial, encounters):
@@ -207,7 +263,8 @@ def route(text, rows, trace, vehicle, driver, *, partial, encounters):
             or not math.isclose(origin - float(stop['y']), progress, abs_tol=.01)
             or not math.isclose(abs(float(stop['speed_kmh'])), speed, abs_tol=.01)):
         raise ValueError('Missing or mismatched first braking tick')
+    started_ms, _ = phase_bounds(text, rows)
     return dict(full_route=not partial, reached_target=reason == 'distance',
                 end_reason=reason, target_tiles=target,
                 end_progress_tiles=progress, end_speed_kmh=speed, elapsed_ms=int(elapsed),
-                **windows(rows, trace, vehicle, driver, origin))
+                **windows(rows, trace, vehicle, driver, origin, started_ms=started_ms))

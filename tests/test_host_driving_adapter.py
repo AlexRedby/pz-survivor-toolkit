@@ -74,7 +74,9 @@ class HostDrivingTests(unittest.TestCase):
         server = self.root / 'server-launch.log'
         server.write_text(receipt + server.read_text())
         path = self.root / 'client1-launch.log'
-        log = path.read_text().replace('side=client population=', 'side=client x=10594 y=10650 population=')
+        log = path.read_text().replace('side=client population=', 'side=client vehicle=7 driver=0 x=10594 y=10650 population=')
+        log = log.replace('event=phase-3 before_ns=100 wall_ms=1000 after_ns=110',
+                          'event=phase-3 before_ns=15100 wall_ms=1750 after_ns=15110')
         if partial:
             log = ''.join(line for line in log.splitlines(True)
                           if 'SAMPLE t=' not in line or int(line.split('SAMPLE t=')[1].split()[0]) <= 1500)
@@ -87,14 +89,43 @@ class HostDrivingTests(unittest.TestCase):
         csv_path = self.root / 'client1/host-drive-client.csv'
         with csv_path.open() as stream:
             rows = list(csv.DictReader(stream))
-        for i, row in enumerate(r for r in rows if r['channel'] == 'tick'):
-            row.update(y=str(10650 - min(20 * i, progress)), wall_ms=str(1000 + i * 50))
-        rows.append(dict(row, phase='3', start_ns='15000', end_ns='16000', speed_kmh=speed, y=10650-progress))
+        for channel in ('tick', 'game'):
+            for i, row in enumerate(r for r in rows if r['channel'] == channel):
+                row.update(y=str(10650 - min(20 * i, progress)), wall_ms=str(1000 + i * 50))
+        rows.append(dict(row, channel='tick', phase='3', start_ns='15000', end_ns='16000', speed_kmh=speed, y=10650-progress))
         with csv_path.open('w') as stream:
             writer = csv.DictWriter(stream, fieldnames=rows[0])
             writer.writeheader()
             writer.writerows(rows)
         return path
+
+    def test_legacy_reconstruction_rejects_missing_release_or_unrelated_speed_and_trace(self):
+        import compare_host_drives as matching
+        import json
+        self.record_route(partial=True)
+        evidence = json.loads(json.dumps(self.verify()['evidence']))
+        evidence['start'] = dict(y=10650)
+        original = evidence['motion'].pop('sectors')
+
+        def load():
+            return matching._reconstruct(self.root, evidence)
+
+        self.assertEqual(load(), original)
+        path = self.root / 'client1/host-drive-client.csv'
+        lines = path.read_text().splitlines(True)
+        first = next(i for i, line in enumerate(lines) if line.startswith('tick,2,'))
+        path.write_text(''.join(lines[:first] + lines[first+1:]))
+        with self.assertRaisesRegex(ValueError, 'tick across Host phase 2'):
+            load()
+        sample = lines[first+6]
+        path.write_text(''.join(lines).replace(sample, sample.replace(',90\n', ',9\n')))
+        with self.assertRaisesRegex(ValueError, 'client frame samples'):
+            load()
+        path.write_text(''.join(lines))
+        trace = self.root / 'client1/Logs/PZToolkitVehicleTrace/client/vehicle-sync.log'
+        trace.write_text(trace.read_text().replace('t=999 event=session', 't=1001 event=session'))
+        with self.assertRaisesRegex(ValueError, 'span the original drive'):
+            load()
 
     def test_fast_finish_is_eligible_for_whole_route_analysis(self):
         self.record_route(finish=30)
@@ -155,6 +186,9 @@ class HostDrivingTests(unittest.TestCase):
                  'owner=0 auth=LocalCollide pos=10,850,0 nextOwner=0\n')
         result = host_motion.windows(rows, trace, '7', '0', 1000)
         self.assertFalse(result['primary_available'])
+        release = trace.replace('t=1750', 't=995')
+        early = host_motion.windows(rows, release, '7', '0', 1000, started_ms=990)
+        self.assertFalse(any(s['steady'] for s in early['sectors']))
         self.assertEqual(result['first_local_collide']['vehicle'], '8')
         self.assertEqual([w['contact'] for w in result['windows']], [False, True, True])
         window = result['windows'][-1]
@@ -225,6 +259,7 @@ class HostDrivingTests(unittest.TestCase):
         rows = [dict(channel=kind, phase='2', y=1000-i*10, wall_ms=1000+i*10,
                      speed_kmh=70, start_ns=i*10, end_ns=(i+1)*10, drive_flags=0)
                 for i in range(16) for kind in ('tick', 'swap')]
+        rows[0]['drive_flags'] = 1 | 4 | 8  # Parked before phase 2 began
         rows[10]['drive_flags'] = 1 | 4 | 8
         rows[20]['drive_flags'] = 1 | 2 | 16 | 64 | 256
         rows[22]['drive_flags'] = 16 | 32 | 128
@@ -235,6 +270,8 @@ class HostDrivingTests(unittest.TestCase):
         data = measure()
         first, second = [s['signal_ticks'] for s in data['sectors']]
         self.assertEqual(data['signal_ticks']['brake'], 1)
+        self.assertEqual(data['drive_intervals'], 15)
+        self.assertIsNone(data['slowdown'])
         self.assertEqual({k for k, v in first.items() if v},
                          {'controller', 'gas', 'ahead_check', 'character_contact', 'wheel_prone'})
         self.assertEqual({k for k, v in second.items() if v}, {'ahead_check', 'invalid_ahead', 'wheel_corpse'})
@@ -243,6 +280,23 @@ class HostDrivingTests(unittest.TestCase):
             rows[20]['drive_flags'] = invalid
             with self.assertRaisesRegex(ValueError, 'signals'):
                 measure()
+
+    def test_deepest_slowdown_ignores_start_and_counts_only_the_fall(self):
+        from queue_checks.adapters import host_motion
+        speeds = (0, 15, 60, 39, 68, 61, 43, 9, 12, 65, 30)
+        rows = [dict(channel=kind, phase='2', y=1000-i*10, wall_ms=1000+i*10,
+                     speed_kmh=speed, start_ns=i*10, end_ns=(i+1)*10,
+                     drive_flags=1 | 2 | 16 | 64 if i in (6, 7) else 1 | 4)
+                for i, speed in enumerate(speeds) for kind in ('tick', 'swap')]
+        dip = host_motion.windows(rows, '', '7', '0', 1000)['slowdown']
+        self.assertEqual((dip['from_tiles'], dip['through_tiles'], dip['min_kmh']), (50, 70, 9))
+        self.assertEqual(dip['intervals'], 2)
+        self.assertEqual(dip['signal_ticks']['character_contact'], 2)
+        self.assertEqual(dip['signal_ticks']['brake'], 0)
+        for row in rows:
+            del row['drive_flags']
+        self.assertIsNone(host_motion.windows(rows, '', '7', '0', 1000)['slowdown']['signal_ticks'])
+        self.assertIsNone(host_motion.windows(rows[:4], '', '7', '0', 1000)['slowdown'])
 
     def test_only_match_common_sustained_sectors_of_verified_saved_drives(self):
         import compare_host_drives as matching
@@ -264,12 +318,23 @@ class HostDrivingTests(unittest.TestCase):
 
         first = read()
         parts = data['evidence']['motion']['sectors']
-        parts[0]['steady'] = False
+        parts[0]['min_kmh'] = 9  # Even a stale steady flag must not qualify this section.
         parts[1]['mean_kmh'] -= 6
         parts[-1]['long_overlap_fraction'] = 1
         result = matching.compare(first, read())
         self.assertEqual(result['skipped_from_tiles'], [50, 100])
         self.assertEqual(result['matched'][-1]['b']['long_time_fraction'], 1)
+        self.assertEqual(result['skipped'][0]['b']['excluded'], ['below_speed_threshold'])
+        self.assertEqual(result['skipped'][1]['excluded'], ['mean_speed_difference'])
+        self.assertEqual(result['matched_tiles'], (len(parts) - 2) * 50)
+        del parts[2:]
+        result = matching.compare(first, read())
+        self.assertEqual((result['matched_tiles'], result['matched']), (0, []))
+        self.assertEqual(result['skipped'][-1]['b']['excluded'], ['missing_section'])
+        data['evidence']['motion']['sustained_kmh'] = 40
+        with self.assertRaisesRegex(ValueError, 'threshold'):
+            read()
+        data['evidence']['motion']['sustained_kmh'] = 60
         data['evidence']['start']['token'] = 'other-world'
         with self.assertRaisesRegex(ValueError, 'Saved start'):
             matching.compare(first, read())
