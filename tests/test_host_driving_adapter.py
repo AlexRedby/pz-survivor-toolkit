@@ -9,7 +9,7 @@ import tempfile
 import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from queue_checks.adapters import host_driving as adapter
+from queue_checks.adapters import host_driving as adapter, host_pacing
 
 class HostDrivingTests(unittest.TestCase):
     def setUp(self):
@@ -377,22 +377,100 @@ class HostDrivingTests(unittest.TestCase):
             end = start + ms * 1_000_000
             rows.append(dict(channel='swap', phase='2', start_ns=start, end_ns=end, speed_kmh=speed))
             start = end
-        result = adapter._swap_pacing(rows)
+        result = host_pacing.summarize(rows)
         driving = result['driving']
         self.assertEqual((driving['intervals'], driving['long_count'], driving['long_total_ms'],
                           driving['excess_ms'], driving['p99_ms']), (4, 2, 131, 31, 80))
         self.assertAlmostEqual(driving['excess_ms_per_second'], 155)
         fast = result['fast']
         self.assertEqual((fast['intervals'], fast['long_count'], fast['long_total_ms']), (3, 1, 80))
-        self.assertIsNone(adapter._swap_pacing([dict(row, speed_kmh=40) for row in rows])['fast'])
+        self.assertIsNone(host_pacing.summarize([dict(row, speed_kmh=40) for row in rows])['fast'])
         with self.assertRaisesRegex(ValueError, 'discontinuous'):
-            adapter._swap_pacing(rows[:2] + rows[3:])
+            host_pacing.summarize(rows[:2] + rows[3:])
+
+    def test_sustained_swaps_join_touching_sectors_without_including_a_speed_dip(self):
+        from queue_checks.adapters import host_motion
+        ms = 1_000_000
+        # First-crossing sections [20,60] and [60,100] are both sustained. The
+        # next one dips and recovers before the long swap reports its end speed.
+        rows = [dict(channel='tick', phase='2', start_ns=(t-10)*ms, end_ns=t*ms,
+                     wall_ms=t, speed_kmh=35 if t == 110 else 65, y=1000-y)
+                for t, y in [(10, 0), (20, 50), (30, 60), (40, 75), (50, 90), (60, 100),
+                             (70, 120), (80, 130), (90, 140), (100, 150), (110, 160),
+                             (120, 170), (130, 180), (140, 200)]]
+        times = [0, 5, 25, 90, 175]
+        rows.extend(dict(channel='swap', phase='2', start_ns=a*ms, end_ns=b*ms, speed_kmh=65)
+                    for a, b in zip(times, times[1:]))
+        sectors = host_motion.windows(rows, '', '7', '0', 1000)['sectors']
+        result = host_pacing.summarize(rows, sectors)
+        self.assertEqual(result['fast']['max_ms'], 85)
+        self.assertEqual([w['interval_ms'] for w in result['slowest_sustained']], [65])
+        self.assertEqual(result['sustained']['intervals'], 1)
+        coverage = result['sustained_coverage']
+        self.assertEqual(coverage['from_tiles'], [50, 100])
+        self.assertEqual(coverage['long_overlap_ns'], 75*ms)
+        self.assertEqual([e['overlap_ns'] for e in coverage['edge_swaps']], [5*ms, 10*ms])
+        self.assertAlmostEqual(coverage['long_overlap_fraction'], 75/80)
+        # One stale steady flag and no fully covered swap. Keep actual edge time.
+        sectors[1]['min_kmh'] = 35
+        part = host_pacing.summarize(rows, sectors)
+        self.assertIsNone(part['sustained'])
+        self.assertEqual(part['slowest_sustained'], [])
+        self.assertEqual(part['sustained_coverage']['long_overlap_ns'], 35*ms)
+        self.assertIsNone(host_pacing.summarize(rows, [])['sustained_coverage']['long_overlap_fraction'])
+
+    def test_swap_cpu_bound_excludes_unsampled_gaps_unknown_steps_and_nested_world(self):
+        rows = [dict(channel='swap', phase='2', start_ns=a, end_ns=b, speed_kmh=68)
+                for a, b in [(0, 100), (100, 200)]]
+        rows.extend(dict(channel=channel, phase='2', start_ns=a, end_ns=b,
+                         cpu_start_ns=0, cpu_end_ns=cpu)
+                    for channel, a, b, cpu in [('game', 90, 120, 12), ('world', 101, 114, 7),
+                                               ('game', 125, 160, -1), ('game', 170, 230, 32)])
+        peak = host_pacing.summarize(rows)['slowest_fast'][0]
+        self.assertEqual(peak['frame_covered_ns'], 85)
+        self.assertEqual(peak['frame_unknown_cpu_ns'], 35)
+        self.assertEqual(peak['frame_non_cpu_min_ns'], 8)
+        self.assertEqual(peak['inclusive_stages']['world']['full_cpu_ns'], 7)
+        with self.assertRaisesRegex(ValueError, 'overlapping game frames'):
+            host_pacing.summarize(rows + [rows[-1]])
+
+    def test_single_drive_replay_checks_route_and_stage_data_and_matches_report(self):
+        import compare_host_drives as matching
+        import json
+        self.record_route(partial=True)
+        data = self.verify()
+        self.assertEqual(data['issues'], [])
+        data.update(status='captured')
+        data['evidence']['start'] = dict(token='same-world', y=10650)
+        self.selection['options']['world_template'] = 'seed'
+        report = dict(selection=self.selection, functional=data, status='needs-review',
+                      execution=dict(status='completed'), runtime=dict(status='clean'),
+                      provenance=dict(verified=True), window_size=dict(observed=dict(client1=[1600, 900])))
+        path = self.root / 'report.json'
+        path.write_text(json.dumps(report))
+        pacing = data['evidence']['timing']['client']['swap_pacing']
+        replay = matching.diagnose(self.root)
+        self.assertTrue(replay['slowest_sustained'])
+        for key in ('sustained', 'sustained_coverage', 'slowest_sustained'):
+            self.assertEqual(replay[key], pacing[key])
+        self.assertEqual(path.read_text(), json.dumps(report))
+        data['evidence']['motion']['sectors'][0]['start_ns'] += 1
+        path.write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, 'Sustained sectors differ'):
+            matching.diagnose(self.root)
+        del data['evidence']['motion']['sectors'], pacing['slowest_sustained']
+        path.write_text(json.dumps(report))
+        self.assertEqual(matching.diagnose(self.root)['slowest_sustained'], replay['slowest_sustained'])
+        stage_file = self.root / 'client1/host-stages-client.csv'
+        stage_file.write_text(stage_file.read_text().splitlines()[0] + '\n')
+        with self.assertRaisesRegex(ValueError, 'Stage count'):
+            matching.diagnose(self.root)
 
     def test_swap_p99_uses_nearest_rank_for_complete_intervals(self):
         rows = [dict(channel='swap', phase='2', start_ns=i * 10_000_000,
                      end_ns=(i + 1) * 10_000_000, speed_kmh=70) for i in range(101)]
         rows[-1]['end_ns'] += 100_000_000
-        result = adapter._swap_pacing(rows)['driving']
+        result = host_pacing.summarize(rows)['driving']
         self.assertEqual((result['intervals'], result['p99_ms'], result['max_ms']), (100, 10, 110))
         self.assertAlmostEqual(result['long_time_fraction'], 0.1)
 
@@ -402,13 +480,13 @@ class HostDrivingTests(unittest.TestCase):
         rows.extend(dict(channel='game', phase='2', start_ns=a, end_ns=b,
                          cpu_start_ns=x, cpu_end_ns=y)
                     for a, b, x, y in [(95, 107, -1, -1), (109, 141, 2, 22), (150, 174, 3, 5)])
-        windows = adapter._swap_pacing(rows)['slowest_fast']
+        windows = host_pacing.summarize(rows)['slowest_fast']
         self.assertEqual([w['start_ns'] for w in windows], [120, 100])
         self.assertEqual([[(r['overlap_ns'], r['frame_cpu_ns']) for r in w['frame_steps']] for w in windows],
                          [[(21, 20)], [(7, None), (11, 20)]])
         for stage, a, b, cpu in [('cell', 110, 140, 18), ('bake', 115, 120, 2),
                                   ('bake', 120, 121, 1), ('bake', 123, 130, -1), ('bake', 131, 135, 2)]:
-            adapter._stage_at_swaps(windows, dict(stage=stage, cpu_ns=cpu), a, b)
+            host_pacing.stage_at_swaps(windows, dict(stage=stage, cpu_ns=cpu), a, b)
         late, early = (w['inclusive_stages'] for w in windows)
         self.assertEqual(late['cell'], dict(overlap_ns=20, full_calls=0, clipped_calls=1, full_cpu_ns=None))
         self.assertEqual(early['cell']['overlap_ns'], 10)

@@ -778,6 +778,20 @@ def summary(report):
         lines.append(f"Host drive {extent}, {evidence['traffic']} traffic, {motion['end_reason']} at "
                      f"{motion['end_progress_tiles']:.1f} tiles and {motion['end_speed_kmh']:.1f} km/h, "
                      f"primary section {primary}, sustained speed{threshold}{area} {sections or 'none'}")
+        pacing = evidence.get('timing', {}).get('client', {}).get('swap_pacing', {})
+        if 'sustained' in pacing:
+            whole = pacing['sustained']
+            coverage = pacing['sustained_coverage']
+            if whole:
+                slowest = pacing['slowest_sustained'][0]
+                lines.append(f"Whole sustained swaps {whole['intervals']}, longest {whole['max_ms']:.2f} ms, "
+                             f"game steps cover {slowest['frame_covered_ns']/1e6:.2f} ms of that interval, "
+                             f"at least {slowest['frame_non_cpu_min_ns']/1e6:.2f} ms outside step CPU")
+            else:
+                lines.append("No complete swaps at sustained speed")
+            if coverage['duration_ns']:
+                lines.append(f"Time in swaps over {pacing['threshold_ms']:g} ms including boundary overlaps "
+                             f"{coverage['long_overlap_fraction']:.1%} of {coverage['duration_ns']/1e9:.2f} s")
         dip = motion.get('slowdown')
         if dip:
             lines.append(f"Deepest speed drop after acceleration at {dip['from_tiles']:.1f}-{dip['through_tiles']:.1f} "
