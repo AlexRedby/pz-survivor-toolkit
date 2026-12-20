@@ -14,6 +14,7 @@ import se.krka.kahlua.converter.KahluaConverterManager;
 import se.krka.kahlua.integration.LuaCaller;
 import se.krka.kahlua.j2se.J2SEPlatform;
 import se.krka.kahlua.luaj.compiler.LuaCompiler;
+import se.krka.kahlua.vm.ChunkOrigin;
 import se.krka.kahlua.vm.JavaFunction;
 import se.krka.kahlua.vm.KahluaThread;
 import zombie.Lua.LuaManager;
@@ -41,7 +42,8 @@ public final class VehicleSalvageSandboxChecks {
     }
     private static byte[] compiled(String source) throws IOException {
         ByteArrayOutputStream result = new ByteArrayOutputStream();
-        LuaCompiler.loadis(new StringReader(source), NAME, LuaManager.env).prototype.dump(result);
+        // Match LuaManager. The three-argument overload bypasses the patched entry on 42.23.
+        LuaCompiler.loadis(new StringReader(source), NAME, LuaManager.env, ChunkOrigin.NONE).prototype.dump(result);
         return result.toByteArray();
     }
     private static void helpers(String original, String fixed) throws IOException {
