@@ -84,12 +84,12 @@ local ref, same, inRoot = Preparation.optionalReference, Preparation.sameSelecti
 local function rootItem(episode, saved)
     return inRoot(episode.root, saved)
 end
-local hand, revision = Preparation.hand, Preparation.handRevision
+local hand = Preparation.hand
 local Grips = require 'PZSurvivorToolkit/ActionQueueToolGrips'
 local restoreGrip = Grips.restore
 local observeNativeReturn = Preparation.observeNativeReturn
 local Wear = require 'PZSurvivorToolkit/ActionQueueToolWear'
-local captureWear, observeWear = Wear.capture, Wear.observed
+local Gear = require 'PZSurvivorToolkit/ActionQueueGearPreparation'
 local removeTemporary, restoreSlot = Wear.removeTemporary, Wear.restoreSlot
 local Returns = require 'PZSurvivorToolkit/ActionQueueToolReturns'
 local Pickups = require 'PZSurvivorToolkit/ActionQueueToolPickups'
@@ -422,18 +422,6 @@ local function native(action,episode,continuingFuel,replacement)
     return action.character==episode.actor and binding(action,action.Type=='ISWearClothing' and wearValidation(action) or nil)
         and not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc
 end
--- The generic pending-equip projection intentionally excludes drainables.
--- The exact stock scrap torch has no activation, clothing, attachment or heavy
--- hand effects; only its native body owns fuel use. Read previous ordinary
--- grips through the existing helper without widening generic edit permission.
-local function ordinaryTorch(episode,item)
-    return item:getFullType()=='Base.BlowTorch' and getClassSimpleName(item)=='DrainableComboItem'
-        and item:getContainer()==episode.root and item:getAttachedSlot()==-1
-        and item:isRequiresEquippedBothHands()==false and item:isForceDropHeavyItem()==false
-        and item:canBeActivated()==false and item:getWorldItem()==nil and item:getIsCraftingConsumed()==false
-        and item:hasTag(ItemTag.REPLACE_PRIMARY)==false and item:hasTag(ItemTag.WEARABLE)==false
-        and episode.actor:isEquippedClothing(item)==false
-end
 -- The second menu callback also requests a pickup and grip. Check those
 -- native requests at their real queue positions, after the first has paid.
 local function sharedPreparation(episode, action)
@@ -490,34 +478,10 @@ local function addAttachmentSlot(owner,action)
     ISTimedActionQueue.add(settled)
     action.ignoreAction=true
 end
-local function observeWornRemoval(episode, action)
-    local settlement, clothing = Toolkit.ActionQueueSettlement, Toolkit.ActionQueueClothing
-    local actor, saved = episode.actor, ref(action.item)
-    local slot = episode.target.binding.removalSlot(action, episode.target)
-    if not slot or not saved then return end
-    episode.current = action
-    if not Toolkit.Settings.actionQueue() and not settlement.beginIndependentRestoration(episode, action) then return end
-    local function guard(value)
-        return value == action and not value.fromHotbar and live(episode) and native(value, episode) and same(value.item, saved)
-    end
-    local handle = settlement.observePreparation(action, {
-        guard = guard,
-        capture = function()
-            local at, item = clothing.ordinaryClothing(action, true)
-            if at ~= slot or actor:getPrimaryHandItem() == item or actor:getSecondaryHandItem() == item then return end
-            local safe, wornItem = clothing.clothingWornState(action, slot)
-            if safe and wornItem == item and item == rootItem(episode, saved) then return {} end
-        end,
-        observed = function()
-            local item = rootItem(episode, saved)
-            return item ~= nil and not actor:getWornItems():contains(item) and actor:getWornItem(slot) == nil
-        end,
-    })
-    if handle then
-        episode.equipment[#episode.equipment+1] = {action=action, item=saved, kind=action.Type, wornSlot=slot, handle=handle}
-        episode.handles[#episode.handles+1] = handle
-    end
-end
+local gear = Gear.new({
+    live=live, native=native,
+    mark=function(action, episode) action[memberMarker] = episode end,
+})
 
 local runEpisode
 local function observingEpisode() return active~=nil end
@@ -604,7 +568,7 @@ local function observe(action)
             return
         end
         if disposition=='worn-removal' and tool.wornRemoval and native(action,episode) then
-            observeWornRemoval(episode,action)
+            gear.observeRemoval(episode, action)
             return
         end
         if disposition~='gear' then
@@ -716,102 +680,7 @@ local function observe(action)
         end
         return
     end
-    local saved=ref(action.item)
-    local workTool=episode.clientTool and episode.clientTool.workTool
-    local member={action=action,item=saved,primary=action.primary==true,kind=kind,
-        twoHands=(cleaning(episode) or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ground' or episode.mode=='farming' or episode.mode=='vehiclePart' or workTool==true) and action.twoHands==true}
-    action[memberMarker]=episode
-    local function guard(value)
-        return value==action and live(episode) and native(value,episode) and same(value.item,saved)
-            and (kind~='ISEquipWeaponAction' or value.primary==member.primary and (value.twoHands==true)==member.twoHands and not value.fromHotbar)
-    end
-    settlement.rememberPreparation(action,Toolkit.ActionQueueDefinitions.inspect)
-    member.handle=settlement.observePreparation(action,{
-        guard=guard,
-        capture=function()
-            local item=rootItem(episode,saved)
-            if not item then return end
-            if kind=='ISWearClothing' then return captureWear(episode,member,item) end
-            if episode.clientTool and episode.clientTool.equip then
-                -- These menus put away their borrowed tool without restoring a displaced grip.
-                if actor:isEquipped(item) then return end
-                member.revision=revision(actor,member.primary,false)
-                if member.revision~=nil then return {item=saved} end
-                return
-            end
-            local before
-            if workTool or episode.mode=='farming' or episode.mode=='weaponUpgrade' or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart' then
-                before=Toolkit.ActionQueueEquip.restorationHands(actor)
-                    or Toolkit.ActionQueueRestoration.passiveHands(actor,episode.root)
-            elseif ordinaryTorch(episode,item) then before=Toolkit.ActionQueueEquip.restorationHands(actor)
-            elseif cleaning(episode) then before=Toolkit.ActionQueueEquip.restorationHands(actor,item,member.twoHands,nil,nil,rootItem(episode,episode.cleanTool))
-            elseif episode.mode=='ground' then before=Toolkit.ActionQueueEquip.restorationHands(actor,item,member.twoHands,nil,nil,nil,episode.groundBag.item)
-            elseif episode.mode=='scythe' then before=Toolkit.ActionQueueEquip.restorationHands(actor,item,member.twoHands,nil,true)
-            else before=Toolkit.ActionQueueEquip.restorationHands(actor,item,false) end
-            if not before then return end
-            local previous,opposite=before.secondary,before.primary
-            if member.primary then previous,opposite=before.primary,before.secondary end
-            if (cleaning(episode) or episode.mode=='refuel') and previous and previous.item==item
-                and (not member.twoHands or opposite and opposite.item==item) then return end
-            if member.twoHands or (cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='tree' or episode.mode=='ashes' or episode.mode=='ground' or episode.mode=='farming') and opposite and opposite.item==item
-                or (workTool or episode.mode=='weaponUpgrade' or episode.mode=='firearm' or episode.mode=='tire' or episode.mode=='vehiclePart') and member.primary then
-                member.beforeOther=ref(opposite and opposite.item)
-                member.otherRevision=revision(actor,not member.primary,false)
-            end
-            local binding=episode.target.binding
-            if binding and binding.captureWorn and actor:isEquippedClothing(item) then
-                member.wornSlot=binding.captureWorn(action,episode.target,item)
-                if not member.wornSlot then return end
-            end
-            member.before=ref(previous and previous.item)
-            member.shared=before.primary and before.secondary and before.primary.item==before.secondary.item or false
-            member.revision=revision(actor,member.primary,member.shared)
-            if member.revision==nil then return end
-            return {hands=before}
-        end,
-        observed=function()
-            local item=rootItem(episode,saved)
-            if not item or not live(episode) then return false end
-            if kind=='ISWearClothing' then return observeWear(episode,member,item) end
-            if hand(actor,member.primary)~=item or member.twoHands and hand(actor,not member.primary)~=item
-                or member.wornSlot and actor:getWornItem(member.wornSlot)~=nil then return false end
-            member.afterOther=ref(hand(actor,not member.primary));member.prepared=true;return true
-        end,
-    })
-    if member.handle then episode.equipment[#episode.equipment+1]=member;episode.handles[#episode.handles+1]=member.handle end
-    if episode.clientTool and episode.clientTool.paid and kind=='ISWearClothing'
-        and actor:getWornItems():contains(action.item) and action.item:getContainer()==episode.root then
-        -- EHR's final unconditional wear also runs for an already-worn mask.
-        -- Native complete() rejects that no-op. Decide at the actual slot so
-        -- earlier queued clothing intent still gets its ordinary preparation.
-        local check=Toolkit.ActionQueueOperations.command(actor,function()
-            action.ignoreAction=false
-            local canonical=rootItem(episode,saved)
-            if not canonical or not actor:getWornItems():contains(canonical)
-                or not native(action,episode) then ISTimedActionQueue.add(action) end
-        end,{})
-        Toolkit.ActionQueueOperations.adopt(check,action.toolkitQueueOperation)
-        episode.seen[check]=true
-        ISTimedActionQueue.add(check)
-        action.ignoreAction=true
-    end
-    local function alreadyEquipped(item)
-        return hand(actor,member.primary)==item and (hand(actor,not member.primary)==item)==member.twoHands
-    end
-    if (workTool or cleaning(episode) or episode.mode=='refuel' or episode.mode=='scythe' or episode.mode=='weaponUpgrade' or episode.mode=='vehiclePart') and kind=='ISEquipWeaponAction'
-        and alreadyEquipped(action.item) and action.item:getContainer()==episode.root then
-        -- Stock complete returns false for an already-satisfied equip. Check at
-        -- the actual queue position: another action may change hands en route.
-        local check=Toolkit.ActionQueueOperations.command(actor,function()
-            action.ignoreAction=false
-            local canonical=rootItem(episode,saved)
-            if not canonical or not alreadyEquipped(canonical)
-                or not native(action,episode) then ISTimedActionQueue.add(action) end
-        end,{})
-        Toolkit.ActionQueueOperations.adopt(check,action.toolkitQueueOperation)
-        ISTimedActionQueue.add(check)
-        action.ignoreAction=true
-    end
+    gear.observe(episode, action, actor, kind, settlement)
 end
 -- B42.23 appends native releases after our cleanup. A second release can
 -- clear a can we just restored to its original hand. Only absorb the exact

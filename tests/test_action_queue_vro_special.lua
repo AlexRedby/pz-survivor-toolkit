@@ -181,6 +181,7 @@ local function setup(_,editor,closedHood,paidMode)
     values[#values+1]={getLocation=function()return location end,getItem=function()return value end}
    end
    local list=f.list(values)
+   list.getItem=function(_,slot)return clothes[slot]end
    list.contains=function(_,value)for _,item in pairs(clothes)do if item==value then return true end end return false end
    return list
   end
@@ -285,6 +286,38 @@ for _,editor in ipairs({true,false})do
    'heater paid cleanup lost fuel/material state, exact storage, tagged mask or other hand')
   assert((location=='bag'or location=='worn-mask')and f.player.primary==nil or location~='bag'and location~='worn-mask'and f.player.primary==torch,
    'heater root/held torch or release-only hand policy changed')
+ end
+ -- The heater menu always queues a final Wear, even for an equipped mask.
+ -- The earlier removal has not run yet when the menu checks the outfit.
+ do
+  local f,item,part,commands,drain,idle=setup(false,editor,false,'heater');local e=f.env
+  local torch=item(1030,'Base.BlowTorch','BlowTorch')
+  local mask=f.mask(1031,f.inventory,true)
+  item(1032,'Base.SmallSheetMetal')
+  local heater,book=part('Heater'),f.book(1033,f.inventory)
+  e.ISTimedActionQueue.add(e.ISUnequipAction:new(f.player,mask,50))
+  e.ISVehicleMechanics.EHR_onRepairHeater(f.player,heater,{['Base.SmallSheetMetal']=1},torch,mask,84,1,2)
+  e.ISInventoryPaneContextMenu.readItem(book,0)
+  local body
+  for _,action in ipairs(f.queue.queue)do
+   if action.Type=='EHRRepairHeater'then body=action end
+   assert(action.Type~='ISWearClothing','already-worn mask queued an unconditional Wear')
+  end
+  local start,wears=f.start,0
+  f.start=function(action)
+   if action.Type=='ISWearClothing'then
+    assert(action.item==mask and not f.player:isEquippedClothing(mask),'wrong or redundant mask Wear')
+    wears=wears+1
+   end
+   start(action)
+  end
+  drain(assert(body))
+  assert(f.queue.current==body and wears==1 and f.player:isEquippedClothing(mask),
+   'heater did not recheck the selected mask after the earlier removal')
+  f.start(body);f.dispatch(body,'perform')
+  serverRepair(f,heater,VROHeaterCommandSource,assert(commands[1]));idle()
+  assert(wears==1 and f.player.readCount==1 and f.player.readItem==book and not f.queue.current,
+   'deferred Wear repeated or lost the independent reader')
  end
  -- Cancellation before dispatch never pays, returns borrowed gear or replays
  -- independent work that the native stop discarded.

@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.188
+
+- Moved hand and clothing preparation for borrowed tools into a separate module. The queue still checks whether the tool or clothing is equipped when its turn arrives, so earlier actions can change what the character needs to put on.
+
 ### 0.2.187
 
 - Restored automatic generator pickup after grooming on Build 42.23.0 with Java Patches 0.2.46. Only the generator put down for the tool is eligible. Choosing a different primary item leaves the generator on the ground.
