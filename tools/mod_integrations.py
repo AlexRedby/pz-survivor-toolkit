@@ -1,5 +1,6 @@
 """Reviewed upstream inputs, their Toolkit owners and focused source checks."""
 import os
+import re
 from pathlib import Path
 from typing import NamedTuple
 
@@ -348,6 +349,33 @@ class ReviewedInput(NamedTuple):
     tests: tuple[str, ...]
     callbacks: tuple[CallbackLine, ...] = ()
     guard: str = ''
+    guard_count: int = 1
+
+
+def _toolkit_module(name):
+    layer, _, module = name.rpartition('/')
+    return f'media/lua/{layer or "client"}/PZSurvivorToolkit/{module}.lua'
+
+
+def _toolkit_input(feature, source, consumer, tests, *, matcher='Proof.matches',
+                   callbacks=(), constant='', approval='', uses=1):
+    """Match the actual reader and Adler argument as well as the approved value."""
+    path = _toolkit_module(source)
+    owner = 'PZSurvivorToolkit/42/' + _toolkit_module(consumer)
+    prefix = r'(?<![\w.:])' + re.escape(matcher) + r'\(\s*'
+    if matcher == 'api.call':
+        prefix += r'explicitEquipmentMatches\s*,\s*'
+    value = re.escape(constant) if constant else r'(\d+)'
+    call = prefix + rf"""['"]{re.escape(path)}['"]\s*,\s*{value}\s*,\s*['"]PZSurvivorToolkit['"]\s*"""
+    guard = ''
+    if matcher == 'pinned':
+        # Item adapters forward the algorithm argument inside their local helper.
+        call += r'\)'
+        guard = r'Proof\.matches\(\s*path\s*,\s*checksum\s*,\s*mod\s*,\s*true\s*\)'
+    else:
+        call += r',\s*true\s*\)'
+    return ReviewedInput(feature, 'PZSurvivorToolkit', path, owner, approval or call,
+                         tests, callbacks, call if constant else guard, uses)
 
 
 # These are source-proof dependencies, rather than test-loader inputs. Approved
@@ -357,11 +385,12 @@ _TOOLKIT_LUA = 'PZSurvivorToolkit/42/media/lua/'
 _RAZOR = _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueueRazorProducer.lua'
 _GROOMING_TESTS = ('test_action_queue_razor_producer.lua', 'test_action_queue_razor_restoration.lua')
 _CLOTHING_TESTS = ('test_action_queue_lifecycle.lua', 'test_action_queue_wring.lua')
+_EQUIP_TESTS = ('test_action_queue_equip.lua', 'test_action_queue_hands.lua')
+_SPATIAL_TESTS = ('test_action_queue_spatial_edit_policy.lua', 'test_action_queue_spatial_execution.lua')
+_WRING_TESTS = ('test_action_queue_wring.lua', 'test_action_queue_restoration_composition.lua')
 REVIEWED_INPUTS = (
-    ReviewedInput('grooming', 'PZSurvivorToolkit',
-                  'media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua', _RAZOR,
-                  r"matches\(\s*['\"]media/lua/client/PZSurvivorToolkit/ActionQueueOperations\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]PZSurvivorToolkit['\"]\s*,\s*true\s*\)",
-                  _GROOMING_TESTS, (
+    _toolkit_input('grooming', 'ActionQueueOperations', 'ActionQueueRazorProducer', _GROOMING_TESTS,
+                   matcher='matches', callbacks=(
                       CallbackLine('run', r'firstLine\(run\)\s*~=\s*(\d+)',
                                    r'local function run\(token, producer, callback, \.\.\.\)\s*\n([ \t]*local previous, previousTitle, previousProducer = scope, titleScope, producerScope)'),
                       CallbackLine('Operations.producer', r'firstLine\(operations\.producer\)\s*~=\s*(\d+)',
@@ -375,11 +404,8 @@ REVIEWED_INPUTS = (
         'media/lua/shared/luautils.lua',
         'media/lua/shared/TimedActions/ISInventoryTransferUtil.lua',
     )),
-    ReviewedInput('clothing-restoration', 'PZSurvivorToolkit',
-                  'media/lua/client/PZSurvivorToolkit/ActionQueue.lua',
-                  _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueueLifecycle.lua',
-                  r"proof\.matches\(\s*['\"]media/lua/client/PZSurvivorToolkit/ActionQueue\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]PZSurvivorToolkit['\"]\s*,\s*true\s*\)",
-                  _CLOTHING_TESTS, (
+    _toolkit_input('clothing-restoration', 'ActionQueue', 'ActionQueueLifecycle', _CLOTHING_TESTS,
+                   matcher='proof.matches', callbacks=(
                       CallbackLine('begin', r'local controllerHookLines\s*=\s*\{\s*begin\s*=\s*(\d+)\s*,',
                                    r'(?m)^[ \t]*ISBaseTimedAction\.begin\s*=\s*function\(action\)[ \t]*\n\s*'
                                    r'(if Toolkit\.ActionQueueRecovery then Toolkit\.ActionQueueRecovery\.started\(action\) end)[ \t]*$'),
@@ -387,16 +413,59 @@ REVIEWED_INPUTS = (
                                    r'(?m)^[ \t]*ISBaseTimedAction\.stop\s*=\s*function\(action\)[ \t]*\n\s*'
                                    r'(local approach = Toolkit\.ActionQueueApproach)[ \t]*$'),
                   )),
-    ReviewedInput('clothing-restoration', 'PZSurvivorToolkit',
-                  'media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',
-                  _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueueClothing.lua',
-                  r"Proof\.matches\(\s*['\"]media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]PZSurvivorToolkit['\"]\s*,\s*true\s*\)",
-                  _CLOTHING_TESTS),
-    ReviewedInput('clothing-restoration', 'PZSurvivorToolkit',
-                  'media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua',
-                  _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueuePolicy.lua',
-                  r"clothingMatches\(\s*['\"]media/lua/client/PZSurvivorToolkit/ActionQueueClothing\.lua['\"]\s*,\s*(\d+)\s*,\s*['\"]PZSurvivorToolkit['\"]\s*,\s*true\s*\)",
-                  _CLOTHING_TESTS),
+    _toolkit_input('clothing-restoration', 'ActionQueueLifecycle', 'ActionQueueClothing', _CLOTHING_TESTS),
+    _toolkit_input('clothing-restoration', 'ActionQueueClothing', 'ActionQueuePolicy', _CLOTHING_TESTS,
+                   matcher='clothingMatches'),
+    _toolkit_input('clothing-ack', 'ActionQueueAcknowledgements', 'ActionQueueClothing', _CLOTHING_TESTS),
+    _toolkit_input('equipment', 'ActionQueueEquip', 'ActionQueuePolicy', _EQUIP_TESTS),
+    _toolkit_input('equipment', 'ActionQueueHands', 'ActionQueueEquip', _EQUIP_TESTS, matcher='matches'),
+    _toolkit_input('equipment', 'ActionQueueHandEffects', 'ActionQueueEquip', _EQUIP_TESTS, matcher='matches'),
+    *(_toolkit_input('equipment', source, 'ActionQueueHandEffects',
+                     ('test_action_queue_hand_effects.lua', 'test_action_queue_hand_events.lua'), matcher='matches')
+      for source in ('ActionQueueHandEventRecipes', 'ActionQueueHandEvents')),
+    _toolkit_input('equipment-intent', 'ActionQueueTidyIntent', 'ActionQueueRestoration',
+                   ('test_action_queue_tidy_intent.lua', 'test_action_queue_restoration_composition.lua'),
+                   matcher='sourceMatches'),
+    _toolkit_input('equipment-intent', 'ActionQueueTidyIntent', 'ActionQueueSettlement',
+                   ('test_action_queue_tidy_intent.lua', 'test_action_queue_settlement.lua'),
+                   matcher='api.call', constant='explicitEquipmentRole.adler',
+                   approval=r'local explicitEquipmentRole\s*=\s*\{\s*adler\s*=\s*(\d+)\s*,',
+                   callbacks=(CallbackLine('Intent.confirmedEquipmentIntent',
+                       r'local explicitEquipmentRole\s*=\s*\{\s*adler\s*=\s*\d+\s*,\s*line\s*=\s*(\d+)',
+                       r'function Intent\.confirmedEquipmentIntent\(action,receipt\)\s*\n([ \t]*local record=watching\[action\])'),)),
+    _toolkit_input('fitness', 'ActionQueueFitness', 'ActionQueuePolicy', ('test_action_queue_fitness.lua',),
+                   matcher='fitnessEquipment.matches', constant='fitnessEquipment.source',
+                   approval=r'local fitnessEquipment\s*=\s*\{\s*line\s*=\s*\d+\s*,\s*source\s*=\s*(\d+)\s*,',
+                   callbacks=(CallbackLine('Fitness.nativeEquipmentContract',
+                       r'local fitnessEquipment\s*=\s*\{\s*line\s*=\s*(\d+)',
+                       r'function Fitness\.nativeEquipmentContract\(action\)\s*\n([ \t]*if not equipmentProof\.watch or)'),)),
+    _toolkit_input('spatial', 'ActionQueueApproach', 'ActionQueuePolicy', _SPATIAL_TESTS,
+                   matcher='spatialMatches', constant='SPATIAL_SOURCE_ADLER', uses=2,
+                   approval=r'(?m)^local SPATIAL_PREPARE_LINE\s*,\s*SPATIAL_SOURCE_ADLER\s*=\s*\d+\s*,\s*(\d+)[ \t]*$',
+                   callbacks=(CallbackLine('Approach.prepareSpatialLease',
+                       r'local SPATIAL_PREPARE_LINE\s*,\s*SPATIAL_SOURCE_ADLER\s*=\s*(\d+)',
+                       r'function Approach\.prepareSpatialLease\(action\)\s*\n([ \t]*local watch,description=prepareSpatialRequest\(action\))'),)),
+    _toolkit_input('spatial', 'ActionQueueItemEditAdapters', 'ActionQueueApproach', _SPATIAL_TESTS, matcher='p.matches'),
+    _toolkit_input('wring', 'ActionQueueItemEditAdapters', 'ActionQueueWring', _WRING_TESTS),
+    _toolkit_input('wring', 'ActionQueueWring', 'ActionQueuePolicy', _WRING_TESTS),
+    _toolkit_input('wring', 'ActionQueueWring', 'ActionQueueRestoration', _WRING_TESTS, matcher='sourceMatches'),
+    *(_toolkit_input('item-edits', 'shared/' + source, 'ActionQueueItemEditAdapters',
+                     ('test_action_queue_item_edit_adapters.lua',), matcher='pinned')
+      for source in ('DrinkFluidAction', 'DrinkFluidCompletion', 'EmptyFluidAction')),
+    _toolkit_input('item-edits', 'shared/DrinkFluidAction', 'shared/DrinkFluidCompletion',
+                   ('test_drink_fluid_boundary.lua',), matcher='matches'),
+    _toolkit_input('item-edits', 'BulkActions', 'ActionQueueItemEditAdapters',
+                   ('test_bulk_transfer_binding.lua', 'test_action_queue_item_edit_adapters.lua'), matcher='pinned'),
+    _toolkit_input('craft-loans', 'BulkActions', 'ActionQueueCraftLoans',
+                   ('test_action_queue_craft_loans.lua',), matcher='source'),
+    *(_toolkit_input('vehicle-parts', module, 'ActionQueueVehicleParts',
+                     ('test_action_queue_vehicle_part_restoration.lua',))
+      for module in ('VehicleMechanics', 'shared/UninstallToGround')),
+    *(_toolkit_input('media', module, 'ActionQueueMedia', ('test_action_queue_media.lua',))
+      for module in ('shared/DeviceActionTarget', 'shared/TVMediaAction')),
+    *(_toolkit_input('magazine', module, 'ActionQueueMagazine',
+                     ('test_action_queue_magazine.lua', 'test_action_queue_firearms.lua'))
+      for module in ('ActionQueueFirearms', 'BulkFirearms')),
     ReviewedInput('cart-repair', 'SaucedCarts',
                   'media/lua/shared/SaucedCarts/TimedActions/ISCartRepairAction.lua',
                   _TOOLKIT_LUA + 'shared/000ToolkitCartRepairCompatibility.lua',

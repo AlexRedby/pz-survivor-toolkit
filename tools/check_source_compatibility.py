@@ -117,7 +117,7 @@ def check_input(spec, project, mod_sources=None, *, version=DEFAULT_GAME_VERSION
         return dict(row, status='unreadable', reason=str(error))
     try:
         row['expected'] = approved(consumer, spec.approval)
-        if spec.guard and len(production_matches(consumer, spec.guard)) != 1:
+        if spec.guard and len(production_matches(consumer, spec.guard)) != spec.guard_count:
             raise ValueError('Production checksum call changed; review its algorithm and reader contract')
         for callback in spec.callbacks:
             row['callbacks'].append(dict(name=callback.name, expected=approved(consumer, callback.approval)))
@@ -155,7 +155,10 @@ def test_commands(rows):
     python = [test for test in tests if not test.endswith('.lua')]
     commands = []
     if lua:
-        commands.append('uv run --locked python tools/run_tests.py --game "$PZ_GAME" ' +
+        inputs = '--game "$PZ_GAME"'
+        if 'test_action_queue_wring.lua' in lua:
+            inputs += ' --cleanui-inventory-pane "$CLEANUI_PANE"'
+        commands.append('uv run --locked python tools/run_tests.py ' + inputs + ' ' +
                         ' '.join('--test ' + test.removesuffix('.lua') for test in lua))
     if python:
         commands.append('uv run --locked python -m unittest ' + ' '.join(python))

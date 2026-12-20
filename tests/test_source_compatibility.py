@@ -37,6 +37,16 @@ class ProductionQueueApprovals(unittest.TestCase):
         self.assertEqual([('begin', 'matched'), ('stop', 'matched')],
                          [(callback['name'], callback['status']) for callback in rows[0]['callbacks']])
 
+    def test_local_approvals_and_test_paths_match_the_repository(self):
+        for spec in REVIEWED_INPUTS:
+            if spec.mod != 'PZSurvivorToolkit':
+                continue
+            with self.subTest(source=spec.path, consumer=spec.consumer):
+                row = compatibility.check_input(spec, PROJECT)
+                self.assertEqual('matched', row['status'], row)
+                for test in spec.tests:
+                    self.assertTrue((PROJECT / 'tests' / test).is_file(), test)
+
     def test_compiler_approvals_match_exact_current_lua_sources(self):
         compiler_source = PROJECT / 'JavaPatches/src/net/alexredby/pztoolkitjavapatches/QueueBindingCompiler.kt'
         compiler = compiler_source.read_text(encoding='utf-8')
@@ -243,6 +253,43 @@ class SourceCompatibility(unittest.TestCase):
         self.assertEqual([spec.consumer for spec in chain], [row['consumers'][0] for row in report['inputs']])
         self.assertIn('--test test_action_queue_lifecycle', report['commands'][0])
         self.assertIn('--test test_action_queue_wring', report['commands'][0])
+
+    def test_changed_shared_adapter_reaches_both_producers_and_their_consumers(self):
+        source = 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueItemEditAdapters.lua'
+        specs = compatibility.affected_inputs(REVIEWED_INPUTS, [source])
+        for spec in specs:
+            for path in ('PZSurvivorToolkit/42/' + spec.path, spec.consumer):
+                self.write(path, (PROJECT / path).read_text(encoding='utf-8'))
+        adapter = self.root / source
+        adapter.write_text(adapter.read_text() + '-- changed shared predicate\n')
+        code, report = self.cli('--changed', source)
+        self.assertEqual(1, code)
+        edges = {(Path(row['input']).stem, Path(row['consumers'][0]).stem): row['status']
+                 for row in report['inputs']}
+        self.assertEqual({('ActionQueueItemEditAdapters', 'ActionQueueApproach'),
+                          ('ActionQueueItemEditAdapters', 'ActionQueueWring')},
+                         {edge for edge, status in edges.items() if status != 'matched'})
+        for edge in (('ActionQueueWring', 'ActionQueuePolicy'), ('ActionQueueWring', 'ActionQueueRestoration'),
+                     ('ActionQueueApproach', 'ActionQueuePolicy')):
+            self.assertEqual('matched', edges[edge])
+        self.assertIn('--test test_action_queue_wring', report['commands'][0])
+        self.assertIn('--test test_action_queue_spatial_edit_policy', report['commands'][0])
+        self.assertIn('--cleanui-inventory-pane "$CLEANUI_PANE"', report['commands'][0])
+
+    def test_named_value_must_guard_both_spatial_readers(self):
+        spec = next(item for item in REVIEWED_INPUTS if item.path.endswith('/ActionQueueApproach.lua'))
+        consumer = (PROJECT / spec.consumer).read_text()
+        self.write('PZSurvivorToolkit/42/' + spec.path, (PROJECT / 'PZSurvivorToolkit/42' / spec.path).read_text())
+        self.write(spec.consumer, consumer.replace(',SPATIAL_SOURCE_ADLER,', ',otherChecksum,', 1))
+        self.assertEqual('invalid-approval', compatibility.check_input(spec, self.root)['status'])
+        self.write(spec.consumer, consumer.replace('SPATIAL_SOURCE_ADLER=', 'SPATIAL_SOURCE_ADLER=9', 1))
+        self.assertEqual('changed', compatibility.check_input(spec, self.root)['status'])
+
+    def test_adapter_helper_must_keep_the_reviewed_algorithm(self):
+        spec = next(item for item in REVIEWED_INPUTS if item.path.endswith('/EmptyFluidAction.lua'))
+        consumer = (PROJECT / spec.consumer).read_text()
+        self.write(spec.consumer, consumer.replace('matches(path,checksum,mod,true)', 'matches(path,checksum,mod,false)'))
+        self.assertEqual('invalid-approval', compatibility.check_input(spec, self.root)['status'])
 
     def test_cli_never_succeeds_for_unknown_or_unmapped_selection(self):
         for args in (('--input', 'typo:path'), ('--changed', 'unmapped.lua')):

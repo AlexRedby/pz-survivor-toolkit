@@ -1,10 +1,5 @@
 # Toolkit maintenance plan
 
-## Queue source checks
-
-- [ ] Extend the existing source checker to the remaining Toolkit Lua dependencies used by queue actions. Reuse approval values from production, include indirect constants and follow all consumers when a shared input changes.
-- [ ] Verify the current sources and changed-input fixtures, including shared item adapters, duplicated consumers and named approvals. Keep the checks read-only and report focused tests without requiring installed game files for local Toolkit checks.
-
 ## Neat Crafting placement on Build 42.23
 
 - [ ] Verify the game drop source, first placement packet and selected Neat Crafting return. Requalify only the exact supported compiler input and output and test the new missing-item refusal alongside ordinary drops.
