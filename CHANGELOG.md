@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.196
+
+- On Host, if the server refuses to return a firearm to its bag, a waiting Equip or Unload command can use that same firearm in the main inventory. The queue keeps independent actions without retrying the transfer.
+
 ### 0.2.195
 
 - Fixed inventory commands clearing the queue when a borrowed firearm was already moving back to its bag. Equip now retrieves the selected gun after the transfer. Unloading a two-handed shotgun restores both previous hand items and returns the shotgun to its bag.

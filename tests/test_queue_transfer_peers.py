@@ -10,7 +10,7 @@ from tests.support.game_version import write_game_jar
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from queue_checks.adapters import queue_transfer_peers as a
+from queue_checks.adapters import book_controls, queue_transfer_peers as a
 
 
 class QueueTransferPeersTests(unittest.TestCase):
@@ -652,7 +652,7 @@ class QueueTransferPeersTests(unittest.TestCase):
             base = Path(directory); probe = base / 'probe.jar'; probe.write_bytes(b'probe')
             stop = base / 'stop.jar'; stop.write_bytes(b'stop')
             runtime = {'roles': {role: {'cache': str(base / role)} for role in ('server', *a.ROLES)}}
-            with mock.patch.object(a, '_probe', return_value=probe), mock.patch.object(a, '_stop_probe', return_value=stop), mock.patch.object(a, '_probe_source_checks') as preflight:
+            with mock.patch.object(a, '_probe', return_value=probe), mock.patch.object(book_controls, '_stop_probe', return_value=stop), mock.patch.object(a, '_probe_source_checks') as preflight:
                 a.stage(ROOT, base / 'output', base / 'game', base / 'jdk', self.selection(), {}, runtime)
             preflight.assert_called_once_with(probe, base / 'game', base / 'jdk', self.selection(), runtime)
             self.assertEqual(runtime['fixture']['mods'], ['QueuePeersProbe', 'BookControlsStopProbe'])

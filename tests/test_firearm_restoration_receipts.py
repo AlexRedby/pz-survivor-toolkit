@@ -165,6 +165,36 @@ def reselection_sample(case, *, host=False):
     return ids, result, row
 
 
+def refusal_sample(case, *, transaction=-2):
+    waiting = {v.REFUSED: False, v.REFUSED_EQUIP: 'ISEquipWeaponAction',
+               v.REFUSED_UNLOAD: 'ISUnloadBulletsFromFirearm'}[case]
+    if case == v.REFUSED:
+        ids, result, row = chamber_sample(host=True)
+    else:
+        previous = v.RETURN_EQUIP if case == v.REFUSED_EQUIP else v.RETURN_UNLOAD
+        ids, result, row = reselection_sample(previous, host=True)
+        row['reselection'].update(at=row['returnGate']['at'], delta=0, transaction=transaction, pending=True)
+    ids['case'] = ids['baseline']['case'] = row['case'] = result['case'] = row['chamberXP']['case'] = case
+    result['items'][0]['container'] = 'root'
+    row['after'] = {key: value for key, value in result.items() if key != 'authority'}
+    row['tailGate']['gunReturned'] = False
+    transfers = row['diagnostics']['transfers']
+    del transfers[2:]
+    rejected = transfers[1]
+    for key in ('performed', 'finishSourceCount', 'finishDestinationCount'):
+        rejected.pop(key)
+    rejected.update(nativeRef='refused-transfer', progress=False)
+    if waiting:
+        row['reselection']['nativeRef'] = rejected['nativeRef']
+    row['refusal'] = dict(
+        capacity=dict(case=case, item=ids['gunId'], bag=ids['bagId'], before=18, after=0, denied=True),
+        entry=dict(at=75, tx=transaction, nativeRef=rejected['nativeRef'], current=True, rejected=True,
+                   done=False, root=True, waiting=waiting, tail=ids['tailId']),
+        returned=dict(at=80, tx=0, nativeRef=rejected['nativeRef'], ok=True),
+        blocked=dict(itemId=ids['gunId'], itemType=ids['gunType'], state='blocked', reason='server'))
+    return ids, result, row
+
+
 class FirearmRestorationReceipts(unittest.TestCase):
     def test_exact_native_combined_reload(self):
         ids, result, row = sample()
@@ -290,10 +320,88 @@ class FirearmRestorationReceipts(unittest.TestCase):
             with self.subTest(mutation=mutate):
                 self.assertTrue(v.evidence_errors(row, ids, {'kind': 'sp'}))
 
+    def test_native_refused_return_keeps_exact_owner_and_tail_effects(self):
+        for case in v.REFUSAL_CASES:
+            with self.subTest(case=case):
+                ids, result, row = refusal_sample(case)
+                self.assertEqual([], v.seed_errors(ids))
+                self.assertEqual([], v.evidence_errors(row, ids, {'kind': 'mp'}))
+                self.assertEqual([], v.result_errors(ids, result, authority=True))
+                gun = result['items'][0]
+                gun['container'] = 'bag'
+                self.assertTrue(v.result_errors(ids, result, authority=True))
+                gun['container'] = 'root'
+                result['items'][4]['amount'] = 1
+                self.assertTrue(v.result_errors(ids, result, authority=True))
+                result['items'][4]['amount'] = 0
+                result['primary'] = ids['primaryId'] if case == v.REFUSED_EQUIP else ids['gunId']
+                self.assertTrue(v.result_errors(ids, result, authority=True))
+
+    def test_native_refusal_requires_the_live_rejected_transfer_and_exact_block(self):
+        mutations = (
+            lambda row: row['refusal']['capacity'].update(bag=91),
+            lambda row: row['refusal']['capacity'].update(after=1),
+            lambda row: row['refusal']['entry'].update(rejected=False),
+            lambda row: row['refusal']['entry'].update(done=True),
+            lambda row: row['refusal']['entry'].update(root=False),
+            lambda row: row['refusal']['entry'].update(tail=1),
+            lambda row: row['refusal']['entry'].update(waiting='ISEquipWeaponAction'),
+            lambda row: row['refusal']['returned'].update(nativeRef='foreign'),
+            lambda row: row['refusal']['returned'].update(tx=-2),
+            lambda row: row['refusal']['returned'].update(at=row['secondEquip']['startedAt'] + 1),
+            lambda row: row['refusal']['blocked'].update(reason='capacity'),
+            lambda row: row['diagnostics']['blocked'].append(row['refusal']['blocked']),
+            lambda row: row['diagnostics']['transfers'][0].update(performed=False),
+            lambda row: row['diagnostics']['transfers'][1].update(performed=False),
+            lambda row: row['diagnostics']['transfers'][1].update(finishDestinationCount=1),
+            lambda row: row['diagnostics']['transfers'][1].update(startedSourceCount=0),
+            lambda row: row['diagnostics']['transfers'].append(dict(row['diagnostics']['transfers'][0])),
+            lambda row: row['reselection'].update(pending=False),
+            lambda row: row['reselection'].update(transaction=2),
+            lambda row: row['reselection'].update(at=row['refusal']['entry']['at'] + 1),
+        )
+        for mutate in mutations:
+            ids, _, row = refusal_sample(v.REFUSED_UNLOAD)
+            with self.subTest(mutation=mutate):
+                mutate(row)
+                self.assertTrue(v.evidence_errors(row, ids, {'kind': 'mp'}))
+        ids, _, row = refusal_sample(v.REFUSED)
+        self.assertTrue(v.evidence_errors(row, ids, {'kind': 'sp'}))
+        row['reselection'] = {'callback': 'OnTwoHandsEquip'}
+        self.assertTrue(v.evidence_errors(row, ids, {'kind': 'mp'}))
+        ids, _, row = reselection_sample(v.RETURN_EQUIP, host=True)
+        row['reselection']['delta'] = 0
+        self.assertTrue(v.evidence_errors(row, ids, {'kind': 'mp'}))
+
+    def test_host_refusal_requires_independent_ordered_server_denials(self):
+        from queue_checks.adapters import mod_tool_restoration_verifier as bank
+
+        selection = dict(kind='mp', cases=list(v.REFUSAL_CASES))
+        samples = [refusal_sample(case, transaction=index) for index, case in enumerate(v.REFUSAL_CASES, 2)]
+
+        def record(name, value):
+            return bank.PREFIX + name + ' ' + json.dumps(value) + '\n'
+
+        owner = ''.join(record('EVIDENCE', row) for _, _, row in samples)
+        owner += record('COMPLETE', dict(cases=selection['cases']))
+        server = ''.join(record('PREPARED', ids) + record('AUTHORITY', result) + record('CHAMBER_XP', row['chamberXP'])
+                         for ids, result, row in samples)
+        witnesses = [row['refusal']['capacity'] for _, _, row in samples]
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, 'client1-launch.log').write_text(owner)
+            path = Path(root, 'server-launch.log')
+            path.write_text(server + ''.join(record('DENIED', witness) for witness in witnesses))
+            self.assertEqual([], bank.verify(root, selection, {})['issues'])
+            for malformed in (witnesses[:-1], list(reversed(witnesses)), witnesses + witnesses[:1],
+                              [*witnesses[:-1], dict(witnesses[-1], item=2)],
+                              [*witnesses[:-1], dict(witnesses[-1], denied=1)]):
+                path.write_text(server + ''.join(record('DENIED', witness) for witness in malformed))
+                self.assertTrue(bank.verify(root, selection, {})['issues'])
+
     def test_host_chamber_xp_receipts_are_checked_per_case_in_run_order(self):
         from queue_checks.adapters import mod_tool_restoration as bank
 
-        selection = dict(kind='mp', cases=list(v.CHAMBER_CASES), mode='toolkit', clients=1,
+        selection = dict(kind='mp', cases=[v.CHAMBER, *v.RETURN_CASES], mode='toolkit', clients=1,
                          languages=['EN'], mods=bank.MODS, options={'mp_host': True})
         bank.validate(selection)
         samples = [chamber_sample(host=True), *(reselection_sample(case, host=True) for case in v.RETURN_CASES)]

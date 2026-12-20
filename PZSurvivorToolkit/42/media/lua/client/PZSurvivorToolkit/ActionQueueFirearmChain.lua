@@ -3,7 +3,8 @@
 local Toolkit = PZSurvivorToolkit
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local same, inRoot = Preparation.sameSelection, Preparation.inRoot
-local waitingEquips = require('PZSurvivorToolkit/ActionQueueRowLink').new()
+local RowLink = require 'PZSurvivorToolkit/ActionQueueRowLink'
+local waitingEquips, followups = RowLink.new(), RowLink.new()
 local equipRegistered
 local Chain = {}
 
@@ -66,7 +67,7 @@ end
 
 -- The menu decides whether to fetch at selection time. During a return
 -- that decision is stale by the time the new request reaches the head.
-local function defer(actor, weapon, destination, fields, resume)
+local function defer(actor, weapon, returning, fields, resume)
     local inventory, slot = actor:getInventory(), actor:getPlayerNum()
     local ops = Toolkit.ActionQueueOperations
     local command
@@ -76,19 +77,51 @@ local function defer(actor, weapon, destination, fields, resume)
             or getSpecificPlayer(slot) ~= actor or actor:isDead() or actor:getInventory() ~= inventory then return end
         local gun = inventory:getItemWithIDRecursiv(weapon.id)
         if not Preparation.matches(gun, weapon) or not Preparation.isCarried(actor, gun, inventory) then return end
-        if destination and gun:getContainer() ~= destination and gun:getContainer() ~= inventory then return end
+        -- A rejected transfer leaves the gun in the root. A later move to
+        -- the bag is a separate event and cannot authorize another pickup.
+        if returning and gun:getContainer() ~= inventory
+            and (returning.failed() or gun:getContainer() ~= returning.destination) then return end
         resume(gun)
     end, {}, {fields=fields})
     if fields.toolkitFirearmBody == 'ISEquipWeaponAction' then watchEquip(command, actor, weapon) end
     ISTimedActionQueue.add(command)
+    -- Only a separate, adjacent menu choice made during this exact native
+    -- transfer can continue from the root after a confirmed refusal.
+    if returning and isClient() and (fields.toolkitFirearmBody == 'ISEquipWeaponAction'
+        or fields.toolkitFirearmBody == 'ISUnloadBulletsFromFirearm') then
+        local queue = ISTimedActionQueue.queues[actor]
+        local transfer = returning.action
+        if queue and queue.current == transfer and queue.queue[2] == command then
+            followups.bind(command, {transfer=transfer, native=transfer.action, transaction=transfer.transactionId,
+                gun=weapon.item, bag=returning.destination, body=fields.toolkitFirearmBody, token=command.toolkitQueueOperation,
+                callback=command.addActionsFunction, args=command.args})
+        end
+    end
+end
+
+function Chain.waitsForReturn(queue, transfer, command)
+    local saved = followups.get(command)
+    if not saved or saved.transfer ~= transfer or saved.native ~= transfer.action
+        or saved.transaction ~= transfer.transactionId or saved.bag ~= transfer.destContainer
+        or saved.gun ~= transfer.item or command.character ~= transfer.character
+        or command.action or command.started or command._isAddingActions
+        or command.toolkitFirearmBody ~= saved.body or command.addActionsFunction ~= saved.callback
+        or command.args ~= saved.args or type(saved.token) ~= 'table' or saved.token.toolkitStarted or saved.token.toolkitCancelled
+        or saved.token == transfer.toolkitQueueOperation or saved.token ~= command.toolkitQueueOperation
+        or not Toolkit.ActionQueueOperations.isCommand(command) then return false end
+    local gun = command.gun
+    if saved.body == 'ISEquipWeaponAction' then gun = command.item end
+    local first, last = Toolkit.ActionQueueOperations.bounds(queue, command)
+    return gun == saved.gun and first == 2 and last == first and queue.current == transfer
+        and queue.queue[1] == transfer and queue.queue[2] == command and followups.attached(command, saved)
 end
 
 function Chain.deferEquip(actor, items, resume)
-    local gun, destination = Toolkit.ActionQueueSettlement.activeBorrowedReturn(actor)
+    local gun, returning = Toolkit.ActionQueueSettlement.activeBorrowedReturn(actor)
     if not gun or not instanceof(gun, 'HandWeapon') or not gun:getAmmoType() then return end
     local selected = ISInventoryPane.getActualItems(items)
     if #selected ~= 1 or selected[1] ~= gun then return end
-    defer(actor, Preparation.reference(gun), destination,
+    defer(actor, Preparation.reference(gun), returning,
         {toolkitWorldOperation='firearm', toolkitFirearmBody='ISEquipWeaponAction', item=gun}, resume)
     return true
 end
@@ -132,12 +165,12 @@ function Chain.new(context)
 
     function chain.dispatch(callback, actor, target, binding, ...)
         local prior, adjacent = pending(actor, target)
-        local returning, destination = Toolkit.ActionQueueSettlement.activeBorrowedReturn(actor)
+        local returning, transfer = Toolkit.ActionQueueSettlement.activeBorrowedReturn(actor)
         local inFlight = returning == target.object
         if inFlight or prior and not adjacent then
             local fields = {toolkitWorldOperation='firearm', toolkitFirearmBody=target.body, gun=target.object,
                 magazine=target.magazine and target.magazine.item}
-            defer(actor, target.weapon, inFlight and destination, fields, function(gun)
+            defer(actor, target.weapon, inFlight and transfer, fields, function(gun)
                 binding.resume(target, gun)
             end)
             return

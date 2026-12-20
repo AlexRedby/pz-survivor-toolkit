@@ -57,6 +57,11 @@ local function track(action)
 end
 Events.OnServerCommand.Add(function(module,command,args)
  local s=current;local child=s and s.child
+ if s and module=='ModToolRestorationTest' and command=='DeniedReturn'then
+  assert(s.evidence.refusal and not s.evidence.refusal.capacity and args.case==s.ids.case)
+  s.evidence.refusal.capacity=args
+  return
+ end
  if not isClient()or not child or not F.chamber(s.ids.case)or module~='PZSurvivorToolkitActions'or command~='State'or type(args)~='table'
   or args.protocol~=1 or args.kind~=chamberChild or args.player~=s.player:getOnlineID()
   or args.transaction~=child.toolkitNativeTransaction then return end
@@ -100,6 +105,10 @@ assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-firearm-
    for _,id in ipairs(s.ids.bulletIds)do if inv:getItemById(id)then assert(not spare,'parent reload did not pay its round');spare=id end end
    assert(s.player:getPrimaryHandItem()==gun and not gun:isRoundChambered()
     and gun:getCurrentAmmoCount()==s.ids.tubeCapacity and spare,'chamber child did not follow one exact tube load')
+   if F.refused(s.ids.case)then
+    s.evidence.refusal={}
+    sendClientCommand(s.player,'ModToolRestorationTest','DenyReturn',{case=s.ids.case,gun=s.ids.gunId})
+   end
    row.tubeAtStart=gun:getCurrentAmmoCount();row.chamberedAtStart=gun:isRoundChambered();row.spareAtStart=spare
   end
  end,
@@ -140,20 +149,63 @@ local function selectMenu(p,gun,mag,name)
  menu:hideAndChildren()
  return source
 end
+-- The native callback removes the transaction. Observe the rejection first,
+-- then the exact notice before the next menu operation can change the grip.
+function C.transferStop(s,action,native,point,returned,transfer)
+ if s~=current or action~=s.returnAction or not F.refused(s.ids.case)then return end
+ local r=s.evidence.refusal
+ local p=s.player
+ local q=ISTimedActionQueue.getTimedActionQueue(p)
+ local tx=action.transactionId
+ assert(action.action==native and action.item:getID()==s.ids.gunId and not r.returned)
+ if point=='entry'then
+  local waiting=s.request
+  local tail=q.queue[#q.queue]
+  assert(r.capacity and not r.entry and #q.queue==(waiting and 3 or 2) and tail.Type=='ISDrinkFluidAction')
+  assert(not waiting or q.queue[2]==waiting and not waiting.action and PZSurvivorToolkit.ActionQueueOperations.isCommand(waiting))
+  local req=assert(PZSurvivorToolkit.ActionQueueSettlement.nativeRequestState(action))
+  assert(req.phase=='submitted'and req.sourceExact and not req.ambiguous and req.transaction==tx and req.id==s.ids.gunId
+   and req.nativeHandle and req.currentHandle and not req.wireAmbiguous,'rejected shotgun transaction is not current')
+  transfer.nativeRef=tostring(native)
+  r.entry={at=getTimestampMs(),tx=tx,nativeRef=tostring(native),current=q.current==action and q.queue[1]==action,
+   rejected=isItemTransactionRejected(tx)==true,done=isItemTransactionDone(tx)==true,
+   root=p:getInventory():getItemById(s.ids.gunId)==action.item and action.item:getContainer()==action.srcContainer,
+   waiting=waiting and waiting.toolkitFirearmBody or false,tail=tail.item:getID()}
+ else
+  assert(point=='returned'and r.entry)
+  r.returned={at=getTimestampMs(),tx=tx,nativeRef=tostring(native),ok=returned}
+  local failures=PZSurvivorToolkit.ActionQueueSettlement.blockedReturns(p)
+  assert(#failures==1,'rejected return did not retain a notice')
+  local row=failures[1]
+  s.blockedId=row.id
+  r.blocked={itemId=row.itemId,itemType=row.itemType,state=row.state,reason=row.reason}
+ end
+end
 local function reselect(s,action)
  if s.evidence.reselection or action~=s.returnAction or not action or not action.action or not action:isStarted()then return end
  local delta=action:getJobDelta()
- if delta<=0 or delta>=1 then return end
+ local refusal=s.evidence.refusal
+ -- An immediate refusal has no positive progress. Wait for submission,
+ -- and require an unresolved native request at the exact menu choice.
+ if refusal then
+  if not action.started or not action.transactionId or action.transactionId==0 then return end
+  assert(refusal.capacity and not isItemTransactionRejected(action.transactionId)and not isItemTransactionDone(action.transactionId))
+ elseif delta<=0 or delta>=1 then return end
  local p,ids=s.player,s.ids
  local inv=p:getInventory()
  local gun=assert(inv:getItemById(ids.gunId),'return already moved the selected gun')
  assert(action.item==gun and action.destContainer==inv:getItemById(ids.bagId):getItemContainer(),'wrong active shotgun return')
- local name=ids.case=='firearm-return-equip'and 'OnTwoHandsEquip'or 'onUnloadBulletsFromFirearm'
+ local name=F.equip(ids.case)and 'OnTwoHandsEquip'or 'onUnloadBulletsFromFirearm'
  s.evidence.reselection={callback=name,itemId=gun:getID(),at=getTimestampMs(),delta=delta,nativeRef=tostring(action.action),
   source=tostring(action.srcContainer),destination=tostring(action.destContainer)}
+ if refusal then
+  s.evidence.reselection.transaction=action.transactionId
+  s.evidence.reselection.pending=true
+ end
  selectMenu(p,gun,nil,name)
  local q=ISTimedActionQueue.getTimedActionQueue(p)
  local request=q.queue[#q.queue]
+ s.request=request
  assert(q.current==action and q.queue[1]==action and request~=action
   and request.toolkitQueueOperation~=action.toolkitQueueOperation
   and PZSurvivorToolkit.ActionQueueOperations.isCommand(request),'selection replaced or joined the started transfer')
@@ -232,7 +284,8 @@ function C.tick(s,evidence,queue)
   local origin=s.ids.case=='firearm-radial-insert'and s.player:getInventory()or assert(require('QueueMedicalMusicRestoration').find(s.player,s.ids.bagId)):getItemContainer()
   local childExpected=F.insert(s.ids.case)or F.chamber(s.ids.case)
   evidence.tailGate={at=getTimestampMs(),hands=hands(s.player),gunReturned=gun:getContainer()==origin,childCompleted=not childExpected or evidence.childNative and evidence.childNative.completed==true}
-  assert(evidence.tailGate.gunReturned==(s.ids.case~='firearm-return-equip')and evidence.tailGate.childCompleted,'independent tail overtook firearm return or native child')
+  local returned=not F.equip(s.ids.case)and not F.refused(s.ids.case)
+  assert(evidence.tailGate.gunReturned==returned and evidence.tailGate.childCompleted,'independent tail overtook firearm return or native child')
  end
  if row and action.action and action:isStarted()then
   row.nativeRef=row.nativeRef or tostring(action.action)
@@ -249,7 +302,15 @@ function C.done(s,evidence)
  if F.stopStage(s.ids.case)then Stops.done(s);current=nil;return end
  if F.reselect(s.ids.case)then
   assert(evidence.reselection and evidence.secondEquip and evidence.secondEquip.completed,'in-flight selection failed to equip the shotgun')
-  if s.ids.case=='firearm-return-unload'then assert(evidence.secondUnload and evidence.secondUnload.completed,'second unload did not finish')end
+  if F.unload(s.ids.case)then assert(evidence.secondUnload and evidence.secondUnload.completed,'second unload did not finish')end
+ end
+ if F.refused(s.ids.case)then
+  assert(s.blockedId and evidence.refusal.returned,'no native return refusal observed')
+  local rows=PZSurvivorToolkit.ActionQueueSettlement.blockedReturns(s.player)
+  if #rows>0 then
+   assert(#rows==1 and rows[1].id==s.blockedId and PZSurvivorToolkit.ActionQueueExecution.keepReturn(s.player,s.blockedId),
+    'could not retire the refused shotgun return after completion')
+  end
  end
  local body=evidence.bodyNative
  assert(body.started and body.completed and(body.runningTicks or 0)>0 and body.elapsedMs>0,'native firearm animation body did not actually run and finish')

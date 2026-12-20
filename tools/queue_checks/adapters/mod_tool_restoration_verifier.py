@@ -593,7 +593,7 @@ def verify(root, selection, catalog):
             if row.get('case') == 'firearm-rack-eject-rack' and selection['kind'] == 'mp':
                 expected_grouped.extend(native['authorityPaid'] for native in row['groupedNative'])
         if grouped_paid != expected_grouped: errors.append('Grouped independent server snapshots differ from owner evidence or are missing/reordered')
-        from .firearm_restoration_verifier import CHAMBER_CASES, chamber_xp_errors
+        from .firearm_restoration_verifier import CHAMBER_CASES, REFUSAL_CASES, chamber_xp_errors
         chamber_xp = receipts.records(server, PREFIX, 'CHAMBER_XP')
         expected_chamber = [case for case in selection['cases'] if case in CHAMBER_CASES]
         xp_by_case = {}
@@ -601,6 +601,14 @@ def verify(root, selection, catalog):
             xp_by_case = dict(zip(expected_chamber, chamber_xp))
         else:
             errors.append('Missing, duplicate, reordered or unexpected authority chamber XP receipt')
+        denied = receipts.records(server, PREFIX, 'DENIED')
+        refusal_cases = [case for case in selection['cases'] if case in REFUSAL_CASES]
+        owner_denied = [row['refusal']['capacity'] for row in evidence
+                        if row['case'] in REFUSAL_CASES and selection['kind'] == 'mp']
+        if ([row.get('case') for row in denied] != refusal_cases or denied != owner_denied
+                or any(row['denied'] is not True or any(type(row[key]) is not int for key in ('item', 'bag', 'before', 'after'))
+                       for row in denied)):
+            errors.append('Independent server capacity denial differs from owner evidence or is missing/reordered')
         charges = {}
         for ids, result, row in zip(seeds, results, evidence):
             problems = per_case[ids['case']]

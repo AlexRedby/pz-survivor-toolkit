@@ -63,6 +63,22 @@ Events.OnClientCommand.Add(function(module,command,player,args)
    statDelay.observed=args;return
   end
   assert(player:getUsername()=='client1'and args.case==config.cases[index]and not pending,'mod tool actor/order/request differs')
+  if command=='DenyReturn'then
+   assert(state and state.player==player and args.case==state.ids.case and require('QueueFirearmRestoration').refused(args.case)
+    and args.gun==state.ids.gunId and not state.lostCapacity,'unexpected firearm capacity change')
+   local root=player:getInventory()
+   local source=assert(root:getItemById(state.ids.bagId)):getItemContainer()
+   local gun=assert(root:getItemById(args.gun))
+   assert(source:hasRoomFor(player,gun),'initial shotgun return unavailable')
+   state.lostCapacity=source:getCapacity()
+   source:setCapacity(0)
+   local denied={case=args.case,item=gun:getID(),bag=state.ids.bagId,before=state.lostCapacity,
+    after=source:getCapacity(),denied=not source:hasRoomFor(player,gun)}
+   assert(denied.denied,'server still has room for shotgun')
+   raw('DENIED',denied)
+   sendServerCommand(player,module,'DeniedReturn',denied)
+   return
+  end
   if command=='ReleaseGear'then
    local gear=previous and F.releaseGear(previous.ids)
    assert(not state and gear and previous.player==player and gear[1]==args.itemId,'unexpected previous gear cleanup')
@@ -114,6 +130,9 @@ Events.OnTick.Add(function()
    if not value then
     if not pending.loggedAt or getTimestampMs()-pending.loggedAt>3000 then pending.loggedAt=getTimestampMs();raw('VERIFY_WAIT',{case=state.ids.case,snapshot=F.snapshot(state)})end
     return
+   end
+   if state.lostCapacity then
+    player:getInventory():getItemById(state.ids.bagId):getItemContainer():setCapacity(state.lostCapacity)
    end
    raw('AUTHORITY',value)
    local firearmXP=require('QueueFirearmRestoration').chamberReward(state)

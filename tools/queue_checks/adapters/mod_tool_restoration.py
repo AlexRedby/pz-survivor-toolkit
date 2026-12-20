@@ -6,6 +6,7 @@ import zipfile
 
 from .. import preparation_process, receipts
 from .razor_restoration import MODS, audit_bridge
+from .firearm_restoration_verifier import REFUSAL_CASES
 
 SUITE = 'mod-tool-restoration'
 PREFIX = '[MOD_TOOL_RESTORATION] '
@@ -40,7 +41,7 @@ def definitions():
         dict(id=case, kinds=['sp', 'mp'], languages=['EN'], modes=['toolkit'],
              producer='fixture', capability='effect') for case in CASES + [REPEAT_CASE]] + [
         dict(id=case, kinds=['mp'], languages=['EN'], modes=['toolkit'],
-             producer='fixture', capability='effect') for case in (SEED, RELOAD)] + [
+             producer='fixture', capability='effect') for case in (SEED, RELOAD, *REFUSAL_CASES)] + [
         dict(id=PEER_CASE, kinds=['mp'], clients=2, languages=['EN', 'RU'], modes=['toolkit'],
              producer='fixture', capability='effect')])}
 
@@ -49,8 +50,9 @@ def validate(selection):
     cases, options = selection.get('cases'), selection.get('options', {})
     peers = cases == [PEER_CASE]
     persistence = cases in ([SEED], [RELOAD])
+    ordered = CASES if selection.get('kind') != 'mp' else [*CASES, *REFUSAL_CASES]
     if (type(cases) is not list or not cases or (not peers and not persistence and cases != [REPEAT_CASE]
-            and cases != [case for case in CASES if case in cases])
+            and cases != [case for case in ordered if case in cases])
             or selection.get('kind') not in (('mp',) if peers or persistence else ('sp', 'mp')) or selection.get('mode') != 'toolkit'
             or selection.get('clients') != (2 if peers else 1) or type(selection.get('clients')) is not int
             or selection.get('languages') != (['EN', 'RU'] if peers else ['EN']) or selection.get('mods') != MODS
@@ -106,6 +108,8 @@ def sources(project, selection):
         seed, _ = carried_seed(selection)
         seed_files = [seed / name for name in ('selection.json', 'report.json', 'execution.json',
                       'source-manifest.json', 'snapshot-hashes.json', 'server-launch.log', 'client1-launch.log')]
+    if set(selection['cases']).intersection(REFUSAL_CASES):
+        seed_files.extend([root / 'book-controls/java/Main.java', Path(__file__).with_name('book_controls.py')])
     return [*seed_files, *sorted((root / SUITE).rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
             root / 'health/shared/QueueHealthEvents.lua', root / 'animal-fixes/shared/QueueAnimalFixSetup.lua',
             root / 'support/QueueEnergyPlacement.lua',
@@ -151,6 +155,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     if 'ground-fill' in selection['cases']:
         bridges.append('GroundSackSource')
     audit_bridge(locations, bridges)
+    if set(selection['cases']).intersection(REFUSAL_CASES):
+        from .book_controls import stage_stop_probe
+        stage_stop_probe(project, output, game, jdk, runtime)
     if _towel_cases(selection):
         _stage_towel_probe(project, output, game, jdk, runtime)
     root = Path(project) / 'tests/native_queue'

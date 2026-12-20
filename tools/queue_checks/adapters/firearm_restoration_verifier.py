@@ -7,7 +7,14 @@ CHAMBER = 'firearm-reload-chamber'
 RETURN_EQUIP = 'firearm-return-equip'
 RETURN_UNLOAD = 'firearm-return-unload'
 RETURN_CASES = (RETURN_EQUIP, RETURN_UNLOAD)
-CHAMBER_CASES = (CHAMBER, *RETURN_CASES)
+REFUSED = 'firearm-return-refused'
+REFUSED_EQUIP = 'firearm-return-refused-equip'
+REFUSED_UNLOAD = 'firearm-return-refused-unload'
+REFUSAL_CASES = (REFUSED, REFUSED_EQUIP, REFUSED_UNLOAD)
+EQUIP_CASES = (RETURN_EQUIP, REFUSED_EQUIP)
+UNLOAD_CASES = (RETURN_UNLOAD, REFUSED_UNLOAD)
+RESELECTION_CASES = (*EQUIP_CASES, *UNLOAD_CASES)
+CHAMBER_CASES = (CHAMBER, *RETURN_CASES, *REFUSAL_CASES)
 BODY = {'firearm-eject': 'ISEjectMagazine', 'firearm-insert': 'ISInsertMagazine',
         'firearm-rack': 'ISRackFirearm', 'firearm-rack-eject-rack': 'ISRackFirearm', 'firearm-reload': 'ISReloadWeaponAction',
         **dict.fromkeys(CHAMBER_CASES, 'ISReloadWeaponAction'),
@@ -101,7 +108,7 @@ def result_errors(ids, result, *, authority):
         reload = case == 'firearm-reload' or chamber
         consumed = {ids['magazineId']} if case in INSERT else set(ids['bulletIds']) if reload else set()
         expected['items'] = [item for item in expected['items'] if item['id'] not in consumed]
-        if case == RETURN_EQUIP:
+        if case in EQUIP_CASES:
             expected.update(primary=ids['gunId'], secondary=ids['gunId'])
         for item in expected['items']:
             if item['id'] == ids['tailId']: item['amount'] = 0
@@ -110,16 +117,16 @@ def result_errors(ids, result, *, authority):
                 if case in INSERT or case == 'firearm-rack': ammo.update(count=2, roundChambered=True, containsClip=True)
                 elif case in ('firearm-eject', 'firearm-rack-eject-rack'): ammo.update(count=0, containsClip=False, roundChambered=False)
                 elif case == 'firearm-reload': ammo['count'] = 2
-                elif chamber: ammo.update(count=0 if case == RETURN_UNLOAD else ids['tubeCapacity'], roundChambered=True)
+                elif chamber: ammo.update(count=0 if case in UNLOAD_CASES else ids['tubeCapacity'], roundChambered=True)
                 elif case == 'firearm-unload': ammo['count'] = 0
                 else: return ['Unknown firearm case']
-                if case == RETURN_EQUIP:
+                if case == RETURN_EQUIP or case in REFUSAL_CASES:
                     item['container'] = 'root'
         outputs = [item for ident, item in after.items() if ident not in before]
         ejected = case in ('firearm-eject', 'firearm-smart-reload')
         grouped = case == 'firearm-rack-eject-rack'
         count = 2 if grouped else 1 if ejected else 2 if case == 'firearm-unload' else 0
-        if case == RETURN_UNLOAD:
+        if case in UNLOAD_CASES:
             count = ids['tubeCapacity']
         if len(outputs) != count:
             return ['Native magazine/round output count differs']
@@ -179,7 +186,7 @@ def chamber_errors(row, ids, selection):
         errors.append('Exact borrowed shotgun must occupy both hands throughout native reload and chambering')
     transfers = [item for item in row['diagnostics']['transfers'] if item['itemId'] == ids['gunId']]
     tail = row['tailGate']
-    final_hands = (shotgun_hands if ids['case'] == RETURN_EQUIP
+    final_hands = (shotgun_hands if ids['case'] in EQUIP_CASES
                    else dict(primary=ids['primaryId'], secondary=ids['secondaryId'], canonicalPrimary=True))
     if (gate['childCompleted'] is not True or not child['finishedAt'] <= gate['at'] <= tail['at']
             or len(transfers) < 2 or (gate['source'], gate['destination']) != (transfers[1]['source'], transfers[1]['destination'])
@@ -202,7 +209,8 @@ def chamber_errors(row, ids, selection):
 
 def reselection_errors(row, ids, selection):
     errors = []
-    unload = ids['case'] == RETURN_UNLOAD
+    unload = ids['case'] in UNLOAD_CASES
+    refused = ids['case'] in REFUSAL_CASES
     expected_callback = 'onUnloadBulletsFromFirearm' if unload else 'OnTwoHandsEquip'
     ident = ids['gunId']
     transfers = row['diagnostics']['transfers']
@@ -211,19 +219,22 @@ def reselection_errors(row, ids, selection):
     gun_hands = dict(primary=ident, secondary=ident, canonicalPrimary=True)
 
     root, bag = gate['source'], gate['destination']
-    endpoints = [(bag, root), (root, bag), (bag, root)]
-    if unload:
-        endpoints.append((root, bag))
-    if (type(root) is not str or not root or type(bag) is not str or not bag or root == bag
-            or [(item['source'], item['destination']) for item in transfers] != endpoints
-            or any(item['itemId'] != ident for item in transfers)
-            or len({item['nativeRef'] for item in transfers}) != len(transfers)):
-        errors.append('Reselection requires the exact ordered shotgun pickup and return transfers')
+    if not refused:
+        endpoints = [(bag, root), (root, bag), (bag, root)]
+        if unload:
+            endpoints.append((root, bag))
+        if (type(root) is not str or not root or type(bag) is not str or not bag or root == bag
+                or [(item['source'], item['destination']) for item in transfers] != endpoints
+                or any(item['itemId'] != ident for item in transfers)
+                or len({item['nativeRef'] for item in transfers}) != len(transfers)):
+            errors.append('Reselection requires the exact ordered shotgun pickup and return transfers')
+    delta = chosen['delta']
+    after_gate = gate['at'] <= chosen['at'] if refused else gate['at'] < chosen['at']
     if (len(transfers) < 2 or chosen['callback'] != expected_callback or chosen['itemId'] != ident
             or any(chosen[key] != transfers[1][key] for key in ('source', 'destination', 'nativeRef'))
-            or type(chosen['delta']) not in (int, float) or not 0 < chosen['delta'] < 1
+            or type(delta) not in (int, float) or not 0 <= delta < 1 or (not refused and delta == 0)
             or type(chosen['at']) not in (int, float)
-            or not gate['at'] < chosen['at'] < equip['startedAt']
+            or not after_gate or not chosen['at'] < equip['startedAt']
             or any(action['type'] in ('ISDrinkFluidAction', 'ISUnloadBulletsFromFirearm') for action in row['actions'])):
         errors.append('Exact second menu selection must occur during the first native return before the independent drink')
     errors.extend(native_errors(equip, 'ISEquipWeaponAction', ident))
@@ -247,6 +258,68 @@ def reselection_errors(row, ids, selection):
             errors.append('Exact native unload must follow second equip and hold both hands through completion before the tail')
     elif 'secondUnload' in row or equip['finishedAt'] > tail['at']:
         errors.append('Second native equip must finish before the independent tail')
+    return errors
+
+
+def refusal_errors(row, ids, selection):
+    case = ids['case']
+    if selection['kind'] != 'mp':
+        return ['Native return refusal requires a Host authority']
+    errors = []
+    refusal = row['refusal']
+    capacity, entry, returned, blocked = (refusal[key] for key in ('capacity', 'entry', 'returned', 'blocked'))
+    ident = ids['gunId']
+    expected_capacity = dict(case=case, item=ident, bag=ids['bagId'], before=18, after=0, denied=True)
+    if (capacity != expected_capacity or capacity['denied'] is not True
+            or any(type(capacity[key]) is not int for key in ('item', 'bag', 'before', 'after'))):
+        errors.append('Host refusal requires verified capacity loss in the exact original worn bag')
+    transfers = row['diagnostics']['transfers']
+    if len(transfers) != 2:
+        return errors + ['Refusal requires exactly one shotgun pickup and one rejected return']
+    pickup, rejected = transfers
+    gate = row['returnGate']
+    root, bag = gate['source'], gate['destination']
+    if (type(root) is not str or not root or type(bag) is not str or not bag or root == bag
+            or any(type(item['itemId']) is not int or item['itemId'] != ident for item in transfers)
+            or (pickup['source'], pickup['destination']) != (bag, root)
+            or (rejected['source'], rejected['destination']) != (root, bag)
+            or type(rejected['nativeRef']) is not str or rejected['nativeRef'] in ('', 'nil', pickup['nativeRef'])
+            or type(rejected['progress']) is not bool
+            or any(type(rejected[key]) is not int for key in ('startedSourceCount', 'startedDestinationCount'))
+            or (rejected['startedSourceCount'], rejected['startedDestinationCount']) != (1, 0)
+            or {'performed', 'finishSourceCount', 'finishDestinationCount'}.intersection(rejected)):
+        errors.append('Refused native transfer must retain exact shotgun ownership with no perform or finish witness')
+
+    expected_waiting = {REFUSED: False, REFUSED_EQUIP: 'ISEquipWeaponAction',
+                        REFUSED_UNLOAD: 'ISUnloadBulletsFromFirearm'}[case]
+    if (entry['nativeRef'] != rejected['nativeRef'] or returned['nativeRef'] != rejected['nativeRef']
+            or type(entry['tx']) is not int or entry['tx'] == 0 or not -128 <= entry['tx'] <= 127
+            or entry['current'] is not True or entry['rejected'] is not True or entry['done'] is not False
+            or entry['root'] is not True or entry['waiting'] != expected_waiting
+            or (case == REFUSED and entry['waiting'] is not False)
+            or type(entry['tail']) is not int or entry['tail'] != ids['tailId']
+            or type(returned['tx']) is not int or returned['tx'] != 0 or returned['ok'] is not True):
+        errors.append('Native serverStop must clear the exact rejected transaction while retaining the queued drink')
+    expected_blocked = dict(itemId=ident, itemType=ids['gunType'], state='blocked', reason='server')
+    if blocked != expected_blocked or type(blocked['itemId']) is not int:
+        errors.append('Missing exact server-blocked shotgun return before Keep')
+
+    times = [gate['at']]
+    if case in RESELECTION_CASES:
+        chosen = row['reselection']
+        times.append(chosen['at'])
+        if (type(chosen['transaction']) is not int or chosen['transaction'] != entry['tx']
+                or chosen['pending'] is not True):
+            errors.append('Same-shotgun menu selection must wait behind the still-pending native return')
+        next_at = row['secondEquip']['startedAt']
+    else:
+        if any(key in row for key in ('reselection', 'secondEquip', 'secondUnload')):
+            errors.append('Refusal control requires a drink with no second firearm request')
+        next_at = row['tailGate']['at']
+    times.extend((entry['at'], returned['at'], next_at))
+    if (any(type(at) not in (int, float) or not isfinite(at) for at in times)
+            or times != sorted(times)):
+        errors.append('Rejected native return must stop before the second equip or control drink starts')
     return errors
 
 
@@ -275,7 +348,8 @@ def evidence_errors(row, ids, selection):
             return ['Actual firearm menu, exact native animation body, editor, independent tail or no-P4 evidence differs']
         errors = native_errors(row['bodyNative'], BODY[case], ids['gunId'])
         gate = row['tailGate']
-        if gate['gunReturned'] is not (case != RETURN_EQUIP) or gate['childCompleted'] is not True:
+        returned = case != RETURN_EQUIP and case not in REFUSAL_CASES
+        if gate['gunReturned'] is not returned or gate['childCompleted'] is not True:
             errors.append('Independent tail overtook firearm return or native child')
         if case in INSERT:
             child = row['childNative']
@@ -292,12 +366,16 @@ def evidence_errors(row, ids, selection):
         if sum(action['type'] == BODY[case] for action in actions) != 1:
             errors.append('Exact native firearm body missing or duplicated')
         if smart: errors.extend(chain_errors(row, ids))
-        if case in RETURN_CASES:
+        transfers = row['diagnostics']['transfers']
+        if case in RESELECTION_CASES:
             errors.extend(reselection_errors(row, ids, selection))
-        else:
+        if case in REFUSAL_CASES:
+            errors.extend(refusal_errors(row, ids, selection))
+            transfers = transfers[:1]
+        elif case not in RETURN_CASES:
             errors.extend(loan_transfer_errors(row, ids, [] if held else [ids['gunId']]))
         if any(not NATIVE_TRANSFER_FIELDS.issubset(transfer) or not transfer_seen(transfer)
-               for transfer in row['diagnostics']['transfers']):
+               for transfer in transfers):
             errors.append('Firearm pickup/return requires the genuine exact native transfer lifecycle witness')
         consumed = {ids['magazineId']} if case in INSERT else set(ids['bulletIds']) if case == 'firearm-reload' else set()
         for ident in consumed:

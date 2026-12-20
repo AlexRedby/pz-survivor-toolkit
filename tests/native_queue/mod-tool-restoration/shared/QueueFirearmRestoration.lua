@@ -3,8 +3,11 @@ local Base=require 'QueueMedicalMusicRestoration'
 local P=require 'QueueEnergyPlacement'
 local F={}
 function F.grouped(case)return case=='firearm-rack-eject-rack'end
-function F.reselect(case)return case=='firearm-return-equip'or case=='firearm-return-unload'end
-function F.chamber(case)return case=='firearm-reload-chamber'or F.reselect(case)end
+function F.refused(case)return case:match('^firearm%-return%-refused')~=nil end
+function F.equip(case)return case=='firearm-return-equip'or case=='firearm-return-refused-equip'end
+function F.unload(case)return case=='firearm-return-unload'or case=='firearm-return-refused-unload'end
+function F.reselect(case)return F.equip(case)or F.unload(case)end
+function F.chamber(case)return case=='firearm-reload-chamber'or F.reselect(case)or F.refused(case)end
 function F.stopStage(case)return case:match('^firearm%-insert%-stop%-(%a+)')end
 function F.force(case)return case:match('%-force$')~=nil end
 function F.insert(case)return F.stopStage(case)~=nil or case=='firearm-insert'or case=='firearm-radial-insert'or case=='firearm-smart-reload'end
@@ -137,8 +140,7 @@ function F.verify(s)
   row.authority=not isClient();s.verified=true;s.final=row;return row
  end
  local expected={};for key,value in pairs(ids.baseline)do expected[key]=value end
- local equip=ids.case=='firearm-return-equip'
- local unload=ids.case=='firearm-return-unload'
+ local equip,unload=F.equip(ids.case),F.unload(ids.case)
  if equip then expected.primary=ids.gunId;expected.secondary=ids.gunId end
  expected.items={};local known={};local consumed={}
  if F.insert(ids.case)then consumed[ids.magazineId]=true end
@@ -155,7 +157,7 @@ function F.verify(s)
     elseif ids.case=='firearm-eject'or F.grouped(ids.case)then a.count=0;a.containsClip=false;a.roundChambered=false
     elseif ids.case=='firearm-reload'then a.count=2
     elseif F.chamber(ids.case)then
-     if equip then copy.container='root'end
+     if equip or F.refused(ids.case)then copy.container='root'end
      a.count=unload and 0 or ids.tubeCapacity;a.roundChambered=true
     elseif ids.case=='firearm-unload'then a.count=0 end
    end

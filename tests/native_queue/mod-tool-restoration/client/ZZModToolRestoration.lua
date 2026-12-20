@@ -70,6 +70,9 @@ local function trackTransfer(action)
  end
  return entry.row
 end
+function bookControlsNativeTransferStop(action,native,point,returned)
+ if state and action==state.returnAction then Firearms.transferStop(state,action,native,point,returned,trackTransfer(action))end
+end
 local function directCount(container,id)
  if not container then return 0 end
  local items=container:getItems();local count=0

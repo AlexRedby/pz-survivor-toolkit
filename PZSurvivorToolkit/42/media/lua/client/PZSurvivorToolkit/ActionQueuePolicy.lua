@@ -3122,6 +3122,23 @@ function Policy.returnFailureIndependent(queue, action)
     return result, reason
 end
 
+-- A waiting firearm command depends on the transfer. On a confirmed
+-- refusal it re-resolves that exact gun, so only the rows after it need
+-- the ordinary independence proof. This grants no edit or admission rights.
+function Policy.afterRejectedFirearmReturn(queue, action)
+    if #queue.queue > MAX_RETURN_EXECUTION_MEMBERS then return false end
+    local lookup = spatialEdits.lookup(queue, action)
+    if not lookup or not lookup.watch() then return false end
+    local command = queue.queue[2]
+    if not command or command.Type ~= "ISQueueActionsAction" then return false end
+    local chain = require "PZSurvivorToolkit/ActionQueueFirearmChain"
+    local waiting = chain and chain.waitsForReturn
+    return type(waiting) == "function" and Proof.closure == returnApproachClosure
+        and returnApproachClosure(waiting, "ActionQueueFirearmChain.lua") and waiting(queue, action, command)
+        and returnFailureIndependent(queue, action, nil, 2, 2) and lookup.watch()
+        and chain.waitsForReturn == waiting and waiting(queue, action, command)
+end
+
 function Policy.replaceStop(previous, replacement)
     if type(equipOwner.adopt)=="function" and type(equipOwner.module)=="table" and type(editNativeMeta)=="function"
         and editNativeMeta(equipOwner.module,nil) and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.adoptBase==equipOwner.adopt then

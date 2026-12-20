@@ -9,7 +9,7 @@ import zipfile
 
 from .. import receipts
 from ..mod_selection import mod_layers, game_version
-from .book_controls import _stop_probe
+from .book_controls import stage_stop_probe
 from .tv_controls import MODS
 from . import queue_peers_placement
 
@@ -121,8 +121,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     root = Path(project) / 'tests/native_queue'
     probe = _probe(project, output, game, jdk)
     _probe_source_checks(probe, game, jdk, selection, runtime)
-    stop = _stop_probe(project, output, game, jdk)
-    runtime.setdefault('fixture', {}).setdefault('mods', []).extend(['QueuePeersProbe', 'BookControlsStopProbe'])
+    runtime.setdefault('fixture', {}).setdefault('mods', []).append('QueuePeersProbe')
+    stage_stop_probe(project, output, game, jdk, runtime)
     for role in runtime['roles'].values():
         layer = Path(role['cache']) / 'mods/QueuePeersProbe/42'
         (layer / 'media/java').mkdir(parents=True, exist_ok=True)
@@ -130,12 +130,6 @@ def stage(project, output, game, jdk, selection, locations, runtime):
                                       'require=\\ZombieBuddy\njavaPkgName=net.alexredby.queuepeersprobe\n'
                                       'javaJarFile=media/java/QueuePeersProbe.jar\n')
         shutil.copy2(probe, layer / 'media/java/QueuePeersProbe.jar')
-        passive = Path(role['cache']) / 'mods/BookControlsStopProbe/42'
-        (passive / 'media/java').mkdir(parents=True, exist_ok=True)
-        (passive / 'mod.info').write_text('name=Disposable native transfer stop observation\nid=BookControlsStopProbe\nversionMin=42.21\n'
-                                        'require=\\ZombieBuddy\njavaPkgName=net.alexredby.bookcontrolsprobe\n'
-                                        'javaJarFile=media/java/BookControlsStopProbe.jar\n')
-        shutil.copy2(stop, passive / 'media/java/BookControlsStopProbe.jar')
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'
         for path in sorted((root / 'startup').rglob('*.lua')):
             target = lua / path.relative_to(root / 'startup')

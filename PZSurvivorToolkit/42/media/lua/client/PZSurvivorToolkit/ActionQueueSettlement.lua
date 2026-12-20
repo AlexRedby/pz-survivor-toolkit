@@ -3260,14 +3260,27 @@ local function approvedExecutionGuard(guard)
         and executionProof.closure(guard, "ActionQueueExecution.lua")
 end
 local failureTailChecker
-local function independentReturnTail(queue, action)
+local function supportedReturnTail(queue, action, rejected)
     local policy = Toolkit.ActionQueuePolicy
     local checker = policy and policy.returnFailureIndependent
     if type(checker) ~= "function" or not executionProof
         or not executionProof.closure(checker, "ActionQueuePolicy.lua") then return false end
     if failureTailChecker and checker ~= failureTailChecker then return false end
     failureTailChecker = checker
-    return checker(queue, action) == true
+    if checker(queue, action) == true then return true end
+    -- The dependent menu choice only survives a current, unambiguous
+    -- submission. A byte ID alone can also name an older transaction.
+    local request = rejected and rejected.request
+    local resume = policy.afterRejectedFirearmReturn
+    if not request or not request.sourceExact or request.ambiguous or request.phase ~= "submitted"
+        or request.native ~= action.action or request.transaction ~= action.transactionId
+        or request.dispatcher ~= createItemTransaction or not request.receipt
+        or type(resume) ~= "function" or not executionProof.closure(resume, "ActionQueuePolicy.lua")
+        or not resume(queue, action) or rejected.request ~= request or policy.afterRejectedFirearmReturn ~= resume
+        or not retainedTransfer(action, rejected) then return false end
+    local receipt = request.receipt
+    return receipt:hasNativeHandle() and receipt:isWireAmbiguous() == false
+        and receipt:matchesTransaction(action, action.transactionId) == true
 end
 local function executionCandidate(action, guard)
     if not approvedExecutionGuard(guard) or not action then return end
@@ -3303,7 +3316,7 @@ local function executionCandidate(action, guard)
         if not candidate then return nil, budget.remaining < 0 and "unsupported_borrowing_work" or nil end
     end
     -- Only a private earned candidate may pay for suffix contract inspection.
-    if not guard(action) or not independentReturnTail(queue, action) then return end
+    if not guard(action) or not supportedReturnTail(queue, action) then return end
     return candidate, scope, owner, step
 end
 function Settlement.returnExecutionSupported(action, guard)
@@ -3437,7 +3450,7 @@ function Settlement.rejectReturnExecution(action, reason, guard)
         or action.character:pressedMovement(false) or not guard(action)
         or action.srcContainer ~= execution.source or action.destContainer ~= execution.destination
         or not sameMember(action.item, execution) or not unmovedReturn(action, planned)
-        or not independentReturnTail(queue, action) then return false end
+        or not supportedReturnTail(queue, action, reason == "server" and execution) then return false end
     local native = action.action
     if reason ~= "pre-admission" and not native then return false end
     if reason == "pre-admission" then
@@ -3554,7 +3567,11 @@ function Settlement.activeBorrowedReturn(actor)
     local item = root:getItemById(planned.item.id)
     if sameMember(item, planned.item) and item:getContainer() == root
         and (action.item == item or isClient() and sameMember(action.item, planned.item))
-        and queue.current == action and queue.queue[1] == action then return item, destination end
+        and queue.current == action and queue.queue[1] == action then
+        -- A deferred selection may outlive the queue row. Keep its exact
+        -- disposition private even if the player dismisses the notice.
+        return item, {action = action, destination = destination, failed = function() return planned.failure ~= nil end}
+    end
 end
 
 function Settlement.returnRestorationBlocked(action)

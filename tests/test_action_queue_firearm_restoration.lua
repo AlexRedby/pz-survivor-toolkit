@@ -6,6 +6,35 @@ if not NativeActionRoot then
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
 local methods={'onEjectMagazine','onInsertMagazine','onRackGun','onLoadBulletsIntoFirearm','onUnloadBulletsFromFirearm'}
+-- Drive the same two request observations as the Java bridge, independently
+-- of the eventual native transaction result delivered by the fixture.
+local function submit(e,row,scenario)
+    local requests=e.PZSurvivorToolkit.ActionQueueTransferRequests
+    local receipt=newproxy(true)
+    local phase='before'
+    local native=row.action
+    local tx=row.transactionId
+    local previous=e.instanceof
+    e.instanceof=function(value,kind)
+        if value==receipt then return kind=='NativeTransferRequestReceipt' end
+        return previous(value,kind)
+    end
+    getmetatable(receipt).__index={
+        getActor=function()return row.character end,getAction=function()return row end,
+        isCurrent=function(_,action)return action==row and row.action==native end,
+        getSource=function()return row.srcContainer end,getDestination=function()return row.destContainer end,
+        getItems=function()return row.queueList[1].items end,getBoundary=function()return 'start' end,
+        getPhase=function()return phase end,getTransaction=function()return tx end,
+        claim=function(_,action)return action==row end,hasNestedRequest=function()return false end,
+        matchesTransaction=function(_,action,id)return action==row and row.action==native and id==tx end,
+        hasNativeHandle=function()return true end,isWireAmbiguous=function()return scenario=='refused-ambiguous' end,
+    }
+    requests.observe(receipt)
+    phase='submitted'
+    requests.observe(receipt)
+    e.instanceof=previous
+    assert(e.PZSurvivorToolkit.ActionQueueSettlement.nativeRequestState(row),'no submission evidence')
+end
 local function fixture(client,reviewed,queueEnabled)
     local f=create(client,{p4=false,carried=true,queue=queueEnabled,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
@@ -236,12 +265,13 @@ local function chamberReload(client, editor, level, scenario)
     end
     local menu=e.ISInventoryPaneContextMenu
     menu.onLoadBulletsIntoFirearm(p,gun)
-    local equip=scenario=='return-equip'
-    local unload=scenario=='return-unload'
+    local refused=scenario and scenario:match('^refused%-')
+    local equip=scenario=='return-equip' or refused and scenario~='refused-control' and scenario~='refused-unload'
+    local unload=scenario=='return-unload' or scenario=='refused-unload'
     local stale=scenario=='return-stale'
     local canceled=scenario=='return-cancel'
     local reselect=equip or unload or stale or canceled
-    local returns,outputs=0,0
+    local returns,outputs,stopped=0,0,nil
     if not reselect and scenario~='manual-rack' then menu.readItem(tail,0) end
     if unload then
         gun.getEjectAmmoStopSound=function()end
@@ -285,7 +315,9 @@ local function chamberReload(client, editor, level, scenario)
             assert(gun.container==inventory,'equip lost the selected shotgun during its return')
         end
         f.start(row)
-        if reselect and row.Type=='ISInventoryTransferAction' and row.item==gun and row.destContainer==f.source then
+        local returning=row.Type=='ISInventoryTransferAction' and row.item==gun and row.destContainer==f.source
+        if refused and returning then submit(e,row,scenario) end
+        if reselect and returning then
             returns=returns+1
             if returns==1 then
                 assert(gun.container==inventory and row:isStarted() and q.current==row)
@@ -303,9 +335,41 @@ local function chamberReload(client, editor, level, scenario)
                 end
                 menu.readItem(tail,0)
                 assert(q.current==row and q.queue[1]==row,'new selection interrupted the active return')
+                if not canceled then
+                    assert(not e.PZSurvivorToolkit.ActionQueuePolicy.returnFailureIndependent(q,row),
+                        'a waiting request for the same gun is dependent')
+                end
             end
         end
-        if client and row.Type=='ISInventoryTransferAction' then f.deliver(row) end
+        if refused and returning then
+            local tx=assert(f.transactions[row.transactionId])
+            assert(not stopped and tx.status=='pending' and tx.source==inventory and tx.destination==f.source)
+            stopped=row
+            if scenario=='refused-foreign-tail' then
+                q.queue[3].onStartFunc=function()error('unknown reader ran')end
+            elseif scenario=='refused-replaced' then
+                local command=q.queue[2]
+                command.addActionsFunction=function()error('replacement command ran')end
+                command.toolkitQueueCommand.callback=command.addActionsFunction
+            end
+            if scenario~='refused-unknown' then tx.status='rejected' end
+            row:forceStop()
+            f.stop(row,true)
+            local failures=e.PZSurvivorToolkit.ActionQueueSettlement.blockedReturns(p)
+            if scenario=='refused-unknown' or scenario=='refused-ambiguous' or scenario=='refused-replaced'
+                or scenario=='refused-foreign-tail' then
+                assert(not q.current and #failures==0 and gun.container==inventory and not p.readItem)
+                return
+            end
+            assert(#failures==1 and failures[1].reason=='server' and failures[1].itemId==gun:getID()
+                and failures[1].state=='blocked','the failed return must remain visible: '..scenario)
+            assert(q.current and q.current~=row and gun.container==inventory and p.primary==primary and p.secondary==secondary)
+            if scenario=='refused-moved' then
+                -- A later inventory update can arrive while the command is still waiting.
+                inventory:DoRemoveItem(gun)
+                f.source:AddItem(gun)
+            end
+        elseif client and row.Type=='ISInventoryTransferAction' then f.deliver(row) end
         if client and row.Type=='ISEquipWeaponAction' then assert(row:complete());f.acknowledge(row,'completed') end
         if row.Type=='ISUnloadBulletsFromFirearm' then
             assert(unload and row.gun==gun and p.primary==gun and p.secondary==gun and gun.container==inventory)
@@ -369,7 +433,7 @@ local function chamberReload(client, editor, level, scenario)
             waiting=client
         elseif row.Type=='ISQueueActionsAction' then row:update() end
         if client and row.Type=='ISReadABook' then assert(row:complete()) end
-        f.dispatch(row,'perform')
+        if row~=stopped then f.dispatch(row,'perform') end
         if stale and row.Type=='ISInventoryTransferAction' and row.destContainer==f.source then
             f.source:DoRemoveItem(gun)
             local decoy=f.tool(3991,'Base.Shotgun',f.source)
@@ -378,6 +442,16 @@ local function chamberReload(client, editor, level, scenario)
     end
     assert(not manual,'the separate rack command disappeared from the queue')
     assert(body and child and not waiting and not q.current and p.readItem==tail and p.readCount==1)
+    if refused then
+        local moved=scenario=='refused-moved'
+        assert(stopped and #f.transactions==2 and gun.container==(moved and f.source or inventory),
+            'failure lost the shotgun or replayed a transfer')
+        assert(gun:isRoundChambered() and debits==1 and not first.container and not spare.container)
+        assert(gun:getCurrentAmmoCount()==(unload and 0 or capacity))
+        local held=equip and not moved
+        assert(p.primary==(held and gun or primary) and p.secondary==(held and gun or secondary))
+        return
+    end
     if reselect then
         assert(returns==(unload and 2 or 1) and gun:isRoundChambered() and debits==1 and not first.container and not spare.container,
             'second selection lost an exact return or changed the native chamber debit')
@@ -406,6 +480,9 @@ local function chamberReload(client, editor, level, scenario)
         'the verified reload child did not return the firearm and restore the original hands')
 end
 
+for _,kind in ipairs({'control','equip','unload','moved','unknown','ambiguous','replaced','foreign-tail'}) do
+    chamberReload(true,true,5,'refused-'..kind)
+end
 chamberReload(false,true,5,'foreign')
 chamberReload(false,true,5,'no-debit')
 chamberReload(true,true,5,'late-debit')

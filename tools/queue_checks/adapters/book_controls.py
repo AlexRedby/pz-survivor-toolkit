@@ -138,10 +138,7 @@ def _stop_probe(project, output, game, jdk, *, frames=False):
     return jar
 
 
-def stage(project, output, game, jdk, selection, locations, runtime):
-    validate(selection)
-    root = Path(project) / 'tests/native_queue'
-    frames = selection['options'].get('panel_frames', False)
+def stage_stop_probe(project, output, game, jdk, runtime, *, frames=False):
     probe = _stop_probe(project, output, game, jdk, frames=frames)
     runtime.setdefault('fixture', {}).setdefault('mods', []).append('BookControlsStopProbe')
     for role in runtime['roles'].values():
@@ -151,6 +148,14 @@ def stage(project, output, game, jdk, selection, locations, runtime):
                                       'require=\\ZombieBuddy\njavaPkgName=net.alexredby.bookcontrolsprobe\n'
                                       'javaJarFile=media/java/BookControlsStopProbe.jar\n')
         shutil.copy2(probe, layer / 'media/java/BookControlsStopProbe.jar')
+
+
+def stage(project, output, game, jdk, selection, locations, runtime):
+    validate(selection)
+    root = Path(project) / 'tests/native_queue'
+    frames = selection['options'].get('panel_frames', False)
+    stage_stop_probe(project, output, game, jdk, runtime, frames=frames)
+    for role in runtime['roles'].values():
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'
         for package in ('book-controls', 'startup'):
             for path in sorted((root / package).rglob('*.lua')):
