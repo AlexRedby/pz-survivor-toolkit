@@ -38,6 +38,8 @@ end
 
 local function openOptions()
     MainScreen.instance:setVisible(true)
+    -- Esc removes the parent of MainOptions from the UI manager.
+    MainScreen.instance:addToUIManager()
     MainOptions.instance:toUI()
     MainOptions.instance:setVisible(true)
     MainOptions.instance.tabs:activateView(getText("UI_mainscreen_mods"))

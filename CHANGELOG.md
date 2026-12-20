@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.197
+
+- Fixed the Toolkit sidebar shortcut opening an invisible Mods tab after closing the Esc menu.
+
 ### 0.2.196
 
 - On Host, if the server refuses to return a firearm to its bag, a waiting Equip or Unload command can use that same firearm in the main inventory. The queue keeps independent actions without retrying the transfer.

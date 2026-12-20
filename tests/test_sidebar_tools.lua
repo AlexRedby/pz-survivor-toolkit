@@ -31,7 +31,10 @@ local function setup()
     getCore = function() return {isDoingTextEntry = function() return w.typing end,
         getScreenWidth = function() return w.screenWidth end,
         getScreenHeight = function() return w.screenHeight end} end
-    MainScreen = {instance = {setVisible = function(_, value) w.mainVisible = value end}}
+    w.mainAttached = true
+    MainScreen = {instance = {
+        setVisible = function(_, value) w.mainVisible = value end,
+        addToUIManager = function() w.mainAttached = true end}}
     MainOptions = {instance = {
         isVisible = function() return w.optionsVisible end,
         setVisible = function(_, value) w.optionsVisible = value end,
@@ -319,7 +322,12 @@ test("tools hub remains with highlight hidden and opens optional tools and setti
     assert(w.mainVisible and w.optionsVisible and w.optionsLoaded)
     equal(w.optionsTab, "UI_mainscreen_mods")
     equal(w.optionsScroll, -1140, "settings must reveal the Toolkit controls")
-    w.optionY=30; w.menu.options[2].callback(w.menu.options[2].target)
+    -- Closing the in-game Esc menu detaches the root of MainOptions.
+    w.mainVisible, w.mainAttached, w.optionsVisible = false, false, false
+    w.optionY=30
+    side.toolkitToolsButton:click()
+    w.menu.options[2].callback(w.menu.options[2].target)
+    assert(w.mainAttached and w.mainVisible and w.optionsVisible, "settings must reopen after Esc")
     equal(w.optionsScroll, 0, "settings near the top must not scroll past the start")
     side.toolkitToolsButton:click(); equal(#w.menu.options, 2, "Wishlist UI is unavailable before initialization")
     w:loadWishlist(); side.toolkitToolsButton:click()
