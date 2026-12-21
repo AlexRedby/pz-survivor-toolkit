@@ -333,6 +333,10 @@ def validate(selection):
         raise ValueError('Neat stock profile requires native controls or the Toolkit preparation edit without P4')
     if (set(cases).intersection(PLACED_CASES) or set(cases).intersection(PREPARATION_CASES)) and options.get('neat_stock_returns') is not True:
         raise ValueError('Neat placement and preparation edit cases require the stock Neat profile')
+    # ZZCraftUI.finish can clean up between merged cases only for later input-ready trials.
+    for case in cases[:-1]:
+        if case in MERGED_PICKUP_CASES and case not in LATER_INPUT_READY_CASES:
+            raise ValueError(f'{case} must be the last craft UI case. Run subsequent cases separately.')
     if STRICT_EVOLVED_CASE in cases and (selection['kind'] != 'mp' or options.get('mp_host') is not True):
         raise ValueError('Expanded Project Cook ingredients require a real menu Host')
     if 'cook_strict_cancel_pending' in options and (options['cook_strict_cancel_pending'] is not True

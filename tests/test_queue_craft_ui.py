@@ -27,9 +27,10 @@ class CraftUIAdapterTests(unittest.TestCase):
                          options={'neat_stock_returns': True})
         craft_ui.validate(selection)
         craft_ui.validate(dict(selection, kind='mp'))
-        craft_ui.validate(dict(selection, cases=[case for case in craft_ui.PREPARATION_CASES
-                                                   if case != craft_ui.ACTIVE_PLACED_SLOW_KEEP_CASE]))
-        craft_ui.validate(dict(selection, kind='mp', cases=list(craft_ui.PREPARATION_CASES)))
+        group = [case for case in craft_ui.PREPARATION_CASES
+                 if case not in craft_ui.MERGED_PICKUP_CASES or case in craft_ui.LATER_INPUT_READY_CASES]
+        craft_ui.validate(dict(selection, cases=[case for case in group if case != craft_ui.ACTIVE_PLACED_SLOW_KEEP_CASE]))
+        craft_ui.validate(dict(selection, kind='mp', cases=group))
         with self.assertRaises(ValueError):
             craft_ui.validate(dict(selection, cases=[craft_ui.ACTIVE_PLACED_SLOW_KEEP_CASE]))
         with self.assertRaises(ValueError):
@@ -45,6 +46,20 @@ class CraftUIAdapterTests(unittest.TestCase):
         case = next(row for row in craft_ui.definitions()['craft-ui']['cases']
                     if row['id'] == craft_ui.PREPARATION_CASE)
         self.assertEqual(['toolkit'], case['modes'])
+
+    def test_merged_pickups_must_end_the_session_except_later_input_ready(self):
+        for kind in ('sp', 'mp'):
+            selection = dict(self.selection, kind=kind, options={'neat_stock_returns': True})
+            later = list(craft_ui.LATER_INPUT_READY_CASES)
+            craft_ui.validate(dict(selection, cases=later))
+            for case in craft_ui.MERGED_PICKUP_CASES:
+                if case in later:
+                    continue
+                with self.subTest(kind=kind, case=case):
+                    cases = [craft_ui.PICKUP_CASE, case]
+                    craft_ui.validate(dict(selection, cases=cases))
+                    with self.assertRaisesRegex(ValueError, case + ' must be the last'):
+                        craft_ui.validate(dict(selection, cases=cases + later))
 
     def test_neat_keep_materialized_return_audits_prepayment_and_exact_effect(self):
         self.selection.update(cases=[craft_ui.KEEP_RETURN_CASE], options={'neat_stock_returns': True})
