@@ -451,6 +451,8 @@ class HostDrivingTests(unittest.TestCase):
         pacing = data['evidence']['timing']['client']['swap_pacing']
         replay = matching.diagnose(self.root)
         self.assertTrue(replay['slowest_sustained'])
+        self.assertEqual([(x['start_ns'], x['end_ns']) for x in replay['stage_costs']],
+                         [(x['start_ns'], x['end_ns']) for x in replay['slowest_sustained']])
         for key in ('sustained', 'sustained_coverage', 'slowest_sustained'):
             self.assertEqual(replay[key], pacing[key])
         self.assertEqual(path.read_text(), json.dumps(report))
@@ -462,7 +464,11 @@ class HostDrivingTests(unittest.TestCase):
         path.write_text(json.dumps(report))
         self.assertEqual(matching.diagnose(self.root)['slowest_sustained'], replay['slowest_sustained'])
         stage_file = self.root / 'client1/host-stages-client.csv'
-        stage_file.write_text(stage_file.read_text().splitlines()[0] + '\n')
+        original_csv = stage_file.read_text()
+        stage_file.write_text(original_csv.replace('logic,', 'zombie_callbacks,', 1))
+        with self.assertRaisesRegex(ValueError, 'Stage counts by kind'):
+            matching.diagnose(self.root)
+        stage_file.write_text(original_csv.splitlines()[0] + '\n')
         with self.assertRaisesRegex(ValueError, 'Stage count'):
             matching.diagnose(self.root)
 
@@ -492,6 +498,61 @@ class HostDrivingTests(unittest.TestCase):
         self.assertEqual(early['cell']['overlap_ns'], 10)
         self.assertEqual(early['bake']['full_cpu_ns'], 2)
         self.assertEqual(late['bake'], dict(overlap_ns=12, full_calls=3, clipped_calls=0, full_cpu_ns=None))
+
+    def test_replay_bounds_clip_serial_calls_without_combining_nested_stages(self):
+        # CPU reads fit between consecutive frame starts, including the gap.
+        timings = [dict(channel='game', start_ns=a, end_ns=b, cpu_start_ns=0, cpu_end_ns=c)
+                   for a, b, c in [(115, 150, 33), (151, 160, -1)]]
+        timings += [dict(channel='swap', phase='2', start_ns=a, end_ns=b, speed_kmh=70)
+                    for a, b in [(80, 100), (100, 120), (120, 150)]]
+        windows = host_pacing.summarize(timings)['slowest_fast']
+        rows = [dict(stage=name, start_ns=a, end_ns=b, cpu_ns=cpu) for name, a, b, cpu in [
+            ('zombie_fresh', 102, 144, 30), ('character_callbacks', 110, 140, 18),
+            ('zombie_callbacks', 140, 144, 4), ('zombie_reuse', 144, 151, -1)]]
+        count, (late, early) = host_pacing.replay_stage_costs(rows, windows, timings)
+        self.assertEqual(count, len(rows))
+        self.assertEqual(late['inclusive']['character_callbacks'],
+                         dict(calls=1, clipped_calls=1, missing_cpu_calls=0, overlap_ns=20,
+                              cpu_min_ns=17, cpu_max_ns=18))
+        self.assertEqual(early['inclusive']['character_callbacks']['cpu_max_ns'], 10)
+        self.assertEqual(early['inclusive']['character_callbacks']['cpu_min_ns'], 0)
+        self.assertNotIn('zombie_callbacks', early['inclusive'])
+        self.assertEqual(late['inclusive']['zombie_fresh']['cpu_max_ns'], 24)
+        self.assertEqual(late['inclusive']['zombie_reuse']['cpu_max_ns'], 6)
+        self.assertIsNone(windows[0]['inclusive_stages']['zombie_fresh']['full_cpu_ns'])
+        with self.assertRaisesRegex(ValueError, 'Overlapping'):
+            host_pacing.replay_stage_costs(rows + [rows[-1]], windows, timings)
+
+    def test_replay_distinguishes_shared_bake_masks_and_missing_counters(self):
+        window = dict(start_ns=100, end_ns=150, frame_steps=[], inclusive_stages={})
+        flagged = -(1 << 63) | 512
+        rows = [dict(stage='bake', start_ns=a, end_ns=b, cpu_ns=cpu, dirty_mask=mask)
+                for a, b, cpu, mask in [(93, 104, 10, '1632'), (105, 110, 7, '32'),
+                                        (115, 120, 2, '33'), (120, 125, 3, str(flagged))]]
+        rows.append(dict(stage='bake', start_ns=125, end_ns=130))
+        _, (cost,) = host_pacing.replay_stage_costs(rows, [window], [])
+        flags = cost['bake_flags']
+        self.assertEqual(flags['create'], dict(calls=2, clipped_calls=1, missing_cpu_calls=0, overlap_ns=9,
+                                               cpu_min_ns=0, cpu_max_ns=7))
+        self.assertEqual(flags['lighting_only']['cpu_max_ns'], 5)
+        self.assertEqual(flags['other']['cpu_max_ns'], 2)
+        self.assertEqual(flags['unknown']['cpu_max_ns'], 5)
+        self.assertEqual(flags['unknown']['missing_cpu_calls'], 1)
+        self.assertEqual(cost['inclusive']['bake']['cpu_max_ns'], 19)
+        self.assertEqual(host_pacing.replay_stage_costs(rows, [], []), (len(rows), []))
+
+    def test_replay_charges_frame_slack_once_and_falls_back_when_clocks_conflict(self):
+        windows = [dict(start_ns=100, end_ns=140, inclusive_stages={}, frame_steps=[
+            dict(start_ns=100, end_ns=140, frame_cpu_ns=38, overlap_ns=40)])]
+        timings = [dict(channel='game', start_ns=t) for t in (100, 141)]
+        events = [dict(stage='bake', start_ns=t, end_ns=t + 10, cpu_ns=10) for t in (102, 120)]
+        events.append(dict(stage='cell', start_ns=100, end_ns=140, cpu_ns=19))
+        _, (result,) = host_pacing.replay_stage_costs(events, windows, timings)
+        self.assertEqual(result['inclusive']['bake']['cpu_min_ns'], 17)
+        self.assertEqual(result['inclusive']['cell'],
+                         dict(calls=1, clipped_calls=0, missing_cpu_calls=0, overlap_ns=40,
+                              cpu_min_ns=0, cpu_max_ns=40, clock_conflict=True))
+
 
     def test_slow_cycle_retains_speed_dip_and_separates_time_outside_frame(self):
         rows = [dict(channel='game_interval', phase='2', start_ns='1000000', end_ns='9000000'),
