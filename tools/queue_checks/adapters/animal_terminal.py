@@ -1,8 +1,9 @@
-"""Actual native pet animation stop, explicit native clear and invalid distance.
+"""Native pet and milking endpoints, independent queued reading and reset controls.
 
-The authority oracle is IsoAnimal.petAnimal's XP event and raw cooldown effect, not a
-claim about Java invocation counts. Lure and mid-animation target loss are outside
-this bounded fixture. Native-reset controls can correlate terminal wire messages
+Petting uses the native XP event and cooldown. Milking compares observed
+changes in the cow and the selected vessel, including zero-yield controls.
+It does not register a queue producer or claim exclusive movement ownership.
+Lure and mid-animation target loss are outside this bounded fixture. Native-reset controls can correlate terminal wire messages
 to a sealed Started receipt, but reset correctly revokes terminal editing rights.
 """
 import json
@@ -15,6 +16,7 @@ from .. import placement
 from .tv_controls import MODS
 
 CASES = ['pet-success', 'pet-cancel', 'pet-invalid']
+MILK_CASES = ['milk-yield', 'milk-full', 'milk-no-room', 'milk-stop', 'milk-stress']
 PREFIX = '[ANIMAL_TERMINAL] '
 
 
@@ -28,21 +30,33 @@ def definitions():
                     'server-authority': {case: dict(authoritative=True) for case in CASES}},
             toolkit_only=['success-queued'],
             not_applicable={'lost-before-start':'The distant-animal case proves native invalid-start abort and queue reuse; it does not preserve the original unrelated tail.'})},
-        cases=[dict(id=case, producer='native-pet', capability='effect', kinds=['sp','mp'], modes=['native','toolkit'], languages=['EN']) for case in CASES])}
+        cases=[dict(id=case, producer='native-pet', run_group='native-pet', capability='effect', kinds=['sp','mp'], modes=['native','toolkit'], languages=['EN']) for case in CASES] + [
+            dict(id=case, producer='fixture', capability='effect', kinds=['sp','mp'], modes=['native','toolkit'],
+                 languages=['EN']) for case in MILK_CASES])}
+
+
+def _milking(cases):
+    if cases == CASES:
+        return False
+    if type(cases) is list and cases and cases == [case for case in MILK_CASES if case in cases]:
+        return True
+    raise ValueError('Select the complete ordered pet group or ordered milking cases')
 
 
 def validate(selection):
-    if (selection.get('cases') != CASES or selection.get('kind') not in ('sp','mp')
+    _milking(selection.get('cases'))
+    if (selection.get('kind') not in ('sp','mp')
             or selection.get('mode') not in ('native','toolkit') or selection.get('languages') != ['EN']
             or type(selection.get('clients')) is not int or selection['clients'] != 1
             or selection.get('mods') != MODS or selection.get('options', {}).get('world_template')
             or selection['kind'] == 'mp' and selection.get('options', {}).get('mp_host') is not True):
-        raise ValueError('Animal terminal requires all three ordered pet cases, fresh full-pack SP/menu Host and one EN client')
+        raise ValueError('Animal terminal requires all ordered pet cases or an ordered milking selection, fresh full-pack SP/menu Host and one EN client')
 
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
-    return [*sorted((root/'animal-terminal').rglob('*.lua')), *sorted((root/'startup').rglob('*.lua')),
+    milk = [Path(__file__).with_name('milk_yield.py')] if _milking(selection['cases']) else []
+    return [*milk, *sorted((root/'animal-terminal').rglob('*.lua')), *sorted((root/'startup').rglob('*.lua')),
             root/'health/shared/QueueHealthEvents.lua', root/'support/QueueEnergyPlacement.lua', Path(__file__).with_name('tv_controls.py')]
 
 
@@ -112,6 +126,69 @@ def snapshot(value, ids, final=False, authority=False):
 
 
 
+def _timing(commands, ids, check_snapshot):
+    for action in commands.values():
+        if action is False: continue
+        indefinite = action is commands['body'] and action['type'] == 'ISMilkAnimal'
+        if 'beginAt' in action:
+            timing=action['timing']
+            assert timing['constructor']==timing['beforeCreate']==action['duration'] and timing['sampleAt']==action['beginAt']
+            assert timing['source']=='ISBaseTimedAction.adjustMaxTime' and number(timing['expectedAdjusted']) and (timing['expectedAdjusted'] == -1 if indefinite else timing['expectedAdjusted'] > 1)
+            assert timing['allocated']==timing['expectedAdjusted'] and action['allocatedAt']>=timing['sampleAt']
+            assert type(timing['samples']) is list and timing['samples']
+            for sample_index,sample in enumerate(timing['samples']):
+                assert sample['phase'] in ('allocated','started','stop','perform','complete') and number(sample['at']) and sample['at']>=timing['sampleAt']
+                assert number(sample['luaMaxTime']) and (sample['luaMaxTime'] == -1 if indefinite else sample['luaMaxTime'] > 1) and number(sample['nativeCurrentTime'])
+                # BaseAction initializes currentTime=-2 before native start.
+                # Keep that sentinel limited to the first allocation witness.
+                if sample['nativeCurrentTime']<0:
+                    assert sample_index==0 and sample['phase']=='allocated' and sample['nativeCurrentTime']==-2 and sample['jobDelta']==0
+                else:
+                    assert sample['nativeCurrentTime']>=0
+                assert number(sample['jobDelta']) and sample['jobDelta']>=0
+            assert timing['samples'][0]['luaMaxTime']==timing['expectedAdjusted']
+        else:
+            assert 'timing' not in action
+        assert type(action) is dict and type(action['finishes']) is list
+        assert all(end['succeeded'] is True and end['phase'] in ('stop','perform','complete') and number(end['at']) for end in action['finishes'])
+        for end in action['finishes']: check_snapshot(end['snapshot'], ids)
+
+
+def _reading(row, mp, preserved):
+    case, terminal = row['id'], row['terminal']
+    commands, spec = row['commands'], row['ids']['book']
+    body, tail, recovery = commands['body'], commands['tail'], commands['recovery']
+    assert terminal['case'] == case and number(terminal['at']) and terminal['preserved'] is preserved and terminal['originalTailStarted'] is preserved
+    assert tail['name'] == 'tail' and tail['type'] == 'ISReadABook' and number(tail['duration']) and tail['duration'] > 1 and tail['started'] is preserved and type(tail['starts']) is int and tail['starts'] == int(preserved)
+    if preserved:
+        assert recovery is False and terminal['snapshot']['book']['pages'] == spec['total']
+    else:
+        assert tail['finishes'] == [] and tail['nativeRef'] is False and terminal['snapshot']['book']['pages'] == spec['initial']
+        assert recovery['name'] == 'recovery' and recovery['type'] == 'ISReadABook' and recovery['started'] is True and type(recovery['starts']) is int and recovery['starts'] == 1
+        assert number(recovery['duration']) and recovery['duration'] > 1 and recovery['beginAt'] >= terminal['at']
+    reader = tail if preserved else recovery
+    if case=='pet-invalid':
+        ids = row['ids']
+        assert body['allocatedAt']<=terminal['at']<=reader['beginAt']
+        assert terminal['snapshot']['xpLedger']==[] and terminal['snapshot']['petTimer']==0 and terminal['snapshot']['husbandryXP']==ids['baseline']['husbandryXP']
+        assert terminal['snapshot']['petting'] is False and terminal['snapshot']['idleAction']==''
+    else:
+        if body['type'] == 'ISMilkAnimal' and preserved:
+            # Native perform can create the queued reader before returning.
+            # The first observed running reader must still follow the return.
+            entry = body['performEnteredAt']
+            assert number(entry) and body['startedAt'] <= entry <= reader['beginAt']
+            assert entry <= body['finishes'][0]['at'] <= reader['startedAt']
+            assert reader['beginAt'] <= reader['allocatedAt'] <= reader['startedAt']
+        elif body['finishes']:
+            assert body['finishes'][-1]['at'] <= reader['beginAt']
+        else:
+            assert body['type'] == 'ISMilkAnimal' and not preserved and body['startedAt'] <= terminal['at']
+    assert reader['before']['book']['pages']==spec['initial']
+    assert sum(end['phase'] == 'perform' for end in reader['finishes']) == 1
+    assert sum(end['phase'] == 'complete' for end in reader['finishes']) == (0 if mp else 1)
+
+
 def check_case(row, selection, prepared, baseline, verified):
     case = row['id']; ids = row['ids']; mp = selection['kind'] == 'mp'
     preserved = case == 'pet-success' and selection['mode'] == 'toolkit'
@@ -149,30 +226,7 @@ def check_case(row, selection, prepared, baseline, verified):
     assert type(body['starts']) is int and body['starts'] == int(case != 'pet-invalid') and body['started'] is (case != 'pet-invalid')
     if body['started']:
         assert isinstance(body['nativeRef'], str) and body['nativeRef'] and number(body['allocatedAt']) and number(body['startedAt']) and body['allocatedAt'] <= body['startedAt']
-    for action in commands.values():
-        if action is False: continue
-        if 'beginAt' in action:
-            timing=action['timing']
-            assert timing['constructor']==timing['beforeCreate']==action['duration'] and timing['sampleAt']==action['beginAt']
-            assert timing['source']=='ISBaseTimedAction.adjustMaxTime' and number(timing['expectedAdjusted']) and timing['expectedAdjusted']>1
-            assert timing['allocated']==timing['expectedAdjusted'] and action['allocatedAt']>=timing['sampleAt']
-            assert type(timing['samples']) is list and timing['samples']
-            for sample_index,sample in enumerate(timing['samples']):
-                assert sample['phase'] in ('allocated','started','stop','perform','complete') and number(sample['at']) and sample['at']>=timing['sampleAt']
-                assert number(sample['luaMaxTime']) and sample['luaMaxTime']>1 and number(sample['nativeCurrentTime'])
-                # BaseAction initializes currentTime=-2 before native start.
-                # Keep that sentinel limited to the first allocation witness.
-                if sample['nativeCurrentTime']<0:
-                    assert sample_index==0 and sample['phase']=='allocated' and sample['nativeCurrentTime']==-2 and sample['jobDelta']==0
-                else:
-                    assert sample['nativeCurrentTime']>=0
-                assert number(sample['jobDelta']) and sample['jobDelta']>=0
-            assert timing['samples'][0]['luaMaxTime']==timing['expectedAdjusted']
-        else:
-            assert 'timing' not in action
-        assert type(action) is dict and type(action['finishes']) is list
-        assert all(end['succeeded'] is True and end['phase'] in ('stop','perform','complete') and number(end['at']) for end in action['finishes'])
-        for end in action['finishes']: snapshot(end['snapshot'], ids)
+    _timing(commands, ids, snapshot)
     assert all(end['phase'] == 'stop' for end in body['finishes'])
     if case=='pet-invalid':
         # Native allocates then discards this invalid action before start; it
@@ -193,25 +247,9 @@ def check_case(row, selection, prepared, baseline, verified):
         assert body['terminalProof'] == ('sealed-native-receipt' if preserved else 'correlated-wire-after-reset')
     elif not mp:
         assert body['ack'] is False and body['terminal'] is False
-    terminal = row['terminal']; snapshot(terminal['snapshot'], ids)
-    assert terminal['case'] == case and number(terminal['at']) and terminal['preserved'] is preserved and terminal['originalTailStarted'] is preserved
-    assert tail['name'] == 'tail' and tail['type'] == 'ISReadABook' and number(tail['duration']) and tail['duration'] > 1 and tail['started'] is preserved and type(tail['starts']) is int and tail['starts'] == int(preserved)
-    if preserved:
-        assert recovery is False and terminal['snapshot']['book']['pages'] == spec['total']
-    else:
-        assert tail['finishes'] == [] and tail['nativeRef'] is False and terminal['snapshot']['book']['pages'] == spec['initial']
-        assert recovery['name'] == 'recovery' and recovery['type'] == 'ISReadABook' and recovery['started'] is True and type(recovery['starts']) is int and recovery['starts'] == 1
-        assert number(recovery['duration']) and recovery['duration'] > 1 and recovery['beginAt'] >= terminal['at']
-    reader = tail if preserved else recovery
-    if case=='pet-invalid':
-        assert body['allocatedAt']<=terminal['at']<=reader['beginAt']
-        assert terminal['snapshot']['xpLedger']==[] and terminal['snapshot']['petTimer']==0 and terminal['snapshot']['husbandryXP']==ids['baseline']['husbandryXP']
-        assert terminal['snapshot']['petting'] is False and terminal['snapshot']['idleAction']==''
-    else:
-        assert body['finishes'][0]['at']<=reader['beginAt']
-    assert reader['before']['book']['pages']==spec['initial']
-    assert sum(end['phase'] == 'perform' for end in reader['finishes']) == 1
-    assert sum(end['phase'] == 'complete' for end in reader['finishes']) == (0 if mp else 1)
+    terminal = row['terminal']
+    snapshot(terminal['snapshot'], ids)
+    _reading(row, mp, preserved)
     if case == 'pet-cancel':
         intervention = terminal['intervention']; snapshot(intervention['snapshot'], ids)
         assert intervention['kind'] == 'ISTimedActionQueue.clear' and body['startedAt'] <= intervention['at'] <= terminal['at']
@@ -222,6 +260,148 @@ def check_case(row, selection, prepared, baseline, verified):
         assert body['before']['distance'] >= 3
     return dict(effectsVerified=True, tailCompleted=True, authoritative=True, cleanupVerified=True,
                 cancelled=case == 'pet-cancel', rejected=case == 'pet-invalid', originalTailPreserved=preserved)
+
+
+def _milk_snapshot(value, ids):
+    cow, book = ids['animal'], ids['book']
+    assert value['case'] == ids['case'] and value['animalType'] == 'cow'
+    assert type(value['animal']) is int and type(value['online']) is int and type(value['blocked']) is bool
+    assert value['animal'] == cow['id'] and value['online'] == cow['online']
+    assert all(type(value['book'][field]) is int for field in ('id', 'total', 'pages', 'itemPages'))
+    assert value['vessel']['bucket'] == ids['vessel']['id'] and value['vessel']['animal'] == cow['id']
+    assert value['book']['id'] == book['id'] and value['book']['root'] is True
+    assert value['book']['type'] == book['type'] and value['book']['total'] == book['total']
+
+
+def check_milking(row, selection, prepared, baseline, verified, changes):
+    from . import milk_yield
+    ids, case = row['ids'], row['id']
+    mp = selection['kind'] == 'mp'
+    assert row['status'] == 'passed' and ids == prepared and case == ids['case'] == verified['case']
+    assert ids['duration'] == -1 and type(ids['actor']) is int
+    assert row['authorityBaseline'] == baseline == verified['baseline'] and row['receipt'] == verified
+    assert row['nativeMethodsUnchanged'] is True and row['queueIdle'] is True
+    assert number(row['settleMilliseconds']) and row['settleMilliseconds'] >= 2000
+    book = ids['book']
+    assert book['type'] == 'Base.BookFirstAid1' and type(book['id']) is int and book['id'] != ids['vessel']['id']
+    assert type(book['total']) is int and book['total'] > 1 and book['initial'] == book['total'] - 1
+    for value in (ids['baseline'], row['baseline'], baseline):
+        _milk_snapshot(value, ids)
+        assert value['book']['pages'] == value['book']['itemPages'] == book['initial']
+        assert value['vessel']['root'] is True and value['vessel']['world'] is False and value['changes'] == []
+        if value is not ids['baseline'] or case != 'milk-no-room':
+            milk_yield.match_snapshot(value, baseline, ids)
+    final = verified['final']
+    liters = milk_yield.check(ids, baseline, final, changes)
+    assert final['blocked'] is False, 'Authority cow movement still blocked at settlement'
+    client_blocked = row['clientFinal']['blocked']
+    assert mp or client_blocked is False
+    for value in (final, row['clientFinal']):
+        _milk_snapshot(value, ids)
+        assert value['book']['pages'] == value['book']['itemPages'] == book['total']
+    milk_yield.match_snapshot(row['clientFinal'], final, ids)
+
+    commands, terminal = row['commands'], row['terminal']
+    assert set(commands) == {'body', 'tail', 'recovery'}
+    body = commands['body']
+    assert body['name'] == 'body' and body['type'] == 'ISMilkAnimal' and body['duration'] == -1
+    assert body['producer'] == 'AnimalContextMenu.doMenu/onMilkAnimal' and body['initialValid'] is True
+    assert body['nativeRemoved'] is True and body['started'] is True
+    assert type(body['starts']) is int and body['starts'] == 1 and isinstance(body['nativeRef'], str) and body['nativeRef']
+    assert all(number(body[k]) for k in ('beginAt', 'allocatedAt', 'startedAt'))
+    assert body['beginAt'] <= body['allocatedAt'] <= body['startedAt'] <= terminal['at']
+    milk_yield.match_snapshot(body['before'], baseline, ids)
+    _milk_snapshot(body['before'], ids)
+    _milk_snapshot(terminal['snapshot'], ids)
+    _timing(commands, ids, _milk_snapshot)
+    samples = body['timing']['samples']
+    assert [s['phase'] for s in samples] == ['allocated', 'started'] + [s['phase'] for s in body['finishes']]
+    assert body['allocatedAt'] <= samples[0]['at'] <= samples[1]['at'] <= terminal['at']
+    assert body['startedAt'] <= samples[1]['at']
+    interrupted = case == 'milk-stop'
+    preserved = mp and not interrupted
+    assert ('performEnteredAt' in body) is preserved
+    _reading(row, mp, preserved)
+    if mp:
+        ack = body['ack']
+        assert type(ack) is dict and set(ack) == {'kind', 'token', 'transaction'}
+        assert ack['kind'] == body['type'] and type(ack['transaction']) is int
+        assert -128 <= ack['transaction'] <= 127 and ack['transaction'] != 0
+        assert isinstance(ack['token'], str) and re.fullmatch(r'[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}', ack['token'])
+        assert body['terminal'] == body['wireTerminal'] == ('canceled' if interrupted else 'completed')
+        assert body['terminalProof'] == ('correlated-wire-after-reset' if interrupted else 'sealed-native-receipt')
+        assert [event['phase'] for event in body['finishes']] == ([] if interrupted else ['perform'])
+        assert 'milkTicks' not in body
+    else:
+        assert body['ack'] is False and body['terminal'] is False and not body['finishes']
+        assert type(body['milkTicks']) is int
+        assert body['milkTicks'] == (1 if case == 'milk-stress' else len(changes) + int(not interrupted))
+        assert terminal['snapshot']['changes'] == changes
+        milk_yield.match_snapshot(terminal['snapshot'], final, ids)
+        assert all(body['startedAt'] <= change['at'] <= terminal['at'] for change in changes)
+    if interrupted:
+        stop = terminal['intervention']
+        assert stop['kind'] == 'ISTimedActionQueue.clear' and body['startedAt'] <= stop['at'] <= terminal['at']
+        _milk_snapshot(stop['snapshot'], ids)
+        assert stop['snapshot']['vessel']['amount'] > 0
+        assert stop['snapshot']['vessel']['amount'] == final['vessel']['amount'], 'Milk was issued again after stop'
+    else:
+        assert terminal['intervention'] is False
+    return dict(effectsVerified=True, authoritative=True, cleanupVerified=not client_blocked, authorityMovementReleased=True,
+                clientMovementBlocked=client_blocked, liters=liters,
+                cancelled=interrupted, originalTailPreserved=preserved, tailCompleted=True)
+
+
+def _milk_ledger(text, authority, results, mp):
+    from . import milk_yield
+    # Compare only within a single log. Server and client clocks need not agree.
+    expected_authority, expected_client, entries, begins = [], [], [], []
+    for row in results:
+        case = row['id']
+        expected_authority.append('PREPARED')
+        if case == 'milk-no-room':
+            expected_client.append('OFFERED')
+            expected_authority.append('FILLED')
+        expected_authority.append('BASELINE')
+        expected_authority.extend(['MILK'] * len(row['receipt']['final']['changes']))
+        expected_authority.append('VERIFIED')
+        expected_client.extend(['ENQUEUED', 'BEGIN'])
+        begins.append((case, 'body'))
+        if case == 'milk-stop':
+            expected_client.append('CANCEL')
+        if mp and case != 'milk-stop':
+            begins.append((case, 'tail'))
+            expected_client.extend(['NATIVE_PERFORM', 'BEGIN', 'TERMINAL'])
+            entries.append(dict(case=case, at=row['commands']['body']['performEnteredAt']))
+        else:
+            begins.append((case, 'recovery'))
+            expected_client.extend(['TERMINAL', 'BEGIN'])
+        expected_client.append('STARTS')
+
+    def phases(log, markers):
+        return re.findall(re.escape(PREFIX) + '(' + '|'.join(markers) + ') ', log)
+
+    server_markers = ('PREPARED', 'FILLED', 'BASELINE', 'MILK', 'VERIFIED')
+    client_markers = ('OFFERED', 'ENQUEUED', 'BEGIN', 'CANCEL', 'TERMINAL', 'NATIVE_PERFORM', 'STARTS')
+    assert [(e['case'], e['name']) for e in raw(text, 'BEGIN')] == begins, 'Wrong native action order'
+    assert raw(text, 'STARTS') == [
+        dict(case=row['id'], walk='ISWalkToTimedActionF', body='ISMilkAnimal', reader='ISReadABook')
+        for row in results], 'Unexpected start sequence'
+    assert raw(text, 'NATIVE_PERFORM') == entries, 'Missing or repeated native milk perform'
+    assert phases(authority, server_markers) == expected_authority, 'Invalid authority milking sequence'
+    assert phases(text, client_markers) == expected_client, 'Invalid client milking sequence'
+    if mp:
+        assert not phases(text, server_markers) and not phases(authority, client_markers), 'Wrong milking role'
+    else:
+        assert phases(text, ('OFFERED', 'FILLED')) in ([], ['OFFERED', 'FILLED'])
+    offered, filled = raw(text, 'OFFERED'), raw(authority, 'FILLED')
+    if offered:
+        row = next(r for r in results if r['id'] == 'milk-no-room')
+        milk_yield.check_fill(row['ids'], offered[0], filled[0], row['authorityBaseline'])
+    changes = raw(authority, 'MILK')
+    assert not raw(authority, 'XP')
+    assert changes == [change for row in results for change in row['receipt']['final']['changes']], 'Milk observations differ'
+    return changes
 
 
 def check_placements(text, authority, prepared, kind):
@@ -244,23 +424,30 @@ def verify(root, selection, catalog):
     from ..report import events
     root = Path(root); issues = []; outcomes = []
     try:
+        if not __debug__:
+            raise ValueError('Animal evidence checks require Python assertions')
+        cases = selection['cases']
+        milk = _milking(cases)
         text = (root/'client1-launch.log').read_text(errors='replace')
         authority = (root/'server-launch.log').read_text(errors='replace') if selection['kind'] == 'mp' else text
         rows = events(text); results = [row for row in rows if row.get('event') == 'case']
-        assert [r.get('event') for r in rows] == ['setup'] + ['case']*len(CASES) + ['complete'], 'missing/duplicate/reordered events'
-        assert [r.get('id') for r in results] == CASES
+        assert [r.get('event') for r in rows] == ['setup'] + ['case']*len(cases) + ['complete'], 'missing/duplicate/reordered events'
+        assert [r.get('id') for r in results] == cases
         assert all(row.get(key) == value for row in rows for key,value in dict(suite='animal-terminal',kind=selection['kind'],mode=selection['mode'],actor='client1').items())
-        assert rows[0]['queueEnabled'] is (selection['mode'] == 'toolkit') and rows[0]['nativeDurations'] is True
-        assert all(rows[-1].get(key) == value for key,value in dict(cases=CASES,performed=3,failed=0,skipped=0).items())
+        assert rows[0]['cases'] == cases and rows[0]['queueEnabled'] is (selection['mode'] == 'toolkit') and rows[0]['nativeDurations'] is True
+        assert all(rows[-1].get(key) == value for key,value in dict(cases=cases,performed=len(cases),failed=0,skipped=0).items())
         assert complete(selection, 'client1', text), 'missing exact raw completion'
         prepared, baselines, verified = (raw(authority, marker) for marker in ('PREPARED','BASELINE','VERIFIED'))
-        assert len(prepared) == len(baselines) == len(verified) == 3, 'missing/duplicate authority raw snapshots'
+        assert len(prepared) == len(baselines) == len(verified) == len(cases), 'missing/duplicate authority raw snapshots'
         check_placements(text, authority, prepared, selection['kind'])
-        expected_xp=[dict(case=row['id'],event=entry) for row in results for entry in row['receipt']['final']['xpLedger']]
-        assert raw(authority,'XP')==expected_xp, 'raw native Husbandry event ledger differs'
+        if milk:
+            changes = _milk_ledger(text, authority, results, selection['kind'] == 'mp')
+        else:
+            expected_xp=[dict(case=row['id'],event=entry) for row in results for entry in row['receipt']['final']['xpLedger']]
+            assert raw(authority,'XP')==expected_xp, 'raw native Husbandry event ledger differs'
         assert raw(text, 'TERMINAL') == [row.get('terminal') for row in results], 'raw terminal evidence differs'
         enqueued = raw(text, 'ENQUEUED')
-        assert [row.get('case') for row in enqueued] == CASES
+        assert [row.get('case') for row in enqueued] == cases
         for queued, row in zip(enqueued, results):
             body = row['commands']['body']
             initial = {key: body[key] for key in ('name','type','duration','initialValid','producer')}
@@ -282,13 +469,18 @@ def verify(root, selection, catalog):
         assert sorted(json.dumps(v,sort_keys=True) for v in raw(text,'CALLBACK')) == sorted(json.dumps(v,sort_keys=True) for v in expected_callbacks), 'raw native callback evidence differs'
         assert sorted(json.dumps(v,sort_keys=True) for v in raw(text,'DURATION')) == sorted(json.dumps(v,sort_keys=True) for v in expected_durations), 'raw native duration observations differ'
         assert sorted(json.dumps(v,sort_keys=True) for v in raw(text,'ACK')) == sorted(json.dumps(v,sort_keys=True) for v in expected_acks), 'raw correlated Host receipt evidence differs'
-        assert raw(text,'CANCEL') == [row['terminal']['intervention'] for row in results if row['id']=='pet-cancel']
-    except (AssertionError, KeyError, TypeError, ValueError, OSError) as error:
+        assert raw(text,'CANCEL') == [row['terminal']['intervention'] for row in results if row['id'] in ('pet-cancel', 'milk-stop')]
+    except (AssertionError, KeyError, TypeError, ValueError, OverflowError, OSError) as error:
         return dict(issues=['Invalid animal terminal evidence: '+(str(error) or 'schema differs')], outcomes=[])
     for i,row in enumerate(results):
         outcome = {}; problems = []
-        try: outcome = check_case(row, selection, prepared[i], baselines[i], verified[i])
-        except (AssertionError, KeyError, TypeError, ValueError) as error: problems.append(str(error) or 'native animal evidence differs')
+        try:
+            if milk:
+                ledger = [change for change in changes if change['case'] == row['id']]
+                outcome = check_milking(row, selection, prepared[i], baselines[i], verified[i], ledger)
+            else:
+                outcome = check_case(row, selection, prepared[i], baselines[i], verified[i])
+        except (AssertionError, KeyError, TypeError, ValueError, IndexError) as error: problems.append(str(error) or 'native animal evidence differs')
         issues.extend(row.get('id','?')+': '+problem for problem in problems)
         outcomes.append(dict(actor='client1',case=row.get('id'),status='failed' if problems else 'passed',outcome=outcome))
     return dict(issues=issues,outcomes=outcomes)

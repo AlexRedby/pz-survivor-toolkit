@@ -84,16 +84,38 @@ isClient=function()return false end
 local lifecycle=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua'))()
 local tracked,other={character={}},{character={}}
 local observed=0
+local beforeCallback=assert(source:match('(local function beforeCallback.-\nend)'))
 local registration=assert(source:match("(T.ActionQueueLifecycle.registerObserver%('fixture%.animal%-terminal'.-finish=finish%}%))"))
-assert(assert(loadstring('local T,tracks,started,finish=...;return '..registration))(
- PZSurvivorToolkit,{[tracked]={}},function()end,function(_,_,ok)assert(ok);observed=observed+1 end))
+local records,markers={[tracked]={}},{}
+assert(assert(loadstring('local T,tracks,started,finish,milking,body,now,raw,case=...;\n'..beforeCallback..'\nreturn '..registration))(
+ PZSurvivorToolkit,records,function()end,function(_,_,ok)assert(ok);observed=observed+1 end,
+ true,tracked,function()return 123 end,function(name,event)markers[#markers+1]={name,event}end,
+ function()return 'milk-yield'end))
 for _,phase in ipairs({'perform','complete'})do
  assert(lifecycle.begin(tracked,phase))
  lifecycle.finish(tracked,phase,true)
 end
+assert(#markers==1 and markers[1][1]=='NATIVE_PERFORM' and markers[1][2].case=='milk-yield'
+ and markers[1][2].at==123 and records[tracked].performEnteredAt==123)
 assert(observed==2 and not lifecycle.begin(other,'perform'),
  'saved fixture must observe disabled-mode callbacks without acquiring authority over untracked actions')
 print('PASS saved animal fixture opts tracked native callbacks into observation with the queue disabled')
+
+do
+ local observer=assert(loadfile(ProjectRoot..'/tests/native_queue/animal-terminal/client/QueueMilkingClient.lua'))()
+ local p={}
+ local walk={Type='ISWalkToTimedActionF',character=p}
+ local body={Type='ISMilkAnimal',character=p}
+ local reader={Type='ISReadABook',character=p}
+ local extra={Type='ISMilkAnimal',character=p}
+ local state={player=p,ids={case='milk-no-room'},approach=walk}
+ for _,actions in ipairs({{walk,body,reader},{walk,body,extra,reader},{walk,extra,reader},{walk,body,body,reader}})do
+  state.actions={}
+  for _,action in ipairs(actions)do observer.started(state,action)end
+  local ok=pcall(observer.verifyStarts,state,body,reader)
+  assert(ok==(#actions==3 and actions[2]==body),'milking start proof did not require the exact actions')
+ end
+end
 
 if NativeActionRoot then
  local baseSource=read(NativeActionRoot..'/shared/TimedActions/ISBaseTimedAction.lua')

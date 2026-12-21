@@ -31,6 +31,7 @@ function F.animal(ids)
  end end
 end
 function F.snapshot(state)
+ if state.ids.vessel then return require('QueueMilking').snapshot(state)end
  local p,a,b=state.player,state.animal,state.book
  local ledger={};for _,entry in ipairs(state.xpLedger or{})do ledger[#ledger+1]=entry end
  local root={};local items=p:getInventory():getItems()
@@ -58,7 +59,10 @@ function F.prepare(player,caseID,previous,remoteTarget)
   if not placementProof then return end
   print('[ANIMAL_TERMINAL] PLACEMENT '..(require 'QueueHealthEvents').encode(placementProof))
  end
- if previous then previous.animal:getBehavior():setBlockMovement(false)end
+ if previous then
+  if previous.ids and previous.ids.vessel then require('QueueMilking').dispose(previous)
+  else previous.animal:getBehavior():setBlockMovement(false)end
+ end
  local origin=player:getSquare();local target
  local distance=caseID=='pet-invalid'and 6 or 1
  for _,offset in ipairs({{distance,0},{0,distance},{-distance,0},{0,-distance}})do
@@ -66,17 +70,20 @@ function F.prepare(player,caseID,previous,remoteTarget)
   if square and square:getFloor()and square:isFree(false)and(caseID=='pet-invalid'or origin:canReachTo(square))then target=square;break end
  end
  assert(target,'no loaded reachable native animal fixture square')
- local breed=AnimalDefinitions.getDef('hen'):getBreedByName('rhodeisland')
- local animal=assert(addAnimal(getCell(),target:getX()+.5,target:getY()+.5,target:getZ(),'hen',breed))
+ local milking=caseID:match('^milk%-')
+ local kind,breedName=milking and 'cow'or'hen',milking and 'holstein'or'rhodeisland'
+ local breed=AnimalDefinitions.getDef(kind):getBreedByName(breedName)
+ local animal=assert(addAnimal(getCell(),target:getX()+.5,target:getY()+.5,target:getZ(),kind,breed))
  animal:setWild(false);animal:addToWorld();animal:stopAllMovementNow();animal:getBehavior():setBlockMovement(true)
  animal:setDebugAcceptance(player,40)
- assert(animal:canBePet()and animal:petTimerDone(),'fresh animal pet capability/cooldown unavailable')
+ if not milking then assert(animal:canBePet()and animal:petTimerDone(),'fresh animal pet capability/cooldown unavailable')end
  local book=assert(player:getInventory():AddItem('Base.BookFirstAid1'))
  local total=book:getNumberOfPages();assert(total>1,'native book has no pages')
  book:setAlreadyReadPages(total-1);player:setAlreadyReadPages(book:getFullType(),total-1);player:setPerkLevelDebug(Perks.Doctor,0)
- local ids={case=caseID,actor=player:getOnlineID(),animal={id=animal:getAnimalID(),online=animal:getOnlineID(),type='hen',breed='rhodeisland'},
-  origin={x=origin:getX(),y=origin:getY(),z=origin:getZ()},placement=placement,placementProof=placementProof,book={id=book:getID(),type=book:getFullType(),total=total,initial=total-1},duration=400}
+ local ids={case=caseID,actor=player:getOnlineID(),animal={id=animal:getAnimalID(),online=animal:getOnlineID(),type=kind,breed=breedName},
+  origin={x=origin:getX(),y=origin:getY(),z=origin:getZ()},placement=placement,placementProof=placementProof,book={id=book:getID(),type=book:getFullType(),total=total,initial=total-1},duration=milking and -1 or 400}
  local state={player=player,animal=animal,book=book,ids=ids,xpLedger={},lastXP=player:getXp():getXP(Perks.Husbandry)}
+ if milking then require('QueueMilking').seed(state)end
  local mult=SandboxVars.MultiplierConfig or{}
  ids.xpContext={boost=player:getXp():getPerkBoost(Perks.Husbandry),bookMultiplier=player:getXp():getMultiplier(Perks.Husbandry),
   fast=player:hasTrait(CharacterTrait.FAST_LEARNER),slow=player:hasTrait(CharacterTrait.SLOW_LEARNER),
@@ -88,7 +95,9 @@ function F.prepare(player,caseID,previous,remoteTarget)
   if isServer()then sendAddItemToContainer(player:getInventory(),gate)end
  end
  if isServer()then sendAddItemToContainer(player:getInventory(),book)end
- ids.baseline=F.snapshot(state);active=state;return state
+ ids.baseline=F.snapshot(state)
+ if not milking then active=state end
+ return state
 end
 function F.resolve(player,ids)
  local animal,book=F.animal(ids),F.book(player,ids)
@@ -99,13 +108,19 @@ function F.resolve(player,ids)
  end
  book:setAlreadyReadPages(ids.book.initial);player:setAlreadyReadPages(book:getFullType(),ids.book.initial)
  local state={player=player,animal=animal,book=book,ids=ids}
+ if ids.vessel and not require('QueueMilking').resolve(state)then return end
  if ids.gate then
   local gate=player:getInventory():getItemById(ids.gate.id);if not gate or gate:getFullType()~=ids.gate.type then return end
   gate:setAlreadyReadPages(ids.gate.initial);player:setAlreadyReadPages(gate:getFullType(),ids.gate.initial);state.gate=gate
  end
  return state
 end
+function F.baseline(state)
+ if state.ids.case=='milk-no-room' then require('QueueMilking').fillBeforeSelection(state)end
+ return F.snapshot(state)
+end
 function F.effect(state,value)
+ if state.ids.vessel then return require('QueueMilking').effect(state,value)end
  local success=state.ids.case=='pet-success';local events=value.xpLedger
  if value.animal~=state.ids.animal.id or value.animalType~='hen'or type(events)~='table'then return false end
  if not success then return #events==0 and value.petTimer==0 and value.cooldownReady
@@ -116,5 +131,8 @@ function F.effect(state,value)
   and event.after==float32(event.before+event.amount)and value.husbandryXP==event.after
   and event.petTimer%1==0 and event.petTimer>=15000-adjustment and event.petTimer<=24999-adjustment
 end
-function F.clean(value)return not value.petting and value.idleAction==''end
+function F.clean(value)
+ if value.vessel then return value.blocked==false end
+ return not value.petting and value.idleAction==''
+end
 return F

@@ -49,6 +49,12 @@ def selection(args, catalog, options=None, desktop_mode=None):
         if args.cases is not None:
             raise ValueError('Use either --cases or --scenarios')
         cases, required_mods = scenarios.select(suite, scenario_ids, action_ids, kind, args.mode)
+    # Some native controls must be run together. Expand automatic choices in
+    # catalog order, while keeping an explicit --cases list exact.
+    if args.cases is None:
+        groups = {all_cases[name]['run_group'] for name in cases if 'run_group' in all_cases[name]}
+        if groups:
+            cases = [name for name, spec in all_cases.items() if name in cases or spec.get('run_group') in groups]
     spec = all_cases[cases[0]]
     if args.mods == 'vanilla':
         if args.suite != 'startup' or args.mode != 'native':

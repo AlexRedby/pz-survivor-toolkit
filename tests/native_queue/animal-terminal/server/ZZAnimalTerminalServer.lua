@@ -20,11 +20,11 @@ Events.OnClientCommand.Add(function(module,name,player,args)
    if not prepared(player,target)then pending={player=player,target=target};return end
    result=state.ids;raw('PREPARED',result)
   elseif name=='Baseline'then
-   assert(state and not baseline,'duplicate animal terminal baseline');baseline=F.snapshot(state)
-   assert(baseline.petTimer==0 and baseline.cooldownReady and #baseline.xpLedger==0 and player:getSquare():getX()==state.ids.origin.x and player:getSquare():getY()==state.ids.origin.y and player:getSquare():getZ()==state.ids.origin.z,'authority native placement/timer/XP baseline changed');result=baseline;raw('BASELINE',result)
+   assert(state and not baseline,'duplicate animal terminal baseline');baseline=F.baseline(state)
+   assert((state.ids.vessel or baseline.petTimer==0 and baseline.cooldownReady and #baseline.xpLedger==0)and player:getSquare():getX()==state.ids.origin.x and player:getSquare():getY()==state.ids.origin.y and player:getSquare():getZ()==state.ids.origin.z,'authority native placement/timer/XP baseline changed');result=baseline;raw('BASELINE',result)
   elseif name=='Verify'then
    assert(state and baseline and not player:hasTimedActions()and player:getCharacterActions():isEmpty(),'authority native queue not idle')
-   local final=F.snapshot(state);assert(F.effect(state,final)and F.clean(final),'authority native pet effect/cleanup differs')
+   local final=F.snapshot(state);assert(F.effect(state,final)and F.clean(final),'authority native animal effect/cleanup differs')
    assert(final.book.pages==state.ids.book.total and final.book.itemPages==state.ids.book.total,'authority independent book incomplete')
    result={case=args.case,baseline=baseline,final=final};raw('VERIFIED',result)
    previous=state;state,baseline=nil,nil;index=index+1

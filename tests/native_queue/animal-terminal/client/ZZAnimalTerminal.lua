@@ -7,7 +7,8 @@ local Proof=require 'PZSurvivorToolkit/SourceProof';local T=PZSurvivorToolkit;lo
 local entered,ready,done=false,false,false
 local index,phase,since=1,'prepare',0
 local state,previous,ids,baseline,authorityBaseline,receipt,body,tail,recovery,tracks,classes,ack,quiet,terminal,intervention
-local producer=AnimalContextMenu.onPetAnimal
+local milking=cfg.cases[1]:match('^milk%-') and require 'QueueMilkingClient' or nil
+local producer=milking and AnimalContextMenu.onMilkAnimal or AnimalContextMenu.onPetAnimal
 local nativeAdjust=ISBaseTimedAction.adjustMaxTime
 local clientPlacement,clientPlacementState,clientPlacementProof
 local function now()return getTimestampMs()end
@@ -21,27 +22,32 @@ local function register(action,name)
  local row={name=name,type=action.Type,duration=action.maxTime,started=false,starts=0,nativeRef=false,finishes={},terminal=false,ack=false}
  tracks[action]=row
  local class=getmetatable(action);if not classes[class]then
-  local methods={};for _,key in ipairs({'new','isValid','waitToStart','start','update','stop','perform','complete','forceStop','animEvent','getDuration','create','adjustMaxTime'})do methods[key]=class[key]or false end
+  local methods={};for _,key in ipairs({'new','isValid','waitToStart','start','update','stop','perform','complete','forceStop','animEvent','getDuration','create','adjustMaxTime','milk','stress'})do methods[key]=class[key]or false end
   classes[class]=methods
  end
  return row
 end
 local function intact()
- assert(AnimalContextMenu.onPetAnimal==producer and Proof.closure(producer,'ISAnimalContextMenu.lua'),'native animal producer changed')
+ assert((milking and AnimalContextMenu.onMilkAnimal or AnimalContextMenu.onPetAnimal)==producer and Proof.closure(producer,'ISAnimalContextMenu.lua'),'native animal producer changed')
  for class,methods in pairs(classes)do for key,fn in pairs(methods)do assert((class[key]or false)==fn,'native animal/book callback changed '..key)end end
+ if milking then
+  assert(getmetatable(body)==ISMilkAnimal and body.animal==state.animal and body.maxTime==-1,'milk body changed')
+  return
+ end
  assert(getmetatable(body)==ISPetAnimal,'native pet class changed')
  assert(body.animal==state.animal,'native pet animal identity changed')
  assert(tracks[body].duration==400,'native pet constructor duration changed')
  if not body.action then assert(body.maxTime==400,'native pet waiting duration changed before create')end
 end
 local function started(action)
+ if milking and tracks then milking.started(state,action)end
  local row=tracks and tracks[action];if not row then return end
  assert(action.adjustMaxTime==nativeAdjust and Proof.closure(nativeAdjust,'ISBaseTimedAction.lua'),'native adjustMaxTime source changed')
  assert(action.maxTime==row.duration,'native constructor duration changed before begin '..row.name)
  row.beginAt=now();row.before=snap()
  row.timing={constructor=row.duration,beforeCreate=action.maxTime,expectedAdjusted=nativeAdjust(action,action.maxTime),sampleAt=row.beginAt,
   source='ISBaseTimedAction.adjustMaxTime',allocated=false,samples={}}
- assert(type(row.timing.expectedAdjusted)=='number'and row.timing.expectedAdjusted>1,'invalid native adjusted duration '..row.name)
+ assert(type(row.timing.expectedAdjusted)=='number'and (row.timing.expectedAdjusted>1 or row.duration==-1 and row.timing.expectedAdjusted==-1),'invalid native adjusted duration '..row.name)
  raw('BEGIN',{case=case(),name=row.name,at=row.beginAt,snapshot=row.before,timing={constructor=row.timing.constructor,
   beforeCreate=row.timing.beforeCreate,expectedAdjusted=row.timing.expectedAdjusted,sampleAt=row.timing.sampleAt,source=row.timing.source}})
 end
@@ -62,6 +68,17 @@ local function finish(action,step,ok)
  local value={phase=step,succeeded=ok==true,at=now(),snapshot=snap()}
  row.finishes[#row.finishes+1]=value
  raw('CALLBACK',{case=case(),name=row.name,callback=value})
+end
+local function beforeCallback(action,step)
+ local row=tracks and tracks[action]
+ if not row then return false end
+ -- With the editor disabled, perform can create the reader synchronously.
+ if milking and action==body and step=='perform' then
+  assert(not row.performEnteredAt,'duplicate milk perform')
+  row.performEnteredAt=now()
+  raw('NATIVE_PERFORM',{case=case(),at=row.performEnteredAt})
+ end
+ return true
 end
 local function observe()
  intact()
@@ -102,7 +119,7 @@ local function request(command)
   state=F.prepare(getPlayer(),case(),previous)
   if not state then phase='placing';return end
   previous=nil;ids=state.ids;phase='prepared';raw('PREPARED',ids)
- elseif command=='Baseline'then authorityBaseline=snap();raw('BASELINE',authorityBaseline)
+ elseif command=='Baseline'then authorityBaseline=F.baseline(state);raw('BASELINE',authorityBaseline)
  elseif command=='Verify'then receipt={case=case(),baseline=authorityBaseline,final=snap()};raw('VERIFIED',receipt)end
 end
 Events.OnServerCommand.Add(function(module,name,args)
@@ -126,10 +143,11 @@ end)
 local function enqueue()
  assert(empty()and not state.player:isTimedActionInstant()and not getDebug(),'ordinary native empty queue/durations required')
  baseline=snap();tracks,classes,ack={},{},{}
- assert(baseline.book.pages==ids.book.initial and F.clean(baseline),'client animal/book baseline differs')
- assert(state.animal:canBePet(),'animal has no native pet menu entry')
+ assert(baseline.book.pages==ids.book.initial and(milking or F.clean(baseline)),'client animal/book baseline differs')
  local valid=case()~='pet-invalid'
- if valid then
+ if milking then body=milking.enqueue(state)
+ elseif valid then
+  assert(state.animal:canBePet(),'animal has no native pet menu entry')
   assert(Proof.closure(producer,'ISAnimalContextMenu.lua'),'native pet producer unavailable')
   T.ActionQueueOperations.run(function()producer(state.animal,state.player)end)
   for _,action in ipairs(queue().queue)do if action.Type=='ISPetAnimal'then assert(not body,'duplicate pet body');body=action end end
@@ -141,10 +159,10 @@ local function enqueue()
   local gate=ISReadABook:new(state.player,state.gate);register(gate,'gate');ISTimedActionQueue.add(gate)
   ISTimedActionQueue.add(body)
  end
- assert(body and body.maxTime==400,'native pet body missing')
- local row=register(body,'body');row.initialValid=body:isValid();row.producer=valid and'AnimalContextMenu.onPetAnimal'or'native ISPetAnimal constructor'
- tail=ISReadABook:new(state.player,state.book);ISTimedActionQueue.add(tail);register(tail,'tail')
- assert(queue():indexOf(tail)>queue():indexOf(body),'independent reader not queued behind native pet')
+ assert(body and body.maxTime==ids.duration,'native animal body missing')
+ local row=register(body,'body');row.initialValid=body:isValid();row.producer=milking and 'AnimalContextMenu.doMenu/onMilkAnimal'or valid and'AnimalContextMenu.onPetAnimal'or'native ISPetAnimal constructor'
+ tail=ISReadABook:new(state.player,state.book);register(tail,'tail');ISTimedActionQueue.add(tail)
+ assert(queue():indexOf(tail)==queue():indexOf(body)+1,'independent reader not queued immediately behind animal action')
  raw('ENQUEUED',{case=case(),body=row,baseline=baseline,tailDuration=tail.maxTime})
  phase='running'
 end
@@ -153,9 +171,18 @@ local function afterTerminal()
  local row=tracks[body]
  if isClient()and row.started and row.terminal==false then return end
  local value=snap()
- assert(F.clean(value),'native animal terminal cleanup incomplete')
+ if milking then
+  assert(row.started and not getPlayer():getCharacterActions():contains(body.action),'milk body did not start or remains active')
+  assert(body.animal==state.animal and body.bucket==state.bucket,'milk body changed cow or vessel')
+  row.nativeRemoved=true
+  if not isClient()then row.milkTicks=assert(body.lastTimer)end
+  preserved=isClient() and case()~='milk-stop'
+ end
+ -- On Host, report the client movement flag separately. Verify always
+ -- requires the authority to release the animal.
+ assert(milking and isClient()or F.clean(value),'native animal terminal cleanup incomplete')
  assert(tracks[tail].started==preserved,'independent tail retained/aborted behavior differs')
- if not isClient()then assert(F.effect(state,value),'native SP paid pet effect differs')end
+ if not isClient()then assert(F.effect(state,value),'native SP animal effect differs')end
  terminal={case=case(),at=now(),snapshot=value,preserved=preserved,originalTailStarted=tracks[tail].started,intervention=intervention or false}
  raw('TERMINAL',terminal)
  if preserved then phase='settle';return end
@@ -168,10 +195,11 @@ local function completeCase()
  assert(receipt and F.effect(state,receipt.final)and F.clean(receipt.final),'authority animal result differs')
  assert(row.started==(case()~='pet-invalid'),'native body allocation differs')
  local commands={body=row,tail=tracks[tail],recovery=recovery and tracks[recovery]or false}
+ if milking then raw('STARTS',milking.verifyStarts(state,body,recovery or tail))end
  if case()=='pet-invalid'then commands.gate=nil;for _,record in pairs(tracks)do if record.name=='gate'then commands.gate=record end end end
  local result={event='case',id=case(),status='passed',ids=ids,baseline=baseline,authorityBaseline=authorityBaseline,commands=commands,
   terminal=terminal,receipt=receipt,clientFinal=snap(),nativeMethodsUnchanged=true,settleMilliseconds=now()-quiet,queueIdle=empty(),
-  limits='Paid effect uses one native authority Husbandry XP event plus exact float32 XP delta and native timer range; acceptance is descriptive because native spotted/held behavior drifts it. Java invocation counts are unavailable; terminal wire after native queue reset is correlated to a sealed start without granting rights; invalid covers start precondition only. Lure and mid-animation prerequisite loss are excluded.'}
+  limits=milking and 'Observed vessel and cow quantities on the authority.' or 'Paid effect uses one native authority Husbandry XP event plus exact float32 XP delta and native timer range; acceptance is descriptive because native spotted/held behavior drifts it. Java invocation counts are unavailable; terminal wire after native queue reset is correlated to a sealed start without granting rights; invalid covers start precondition only. Lure and mid-animation prerequisite loss are excluded.'}
  emit(result)
  previous=state;index=index+1;state,ids,baseline,authorityBaseline,receipt,body,tail,recovery,tracks,classes,ack,quiet,terminal,intervention=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil
  phase='prepare';since=now()
@@ -186,7 +214,7 @@ require('QueuePreflight').onTick(Events,function()
    if isClient()~=(cfg.kind=='mp')or isClient()and player:getUsername()~='client1'then return end
    PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(not native)
    getCore():setOptionPauseOnFocusloss(false);getCore():setOptionAutoDrink(false);player:setAutoDrink(false)
-   assert(T.ActionQueueLifecycle.registerObserver('fixture.animal-terminal',{started=started,begin=function(action,step)return tracks and tracks[action]~=nil end,finish=finish}),'native animal observer unavailable')
+   assert(T.ActionQueueLifecycle.registerObserver('fixture.animal-terminal',{started=started,begin=beforeCallback,finish=finish}),'native animal observer unavailable')
    ready=true;emit({event='setup',cases=cfg.cases,queueEnabled=not native,nativeDurations=true})
   end
   assert(now()-since<180000,'animal terminal timeout '..tostring(case())..' phase='..phase)
@@ -195,10 +223,23 @@ require('QueuePreflight').onTick(Events,function()
   elseif phase=='placing'or phase=='mp-placement'then request('Prepare')
   elseif phase=='prepared'and ids then
    if not state then state=F.resolve(player,ids);if not state then return end end
+   if case()=='milk-no-room' then
+    milking.open(state)
+    raw('OFFERED',snap())
+   end
    phase='baseline';request('Baseline')
-  elseif phase=='baseline'and authorityBaseline then if not player:tooDarkToRead()then enqueue()end
+  elseif phase=='baseline'and authorityBaseline then
+   if case()=='milk-no-room'and not state.bucket:getFluidContainer():isFull()then return end
+   if not player:tooDarkToRead()then enqueue()end
   elseif phase=='running'then
    local row=tracks[body]
+   if case()=='milk-stop' and row.started and(not isClient()or ack[body])and not intervention then
+    local current=snap()
+    if current.vessel.amount>baseline.vessel.amount then
+     intervention={kind='ISTimedActionQueue.clear',at=now(),snapshot=current}
+     raw('CANCEL',intervention);ISTimedActionQueue.clear(player)
+    end
+   end
    if case()=='pet-cancel'and row.started and(not isClient()or ack[body])and not intervention then
     assert(player:getVariableBoolean('petanimal'),'cancel did not enter native pet animation')
     intervention={kind='ISTimedActionQueue.clear',at=now(),snapshot=snap()};raw('CANCEL',intervention);ISTimedActionQueue.clear(player)
