@@ -66,7 +66,7 @@ function M.selectMenu(root,player,sink,soap)
 end
 local function read(run)
  local action=ISReadABook:new(run.player,run.state.book);assert(action.minutesPerPage==2 and action.maxTime>1 and not run.player:isTimedActionInstant(),'body reader native cost differs')
- ISTimedActionQueue.add(action);return action
+ run.admittingReader=action;ISTimedActionQueue.add(action);run.admittingReader=nil;return action
 end
 function M.track(player,state,ids,enabled)
  local run={body=true,player=player,state=state,ids=ids,enabled=enabled,seen={},records={},localDeferrals=0,tailIndependent=true,tailProgress=false,originalTailStarted=false,lateSourceActions=0,reset=false}
@@ -76,7 +76,7 @@ function M.start(player,state,ids,enabled)
  local run=M.track(player,state,ids,enabled)
  assert(#queue(run).queue==0 and not player:hasTimedActions(),'body start requires real idle')
  assert(T.Settings.actionQueue()==enabled and T.ActionQueueCompat.isInstalled('WashFix'),'body source/setting proof absent')
- assert(T.ActionQueueCompat.verifySources('WashFix')and T.ActionQueueCompat.verifySources('P4TidyUpMeister'),'selected WashFix/P4 sources differ')
+ assert(T.ActionQueueCompat.verifySources('WashFix'),'selected WashFix source differs')
  local proof=require 'PZSurvivorToolkit/SourceProof'
  assert(proof.matches('media/lua/shared/TimedActions/ISWashYourself.lua',1510864116,nil,true),'native body source differs')
  local menu=ISContextMenu.get(player:getPlayerNum(),20,20);WS.WMI_BuildWashMenu(menu,{state.sink},player,state.sink,menu)
@@ -100,7 +100,7 @@ function M.tick(run)
  local progress=current:getJobDelta();assert(progress<.25,'body reset missed early native progress')
  assert(queue(run):indexOf(run.originalTail)~=-1 and not run.originalTail:isStarted(),'body old reader already ran')
  local generation=queue(run).toolkitOperationGeneration or 0;local token=current.toolkitQueueOperation;local oldTail=run.originalTail.toolkitQueueOperation
- ISTimedActionQueue.clear(run.player);run.reset=true;run.resetAt=getTimestampMs()
+ run.resetting=true;ISTimedActionQueue.clear(run.player);run.resetting=false;run.reset=true;run.resetAt=getTimestampMs()
  run.resetProof={method='ISTimedActionQueue.clear',progress=progress,beforeGeneration=generation,afterGeneration=queue(run).toolkitOperationGeneration or 0,
   oldTailRemoved=queue(run):indexOf(run.originalTail)==-1}
  assert(run.resetProof.oldTailRemoved,'body native clear retained old reader')

@@ -72,7 +72,7 @@ function Rule.install()
     if not getActivatedMods or not getActivatedMods():contains("WashFix") then return refused("mod-inactive") end
     if not matches("media/lua/shared/ISBaseObject.lua", 3350606722, nil, true) then return refused("source:ISBaseObject.lua") end
     if not matches("media/lua/shared/TimedActions/ISBaseTimedAction.lua", 3104185167, nil, true) then return refused("source:ISBaseTimedAction.lua") end
-    if not matches("media/lua/shared/TimedActions/ISWashClothing.lua", 4034905648, nil, true) then return refused("source:ISWashClothing.lua") end
+    if not matches("media/lua/shared/TimedActions/ISWashClothing.lua", 2927023541, nil, true) then return refused("source:ISWashClothing.lua") end
     if not matches("media/lua/shared/TimedActions/WMI_PatchWashClothing.lua", 2935848012, "WashFix", true) then return refused("source:WMI_PatchWashClothing.lua") end
     require "TimedActions/ISWashClothing"
     require "TimedActions/WMI_PatchWashClothing"

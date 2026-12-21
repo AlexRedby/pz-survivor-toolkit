@@ -198,11 +198,23 @@ function F.verify(s)
  if not r.tailRead then return nil,'independent washing reader incomplete'end
  s.verified=true;s.verifiedReceipt=r;return r
 end
+function F.checkSources(case,evidence)
+ evidence.p4Absent=not getActivatedMods():contains('P4TidyUpMeister')
+ assert(evidence.p4Absent,'washing requires P4 absent')
+ if not bodyCase(case)then
+  local bound,reason=require('PZSurvivorToolkit/WashWaterRule').matchesComplete(ISWashClothing.complete)
+  assert(bound,'reviewed water rule cleanup is not installed: '..tostring(reason))
+  evidence.waterRuleVerified=true
+ end
+end
 local basePrepare,baseResolve,baseVerify=F.prepare,F.resolve,F.verify
 function F.prepare(player,case,previous)
- if not mixedCase(case)then return basePrepare(player,case,previous)end
+ if not mixedCase(case)then
+  local s=basePrepare(player,case,previous)
+  F.checkSources(case,s.ids)
+  return s
+ end
  if previous then cleanup(previous)end
- if bandageCase(case)then local bound,reason=require('PZSurvivorToolkit/WashWaterRule').matchesComplete(ISWashClothing.complete);assert(bound,'reviewed bandage water rule cleanup is not installed: '..tostring(reason))end
  local s=basePrepare(player,bandageCase(case)and 'borrowed-single-soap'or 'borrowed-batch');local clothing=s.ids
  if bandageCase(case)then clothing.bandage=bandageFixture().seed(s)end
  local token=case..':'..player:getUsername()..':'..getTimestampMs();s.sink:getModData().QueueWashingOwner=token;clothing.sink.ownerToken=token
@@ -211,6 +223,7 @@ function F.prepare(player,case,previous)
  local water,soap=s.ids.requiredWater,s.ids.requiredSoap;for _,item in ipairs(s.ids.garments)do water=water+item.requiredWater;soap=soap+item.requiredSoap end
  if s.ids.bandage then water=water+s.ids.bandage.waterOverride end
  assert(s.sink:getFluidAmount()>=water and s.ids.soap.uses>=soap,'mixed native aggregate resource budget insufficient')
+ F.checkSources(case,s.ids)
  return s
 end
 function F.resolve(player,ids)

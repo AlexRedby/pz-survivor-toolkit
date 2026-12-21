@@ -24,7 +24,7 @@ def evidence(cancel=False, kind='sp', mode='toolkit', single=False):
     garments = [dict(id=100 + i, kind=kind, blood=7.5, dirt=5, wetness=0, transforming=False,
                      parts=[dict(index=0, blood=.15, dirt=.1), dict(index=1, blood=0, dirt=0)],
                      requiredWater=5, requiredSoap=1) for i, kind in enumerate(washing.GARMENTS[:1 if cancel or single else 2])]
-    prep = dict(case=case, actorId=1, bagId=10, bagType='Base.Bag_ALICEpack_Army', book=20,
+    prep = dict(case=case, p4Absent=True, waterRuleVerified=True, actorId=1, bagId=10, bagType='Base.Bag_ALICEpack_Army', book=20,
                 soap=dict(id=30, kind='Base.Soap2', uses=20), sink=sink, garments=garments,
                 allIds=sorted([10, 20, 30, 999] + [v['id'] for v in garments]))
     actual, records = [], []
@@ -35,7 +35,7 @@ def evidence(cancel=False, kind='sp', mode='toolkit', single=False):
             value.update(blood=0, dirt=0, wetness=95, parts=[dict(v, blood=0, dirt=0) for v in before['parts']])
         actual.append(value)
         boundary = dict(perform=0, complete=0, stop=0)
-        common = dict(id=before['id'], behavior=washing.BEHAVIOR if mode == 'toolkit' else None, sourceProof=mode == 'toolkit', methodsUnchanged=True,
+        common = dict(id=before['id'], postReset=False, behavior=washing.BEHAVIOR if mode == 'toolkit' else None, sourceProof=mode == 'toolkit', methodsUnchanged=True,
                       begin=boundary, finish=boundary)
         records += [dict(copy.deepcopy(common), kind='ISInventoryTransferAction', progress=True, pickup=True, returned=False, transactionDuration=50),
                     dict(copy.deepcopy(common), kind='ISWashClothing', progress=True, inputRoot=True, noSoap=no_soap,
@@ -52,7 +52,7 @@ def evidence(cancel=False, kind='sp', mode='toolkit', single=False):
                    sink=dict(source=sink, amount=15 - (0 if cancel else len(garments) * 5), fluidAmount=15 - (0 if cancel else len(garments) * 5), pureWater=True,
                              moved=True, usesExternalWaterSource=False, canBeWaterPiped=True,inputLocked=True),
                    garments=actual, bookId=20, tailRead=True, allIds=prep['allIds'])
-    row = dict(status='passed', sourceMethodsUnchanged=True, localDeferrals=0, tailProgress=True, tailIndependent=True, lateSourceActions=0,
+    row = dict(status='passed', p4Absent=True, waterRuleVerified=True, sourceMethodsUnchanged=True, localDeferrals=0, tailProgress=True, tailIndependent=True, lateSourceActions=0,
                reset=cancel, originalTailStarted=not cancel, returnsBeforeRead=not cancel, records=records,
                menu=dict(method='WS.WMI_BuildWashMenu+ISContextMenu.onMouseUp', callback='function: native',
                          exactArguments=True, noSoap=no_soap, requested=len(garments), bagWorn=True,inputIds=[v['id'] for v in garments],soapId=30,soapUses=20,
@@ -75,7 +75,7 @@ def body_evidence(case='body-full', kind='sp', mode='toolkit'):
                 ownerToken=case + ':client1:1', amount=1 if case == 'body-water-limited' else 15, capacity=15,
                 moved=True, usesExternalWaterSource=False, canBeWaterPiped=True, inputLocked=True)
     parts = [dict(index=i, blood=.1490196 if i == 0 else 0, dirt=.0980392 if i < 2 else 0) for i in range(18)]
-    prep = dict(case=case, actorId=0, sink=sink, soap=dict(id=30, kind='Base.Soap2', uses=20),
+    prep = dict(case=case, p4Absent=True, actorId=0, sink=sink, soap=dict(id=30, kind='Base.Soap2', uses=20),
                 weather=dict(precipitation=0,rain=0,snow=0,rainAlwaysClean=False),
                 makeup=dict(id=40, kind='Base.MakeUp_Crow', slot='base:makeup_eyes'), body=dict(parts=parts, makeupIds=[40]),
                 book=20, requiredWater=2, requiredSoap=1, expectedDuration=70 if case == 'body-water-limited' else 140, allIds=[20, 30, 40, 999])
@@ -89,7 +89,7 @@ def body_evidence(case='body-full', kind='sp', mode='toolkit'):
                              usesExternalWaterSource=False, canBeWaterPiped=True, inputLocked=True))
     phases = dict(perform=int(not cancel), complete=int(not cancel and kind == 'sp'), stop=0)
     soap_list = dict(shape='java-list', count=1, ownOnly=True, items=[prep['soap']])
-    row = dict(status='passed', sourceMethodsUnchanged=True, nativeSourceVerified=True, localDeferrals=0, tailProgress=True,
+    row = dict(status='passed', p4Absent=True, sourceMethodsUnchanged=True, nativeSourceVerified=True, localDeferrals=0, tailProgress=True,
                tailIndependent=True, originalTailStarted=not cancel, reset=cancel, lateSourceActions=0, lateObservedMs=3500 if cancel else 0,
                menu=dict(method='WS.WMI_BuildWashMenu+ISContextMenu.onMouseUp', choice='yourself', exactArguments=True,
                          actorMatches=True, sinkMatches=True, closeContextMatches=True, soapList=soap_list, callback='closure native'),
@@ -110,7 +110,7 @@ def mixed_evidence(case='mixed-all', kind='sp', mode='toolkit'):
     p.update(case=case,weather=bp['weather'],makeup=bp['makeup'],body=bp['body'],requiredWater=2,requiredSoap=1,expectedDuration=140)
     p['sink']['ownerToken']=case+':client1:1';p['allIds']=sorted(p['allIds']+[40])
     body['records'][0]['actorId']=p['actorId'];body['originalTailStarted']=not reset
-    row.update(mixed=True,reset=reset,originalTailStarted=not reset,bodyEvidence=body,ownedCleanupActions=0,creationOverflow=False)
+    row.update(mixed=True,reset=reset,originalTailStarted=not reset,bodyEvidence=body)
     row['menu'].update(choice='mixed-all',noSoap=False,washYourself=True,cleanBandages=False)
     row['menu']['soapList']['shape']='java-list'
     for value in row['records']:
@@ -188,6 +188,18 @@ class WashingTests(unittest.TestCase):
                 self.assertFalse(washing.sealed_wash_action(selection, dict(record, **{field: value})))
         self.assertFalse(washing.sealed_wash_action({}, record))
 
+    def test_bandage_menu_uses_the_mixed_path_without_p4(self):
+        selection, row, prep, receipt = bandage_evidence(kind='mp')
+        selection['options']['washing_without_p4'] = True
+        washing.validate(selection)
+        self.assertEqual([], washing.check_case(selection, row, prep, receipt))
+        with self.assertRaises(ValueError):
+            washing.validate(dict(selection, mods=selection['mods'] + ['P4TidyUpMeister']))
+        washing.validate(dict(selection, cases=['body-full']))
+        for value in (False, 1, None):
+            with self.assertRaises(ValueError):
+                washing.validate(dict(selection, options=dict(mp_host=True, washing_without_p4=value)))
+
     def test_native_bandage_all_exact_new_id_and_reset_sp_host_on_off(self):
         for case in washing.BANDAGE_CASES:
             for kind in ('sp','mp'):
@@ -234,10 +246,8 @@ class WashingTests(unittest.TestCase):
             with self.subTest(kind=kind),tempfile.TemporaryDirectory()as tmp:
                 root=Path(tmp);cases=list(washing.BANDAGE_CASES);context=dict(suite='washing',kind=kind,mode='toolkit',actor='client1')
                 rows=[dict(event='setup',cases=cases,expected=2,queueEnabled=True,nativeDurations=True)];raw=[]
-                proof=dict(self.sealed_replay(root),verified=True)if kind=='mp'else None
                 for case in cases:
                     _,row,p,r=bandage_evidence(case,kind)
-                    if proof:row['replayProof']=copy.deepcopy(proof)
                     rows.append(dict(row,event='case',id=case));raw.extend([('PREPARED',p),('VERIFIED',r)])
                 rows.append(dict(event='complete',cases=cases,expected=2,performed=2,failed=0,skipped=0))
                 text='\n'.join('[QUEUE_CHECK] '+json.dumps(dict(v,**context))for v in rows)+'\n[WASHING_TEST] COMPLETE\n'
@@ -412,12 +422,9 @@ print('actual body selector passed')
                 root=Path(tmp); cases=list(washing.CLOTHING_CASES+washing.BODY_CASES)
                 context=dict(suite='washing',kind=kind,mode='toolkit',actor='client1')
                 rows=[dict(event='setup',cases=cases,expected=6,queueEnabled=True,nativeDurations=True)]; raw=[]
-                proof=self.sealed_replay(root) if kind=='mp' else None
-                if proof: proof=dict(proof,verified=True)
                 for case in cases:
                     d=body_evidence(case,kind) if case in washing.BODY_CASES else evidence(case=='cancel-after-pickup',kind,single=case=='borrowed-single-soap')
                     _,row,prep,receipt=d
-                    if proof and case in washing.CLOTHING_CASES: row['replayProof']=copy.deepcopy(proof)
                     rows.append(dict(row,event='case',id=case));raw += [('PREPARED',prep),('VERIFIED',receipt)]
                 rows.append(dict(event='complete',cases=cases,expected=6,performed=6,failed=0,skipped=0))
                 text='\n'.join('[QUEUE_CHECK] '+json.dumps(dict(v,**context))for v in rows)+'\n[WASHING_TEST] COMPLETE\n'
@@ -599,10 +606,8 @@ assert(B.resolve(player,meta,F));assert(#logged==5,'repeated ready diagnostics')
                 root=Path(tmp);cases=['borrowed-single-soap',*washing.MIXED_CASES]
                 context=dict(suite='washing',kind=kind,mode='toolkit',actor='client1')
                 rows=[dict(event='setup',cases=cases,expected=3,queueEnabled=True,nativeDurations=True)];raw=[]
-                proof=dict(self.sealed_replay(root),verified=True)if kind=='mp'else None
                 for case in cases:
                     _,row,p,r=mixed_evidence(case,kind)if case in washing.MIXED_CASES else evidence(False,kind,single=True)
-                    if proof:row['replayProof']=copy.deepcopy(proof)
                     rows.append(dict(row,event='case',id=case));raw.extend([('PREPARED',p),('VERIFIED',r)])
                 rows.append(dict(event='complete',cases=cases,expected=3,performed=3,failed=0,skipped=0))
                 text='\n'.join('[QUEUE_CHECK] '+json.dumps(dict(v,**context))for v in rows)+'\n[WASHING_TEST] COMPLETE\n'
@@ -612,7 +617,7 @@ assert(B.resolve(player,meta,F));assert(#logged==5,'repeated ready diagnostics')
                 selection=dict(mixed_evidence(kind=kind)[0],cases=cases)
                 self.assertEqual([],washing.verify(root,selection,{})['issues'])
 
-    def test_mixed_reset_endpoint_requires_paid_pickup_or_proven_p4_return(self):
+    def test_mixed_reset_preserves_the_paid_endpoint_in_both_directions(self):
         d=mixed_evidence('mixed-reset-after-body');row,p,r=d[1:]
         r['garments'][0].update(rootCount=1,sourceCount=0);self.sync(d)
         self.assertTrue(washing.check_case(*d),'unpaid root retention was accepted')
@@ -689,15 +694,6 @@ local state=fixture(false);state.verifiedReceipt=nil;assert(not pcall(M.cleanup,
         result=subprocess.run([shutil.which('luajit'),'-',str(ROOT/'tests/native_queue/washing/shared/QueueWashingBandageFixture.lua')],input=script,text=True,capture_output=True)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
-    def sealed_replay(self, root, source=None):
-        if source is None:
-            source = (ROOT / 'PZSurvivorToolkit/42' / washing.REPLAY_PATH).read_text()
-        for role in ('client1', 'server'):
-            target = root / role / 'mods/PZSurvivorToolkit/42' / washing.REPLAY_PATH
-            target.parent.mkdir(parents=True, exist_ok=True);target.write_text(source)
-        (root / 'runtime.json').write_text(json.dumps({'game_version': [42, 21]}))
-        return washing.replay_source(root / 'client1', (42, 21))
-
     def sync(self, data):
         _, row, _, receipt = data
         row.update({k: copy.deepcopy(v) for k, v in receipt.items() if k != 'case'})
@@ -737,49 +733,17 @@ local state=fixture(false);state.verifiedReceipt=nil;assert(not pcall(M.cleanup,
         definition = washing.definitions()['washing']
         self.assertEqual(1, definition['clients'])
         self.assertEqual(washing.CASES, [v['id'] for v in definition['cases']])
-        selection = evidence()[0];runtime = {}
-        with patch.object(washing.craft, 'stage_common') as common:
-            washing.stage(ROOT, None, None, None, selection, {}, runtime)
-            common.assert_called_once_with(ROOT, None, None, None, selection, {}, runtime)
+        for kind in ('mp', 'sp'):
+            selection = evidence(kind=kind)[0]
+            with patch.object(washing.craft, 'stage_common') as common:
+                washing.stage(ROOT, None, None, None, selection, {}, {})
+                common.assert_called_once_with(ROOT, None, None, None, selection, {}, {})
         self.assertTrue(all(p.is_file() for p in washing.sources(ROOT, selection)))
         for change in ({'clients': 2}, {'clients': True}, {'languages': ['EN', 'RU']}, {'actor': 'client2'},
                        {'cases': list(reversed(washing.CASES))}, {'options': {'world_template': '/tmp/save'}},
                        {'mods': list(washing.craft.MODS)}, {'kind': 'mp', 'options': {}}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 washing.validate(dict(selection, **change))
-
-    def test_mp_replay_metadata_pins_reviewed_body_but_derives_line_from_sealed_source(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp);proof = self.sealed_replay(root)
-            selection = evidence(kind='mp')[0]
-            runtime = {'game_version': [42, 21], 'roles': {name: {'cache': str(root / name)} for name in ('client1', 'server')}}
-            with patch.object(washing.craft, 'stage_common'):
-                washing.stage(ROOT, root, None, None, selection, {}, runtime)
-            helper = root / 'client1/mods/ActionQueueTest/42/media/lua/shared/QueueWashingReplayProof.lua'
-            self.assertEqual(helper.read_text(), (root / 'server/mods/ActionQueueTest/42/media/lua/shared/QueueWashingReplayProof.lua').read_text())
-            self.assertIn('replayLine=' + str(proof['replayLine']), helper.read_text())
-            self.assertEqual(washing.REPLAY_BODY_SHA256, proof['helperSha256'])
-            source = (ROOT / 'PZSurvivorToolkit/42' / washing.REPLAY_PATH).read_text()
-            shifted = self.sealed_replay(root, '-- unrelated insertion above helper\n' + source)
-            self.assertEqual(proof['replayLine'] + 1, shifted['replayLine'])
-            self.assertNotEqual(proof['checksum'], shifted['checksum'])
-            self.assertEqual(proof['helperSha256'], shifted['helperSha256'])
-            for body in (source.replace('local planned, transfers, incoming = {}, {}, {}', 'local planned, transfers, incoming = {}, {}, {} -- changed body'),
-                         source + '\n    for _, action in ipairs(planned) do add(action) end\n'):
-                with self.assertRaises(ValueError): self.sealed_replay(root, body)
-            # SP neither derives nor requires replay metadata.
-            with patch.object(washing.craft, 'stage_common'), patch.object(washing, 'replay_source', side_effect=AssertionError('SP proof evaluated')):
-                washing.stage(ROOT, root, None, None, evidence()[0], {}, {})
-
-    @unittest.skipUnless(shutil.which('luajit'), 'LuaJIT is required for native source checksum parity')
-    def test_mp_generated_checksum_matches_actual_native_sourceproof(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp);proof = self.sealed_replay(root)
-            source = root / 'client1/mods/PZSurvivorToolkit/42' / washing.REPLAY_PATH
-            script = "local P=assert(loadfile(arg[1]))();local f=assert(io.open(arg[2],'rb'));print(P.checksum({readLine=function()local s=f:read('*l');return s and s:gsub('\\r$','')end},true));f:close()"
-            result = subprocess.run([shutil.which('luajit'), '-', str(ROOT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua'), str(source)], input=script, text=True, capture_output=True)
-            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-            self.assertEqual(proof['checksum'], int(result.stdout.strip()))
 
     def test_menu_family_progress_and_shared_migration_cannot_be_claimed_by_queue_idle(self):
         for change in ('menu', 'aggregate', 'bag', 'methods', 'family', 'proof', 'progress', 'root',
@@ -851,26 +815,26 @@ local state=fixture(false);state.verifiedReceipt=nil;assert(not pcall(M.cleanup,
                         self.assertTrue(washing.check_case(*bad))
 
     @unittest.skipUnless(shutil.which('luajit'), 'LuaJIT is required for actual observer delegation check')
-    def test_actual_reset_observer_preserves_queue_add_and_records_only_native_creation_provenance(self):
+    def test_actual_reset_observer_rejects_late_actions_and_preserves_native_results(self):
         script = r'''
 package.preload.QueuePreflight=function()return {onGameStart=function(events,fn)events.OnGameStart.Add(fn)end,onTick=function(events,fn)events.OnTick.Add(fn)end}end
 
 for _,name in ipairs({'PZSurvivorToolkit/ActionQueuePanel','TimedActions/ISReadABook','ISUI/WMI_WashingSubmenus'})do package.loaded[name]={}end
 local testKind=arg[3]or 'sp'
 package.loaded.QueueTestSelection={mode='toolkit',kind=testKind,cases={'cancel-after-pickup'}}
-local replay={mod='PZSurvivorToolkit',path='media/lua/client/PZSurvivorToolkit/ActionQueueCompat.lua',checksum=123,
- replayLine=1100,frameSuffix='/mods/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCompat.lua',verified=true}
-if testKind=='mp'then
- package.loaded.QueueWashingReplayProof=replay
- package.loaded['PZSurvivorToolkit/SourceProof']={matches=function()error('dispatch is not exercised by this creation observer test')end}
-end
 package.loaded.QueueHealthEvents=assert(loadfile(arg[2]))();package.loaded.QueueWashingFixture={}
-Events={};for _,name in ipairs({'OnServerCommand','OnGameStart','OnPlayerUpdate','OnTick'})do Events[name]={Add=function()end}end
+local tick
+Events={};for _,name in ipairs({'OnServerCommand','OnGameStart','OnPlayerUpdate','OnTick'})do
+ local event=name;Events[name]={Add=function(fn)if event=='OnTick'then tick=fn end end}
+end
 local ctor=function()end;ISInventoryTransferAction={new=ctor}
-local observed;ISTimedActionQueue={add=function(action,a,b)observed={action,a,b};return 'original-result',42 end}
-local queue={toolkitOperationGeneration=6};ISTimedActionQueue.getTimedActionQueue=function()return queue end
-PZSurvivorToolkit={ActionQueueLifecycle={registerObserver=function()return true end},ActionQueueOperations={deferCompletion=function()end},
- ActionQueueCompat={isInstalled=function(id)return id=='P4TidyUpMeister'end}}
+local observed;local queue={queue={}}
+ISTimedActionQueue={
+ getTimedActionQueue=function()return queue end,
+ add=function(action,a,b)observed={action,a,b};return queue,nil,42 end,
+ addAfter=function(previous,action)if previous then return queue,action end end,
+ addToQueue=function(q,action)assert(q==queue);return 'direct' end}
+PZSurvivorToolkit={ActionQueueLifecycle={registerObserver=function()return true end},ActionQueueOperations={deferCompletion=function()end}}
 assert(loadfile(arg[1]))()
 local function set(fn,wanted,value)
  for i=1,100 do local name,found=debug.getupvalue(fn,i);if not name then break end
@@ -878,57 +842,45 @@ local function set(fn,wanted,value)
  end;error('missing fixture upvalue '..wanted)
 end
 local actor={};function getPlayer()return actor end;function getTimestampMs()return 12345 end
-local bag={getID=function()return 10 end,getFullType=function()return 'Base.Bag_ALICEpack_Army'end}
-local root={contains=function()return true end};local source={getContainingItem=function()return bag end}
-local item={getID=function()return 100 end,getFullType=function()return 'Base.Tshirt_DefaultTEXTURE_TINT'end,getContainer=function()return root end}
-local run={resetting=true,allowed={[100]=true},creations={},creationCount=0,creationOverflow=false}
-if testKind=='mp'then run.replayProof=replay end
-set(ISTimedActionQueue.add,'run',run);set(set(ISTimedActionQueue.add,'creationTrace'),'state',{root=root,source=source})
-local frames={{file='client/P4TidyUpMeister.lua',line=895},{file='client/P4TidyUpMeister.lua',line=839},{file='client/ZZWashing.lua',line=42}}
-function getCurrentCoroutine()return 'native-coroutine'end
-function getCallframeTop(c)assert(c=='native-coroutine');return #frames end
-function getCoroutineCallframeStack(c,i)assert(c=='native-coroutine');return frames[i+1]end
-function getFilenameOfCallframe(f)return f.file end;function getLineNumber(f)return f.line end
-local action={Type='ISInventoryTransferAction',item=item,character=actor,srcContainer=root,destContainer=source}
-local a,b=ISTimedActionQueue.add(action,'unchanged',77)
-assert(a=='original-result'and b==42 and observed[1]==action and observed[2]=='unchanged'and observed[3]==77)
-assert(ISInventoryTransferAction.new==ctor,'observer changed native constructor')
-local trace=assert(run.creations[action]);assert(trace.p4RestoreSite and trace.stackAvailable and trace.p4SourceVerified)
-assert(trace.itemId==100 and trace.actorMatches and trace.fromRoot and trace.toDeclaredBag and trace.rootPresent)
-assert(trace.destinationBagId==10 and trace.noCallbacks and trace.onComplete=='nil'and trace.generation==6 and trace.at==12345)
-for _,bad in ipairs({
- {{file='client/P4TidyUpMeister.lua',line=915}},
- {{file='client/P4TidyUpMeister.lua',line=839}},
- {{file='other/P4TidyUpMeister.lua',line=895},{file='client/P4TidyUpMeister.lua',line=839}},
- {{file='client/P4TidyUpMeister.lua',line=839},{file='client/P4TidyUpMeister.lua',line=895}}
-})do
- frames=bad;local other={Type='ISInventoryTransferAction',item=item,character=actor,srcContainer=root,destContainer=source}
- ISTimedActionQueue.add(other);assert(not run.creations[other].p4RestoreSite,'observer accepted another site/caller')
-end
-frames={{file='client/ISUI/WMI_WashingSubmenus.lua',line=341}}
-local child={Type='ISInventoryTransferAction',item=item,character=actor,srcContainer=root,destContainer=source,onCompleteFunc=function()end}
-ISTimedActionQueue.add(child);assert(not run.creations[child].p4RestoreSite and not run.creations[child].noCallbacks)
-assert(run.creationCount==6 and not run.creationOverflow)
-if testKind=='mp'then
- frames={{file='/sealed/client1'..replay.frameSuffix,line=replay.replayLine}}
- local function observeReplay()
-  local a={Type='ISInventoryTransferAction',item=item,character=actor,srcContainer=root,destContainer=source}
-  ISTimedActionQueue.add(a);return assert(run.creations[a])
- end
- local recorded=observeReplay();assert(recorded.compatReplaySite and not recorded.p4RestoreSite and recorded.replayProof==replay)
- frames[1].line=replay.replayLine-1;assert(not observeReplay().compatReplaySite)
- frames[1].line=replay.replayLine;frames[1].file='/unowned/ActionQueueCompat.lua';assert(not observeReplay().compatReplaySite)
- frames[1].file='/sealed/client1'..replay.frameSuffix;replay.verified=false;assert(not observeReplay().compatReplaySite)
- assert(run.creationCount==10 and not run.creationOverflow)
-end
-print('actual native reset creation observer preserves delegation and provenance')
+local run={resetting=true,lateSourceActions=0}
+set(set(ISTimedActionQueue.addToQueue,'admitted'),'run',run)
+local late={Type='ISInventoryTransferAction',item={getID=function()return 987 end},character=actor}
+local a,b,c=ISTimedActionQueue.add(late,'unchanged',77)
+assert(a==queue and b==nil and c==42 and observed[1]==late and observed[2]=='unchanged'and observed[3]==77)
+assert(run.lateSourceActions==1 and ISInventoryTransferAction.new==ctor)
+run.resetting=false;run.reset=true
+ISTimedActionQueue.add({Type='other',character={}})
+assert(ISTimedActionQueue.addAfter(nil,late)==nil and run.lateSourceActions==1)
+local fresh={Type='ISReadABook',character=actor}
+run.admittingReader=fresh
+ISTimedActionQueue.add(fresh)
+run.admittingReader=nil;run.freshTail=fresh
+assert(run.lateSourceActions==1)
+local q,actual=ISTimedActionQueue.addAfter(fresh,late)
+assert(q==queue and actual==late and run.lateSourceActions==2)
+assert(ISTimedActionQueue.addToQueue(queue,{character=actor})=='direct' and run.lateSourceActions==3)
+ISTimedActionQueue.add(fresh)
+ISTimedActionQueue.add({Type='ISReadABook',character=actor})
+assert(run.lateSourceActions==5)
+-- A direct table insertion can also revive a removed action after the
+-- washing loop has gone idle, while the client awaits its server receipt.
+set(tick,'started',true);set(tick,'phase','receipt')
+function isIngameState()return true end
+function isClient()return testKind=='mp'end
+function actor:isDead()return false end
+function actor:getSquare()return {}end
+function actor:getOnlineID()return 1 end
+run.lateSourceActions=0
+queue.queue={fresh};tick();assert(run.lateSourceActions==0)
+queue.queue={fresh,late};tick();assert(run.lateSourceActions==1)
+print('actual reset observer preserves delegation and rejects late work')
 '''
         for kind in ('sp', 'mp'):
             result = subprocess.run([shutil.which('luajit'), '-', str(ROOT / 'tests/native_queue/washing/client/ZZWashing.lua'),
                                      str(ROOT / 'tests/native_queue/health/shared/QueueHealthEvents.lua'), kind],
                                     input=script, text=True, capture_output=True)
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-            self.assertIn('actual native reset creation observer preserves delegation and provenance', result.stdout)
+            self.assertIn('actual reset observer preserves delegation and rejects late work', result.stdout)
 
     @unittest.skipUnless(shutil.which('luajit'), 'LuaJIT is required for actual menu selection check')
     def test_actual_selector_preserves_aggregate_no_soap_and_selects_individual_soap(self):
@@ -989,7 +941,7 @@ print('actual native menu shape/flag selection passed')
         for mode in ('native', 'toolkit'):
             d = evidence(kind='mp', mode=mode)
             boundary = dict(perform=int(mode == 'toolkit'), complete=0, stop=0)
-            wait = dict(kind='WMI_WaitForInvUpdate', id=100, duration=1, progress=False,
+            wait = dict(kind='WMI_WaitForInvUpdate', id=100, duration=1, progress=False, postReset=False,
                         behavior=washing.BEHAVIOR if mode == 'toolkit' else None, sourceProof=mode == 'toolkit', methodsUnchanged=True,
                         begin=boundary, finish=copy.deepcopy(boundary))
             d[1]['records'].insert(1, wait);d[1]['waitsObserved'] = 1
@@ -1022,19 +974,6 @@ print('actual native menu shape/flag selection passed')
                 self.sync(d)
                 self.assertTrue(washing.check_case(*d))
 
-    def restored(self, mode='native', kind='sp', behavior='native.ISInventoryTransferAction'):
-        d = evidence(True, kind=kind, mode=mode);row, prep, receipt = d[1:]
-        restore = dict(copy.deepcopy(row['records'][2]), postReset=True, ownedRestore=True, progress=True,
-                       behavior=behavior, sourceProof=True,transactionDuration=50)
-        restore['creation'] = dict(itemId=prep['garments'][0]['id'],itemKind=prep['garments'][0]['kind'],actorMatches=True,
-            fromRoot=True,toDeclaredBag=True,destinationBagId=prep['bagId'],destinationBagType=prep['bagType'],
-            rootPresent=True,noCallbacks=True,p4SourceVerified=True,p4RestoreSite=True,stackAvailable=True,
-            onStart='nil',onComplete='nil',onCancel='nil',generation=2,at=1234,
-            frames=[dict(file='client/P4TidyUpMeister.lua',line=839),dict(file='client/P4TidyUpMeister.lua',line=895)])
-        row['records'].append(restore);row['ownedCleanupActions']=1
-        receipt['garments'][0].update(rootCount=0,sourceCount=1);self.sync(d)
-        return d
-
     def test_queue_off_preserves_unowned_native_execution_and_cannot_claim_shared_ownership(self):
         d = evidence(mode='native')
         self.assertEqual([], washing.check_case(*d))
@@ -1048,66 +987,36 @@ print('actual native menu shape/flag selection passed')
         d=evidence(mode='toolkit');d[1]['records'][1].update(behavior=None,sourceProof=False)
         self.assertTrue(washing.check_case(*d),'enabled primary family proof must stay strict')
 
-    def test_only_proven_native_p4_restore_can_change_the_post_reset_endpoint(self):
-        for mode in ('native','toolkit'):
-            for kind in ('sp','mp'):
-                for behavior in (('native.ISInventoryTransferAction','compat.tidy-transfers') if mode=='toolkit' else ('native.ISInventoryTransferAction',)):
-                    with self.subTest(mode=mode,kind=kind,behavior=behavior):
-                        d=self.restored(mode,kind,behavior)
-                        self.assertEqual([],washing.check_case(*d))
-        self.assertTrue(washing.check_case(*self.restored(behavior='compat.tidy-transfers')),
-                        'disabled queue cannot claim compat cleanup ownership')
-        for change in ('unproven','wmi','wrong-site','legacy-site','missing-caller','different-file','reordered','wrong-file','wrong-bag','wrong-item','foreign-actor',
-                       'callback','unknown-behavior','unpaid','duplicate','old-return','late-wash','late-wait','shared-claim','still-root'):
-            with self.subTest(change=change):
-                d=self.restored();r=d[1]['records'][-1];trace=r['creation']
-                if change=='unproven': r.pop('creation')
-                elif change=='wmi': trace['frames']=[dict(file='ISUI/WMI_WashingSubmenus.lua',line=341)]
-                elif change=='wrong-site': trace['frames'][0]['line']=473
-                elif change=='legacy-site': trace['frames']=[dict(file='client/P4TidyUpMeister.lua',line=915)]
-                elif change=='missing-caller': trace['frames']=trace['frames'][:1]
-                elif change=='different-file': trace['frames'][1]['file']='other/P4TidyUpMeister.lua'
-                elif change=='reordered': trace['frames'].reverse()
-                elif change=='wrong-file': trace['frames'][0]['file']='NotP4TidyUpMeister.lua'
-                elif change=='wrong-bag': trace['destinationBagId']+=1
-                elif change=='wrong-item': trace['itemId']+=1
-                elif change=='foreign-actor': trace['actorMatches']=False
-                elif change=='callback': trace.update(noCallbacks=False,onComplete='function: foreign')
-                elif change=='unknown-behavior': r['behavior']='compat.selected-chains'
-                elif change=='unpaid': r['progress']=False
-                elif change=='duplicate': d[1]['records'].append(copy.deepcopy(r));d[1]['ownedCleanupActions']=2
-                elif change=='old-return': d[1]['records'][2]['progress']=True
-                elif change in ('late-wash','late-wait'): r['kind']='ISWashClothing' if change=='late-wash' else 'WMI_WaitForInvUpdate'
-                elif change=='shared-claim': r['begin']['perform']=r['finish']['perform']=1
-                else: d[3]['garments'][0].update(rootCount=1,sourceCount=0);self.sync(d)
-                self.assertTrue(washing.check_case(*d))
+    def test_resets_require_explicit_quiet_queue_and_reject_obsolete_cleanup(self):
+        for d in (evidence(True), body_evidence('body-cancel'), mixed_evidence('mixed-reset-after-body'),
+                  bandage_evidence('bandage-reset-after-body')):
+            for field in ('lateSourceActions', 'p4Absent'):
+                bad = copy.deepcopy(d)
+                del bad[1][field]
+                self.assertTrue(washing.check_case(*bad))
+            for field, value in (('lateSourceActions', 1), ('lateSourceActions', False),
+                                 ('ownedCleanupActions', 1), ('replayProof', {'verified': True})):
+                bad = copy.deepcopy(d)
+                bad[1][field] = value
+                self.assertTrue(washing.check_case(*bad))
+            for change in (dict(postReset=True), dict(revivedAfterReset=True), dict(ownedRestore=True)):
+                bad = copy.deepcopy(d)
+                bad[1]['records'][0].update(change)
+                self.assertTrue(washing.check_case(*bad))
 
-    def test_mp_cleanup_requires_exact_live_and_independently_sealed_replay_source(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            proof = self.sealed_replay(Path(tmp))
-            for mode in ('native', 'toolkit'):
-                d = self.restored(mode=mode, kind='mp')
-                trace = d[1]['records'][-1]['creation']
-                d[1]['replayProof'] = dict(proof, verified=True)
-                trace.update(p4RestoreSite=False, compatReplaySite=True, replayProof=dict(proof, verified=True),
-                             frames=[dict(file='/sealed/client1' + proof['frameSuffix'], line=proof['replayLine'])])
-                self.assertEqual([], washing.check_case(*d, proof))
-                for change in ('no-sealed-proof', 'stale-row', 'stale-trace', 'unverified', 'wrong-line', 'wrong-file',
-                               'fallback', 'p4-unverified', 'callback', 'sp', 'primary-family'):
-                    bad = copy.deepcopy(d);r = bad[1]['records'][-1];trace = r['creation'];expected = proof
-                    if change == 'no-sealed-proof': expected = None
-                    elif change == 'stale-row': bad[1]['replayProof']['checksum'] += 1
-                    elif change == 'stale-trace': trace['replayProof']['checksum'] += 1
-                    elif change == 'unverified': trace['replayProof']['verified'] = False
-                    elif change == 'wrong-line': trace['frames'][0]['line'] += 1
-                    elif change == 'wrong-file': trace['frames'][0]['file'] = '/unknown/ActionQueueCompat.lua'
-                    elif change == 'fallback': trace['frames'][0]['line'] -= 65
-                    elif change == 'p4-unverified': trace['p4SourceVerified'] = False
-                    elif change == 'callback': trace['noCallbacks'] = False
-                    elif change == 'sp': bad[0]['kind'] = 'sp'
-                    elif mode == 'toolkit': bad[1]['records'][1].update(behavior=None, sourceProof=False)
-                    else: bad[1]['records'][1].update(behavior=washing.BEHAVIOR, sourceProof=True)
-                    with self.subTest(mode=mode, change=change): self.assertTrue(washing.check_case(*bad, expected))
+    def test_reset_preserves_bandage_location_and_exact_item_ids(self):
+        d = bandage_evidence('bandage-reset-after-body', kind='mp')
+        d[3]['bandage']['input'].update(rootCount=1, sourceCount=0)
+        self.sync(d)
+        self.assertTrue(washing.check_case(*d))
+        d = evidence(True, kind='mp')
+        d[2]['bagId'] = 1220000001
+        d[2]['allIds'] = sorted([d[2]['bagId'] if v == 10 else v for v in d[2]['allIds']])
+        d[3].update(bagId=d[2]['bagId'], allIds=d[2]['allIds'])
+        self.sync(d)
+        self.assertEqual([], washing.check_case(*d))
+        d[1]['actualResources']['bagId'] += 1
+        self.assertTrue(washing.check_case(*d))
 
     def test_malformed_envelopes_fail_without_verifier_crashes(self):
         for index, value in ((1, None), (2, None), (3, [])):
@@ -1124,9 +1033,7 @@ print('actual native menu shape/flag selection passed')
         context = dict(suite='washing', kind=kind, mode=mode, actor='client1')
         rows = [dict(event='setup', cases=washing.CLOTHING_CASES, expected=len(data), queueEnabled=mode == 'toolkit', nativeDurations=True)]
         raw = []
-        replay = dict(self.sealed_replay(root), verified=True) if kind == 'mp' else None
         for _, row, prep, receipt in data:
-            if kind == 'mp': row['replayProof'] = replay
             rows.append(dict(row, event='case', id=prep['case']))
             raw += [('PREPARED', prep), ('VERIFIED', receipt)]
         rows.append(dict(event='complete', cases=washing.CLOTHING_CASES, expected=len(data), performed=len(data), failed=0, skipped=0))
@@ -1143,8 +1050,9 @@ print('actual native menu shape/flag selection passed')
                 for mode in ('toolkit', 'native'):
                     selection = self.logs(root, kind, mode)
                     self.assertEqual([], washing.verify(root, selection, {})['issues'])
-                    for change in ('failure', 'duplicate', 'missing', 'server-echo', 'source-body', 'source-different', 'live-proof'):
-                        if change in ('server-echo', 'source-body', 'source-different', 'live-proof') and kind == 'sp': continue
+                    for change in ('failure', 'duplicate', 'missing', 'server-echo', 'actor-p4', 'authority-p4',
+                                   'actor-binding', 'authority-binding'):
+                        if change == 'server-echo' and kind == 'sp': continue
                         with self.subTest(kind=kind, mode=mode, change=change):
                             self.logs(root, kind, mode)
                             path = root / ('server-launch.log' if kind == 'mp' else 'client1-launch.log')
@@ -1155,14 +1063,13 @@ print('actual native menu shape/flag selection passed')
                             elif change == 'server-echo':
                                 (root / 'client1-launch.log').write_text((root / 'client1-launch.log').read_text() + '\n' + text)
                                 text = ''
-                            elif change in ('source-body', 'source-different'):
-                                source = root / 'server/mods/PZSurvivorToolkit/42' / washing.REPLAY_PATH
-                                original = source.read_text()
-                                source.write_text(original.replace('local planned, transfers, incoming = {}, {}, {}', 'local planned, transfers, incoming = {}, {}, {} -- changed body')
-                                                  if change == 'source-body' else '-- unrelated offset\n' + original)
                             else:
-                                actor = root / 'client1-launch.log'
-                                actor.write_text(actor.read_text().replace('"verified": true', '"verified": false'))
+                                if change.startswith('actor-'):
+                                    path = root / 'client1-launch.log'
+                                key = 'p4Absent' if change.endswith('-p4') else 'waterRuleVerified'
+                                marker = '[QUEUE_CHECK] ' if change.startswith('actor-') else '] PREPARED '
+                                text = '\n'.join(line.replace(f'"{key}": true', f'"{key}": false') if marker in line else line
+                                                 for line in path.read_text().splitlines())
                             path.write_text(text)
                             self.assertTrue(washing.verify(root, selection, {})['issues'])
         self.assertFalse(washing.complete({}, 'server', '[WASHING_TEST] COMPLETE'))

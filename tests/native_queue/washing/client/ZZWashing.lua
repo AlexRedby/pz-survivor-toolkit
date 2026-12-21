@@ -8,16 +8,9 @@ local function bandageCase(name)return name=='bandage-all'or name=='bandage-rese
 local function mixedCase(name)return name=='mixed-all'or name=='mixed-reset-after-body'or bandageCase(name)end
 local JSON=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
-local replayMetadata,replaySourceProof
-local needsReplay=false;for _,name in ipairs(config.cases)do if not bodyCase(name)then needsReplay=true end end
-if config.kind=='mp'and needsReplay then
- replayMetadata=require 'QueueWashingReplayProof'
- replaySourceProof=require 'PZSurvivorToolkit/SourceProof'
-end
 local T=PZSurvivorToolkit
 local suiteEnabled=config.mode=='toolkit'
 local enabled=suiteEnabled
-local p4Free=config.options and config.options.washing_without_p4==true
 local editorOption,editorOriginal
 local phase,step,since,idle='prepare',1,0,0
 local started,done=false,false
@@ -45,66 +38,40 @@ Events.OnServerCommand.Add(function(module,command,value)
  assert(command~='Failed',value.error)
  if command=='Prepared'then ids=value elseif command=='Verified'then authority=value end
 end)
-local function creationTrace(action)
- local item=action.item;local containing=action.destContainer:getContainingItem()
- local r={itemId=item:getID(),itemKind=item:getFullType(),actorMatches=action.character==getPlayer(),fromRoot=action.srcContainer==state.root,toDeclaredBag=action.destContainer==state.source,
-  destinationBagId=containing and containing:getID(),destinationBagType=containing and containing:getFullType(),
-  rootPresent=item:getContainer()==state.root and state.root:contains(item),generation=queue().toolkitOperationGeneration or 0,at=getTimestampMs(),
-  noCallbacks=not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc and not action.onFailFunc and not action.retriggerLastAction,
-  onStart=tostring(action.onStartFunc),onComplete=tostring(action.onCompleteFunc),onCancel=tostring(action.onCancelFunc),
-  p4SourceVerified=T.ActionQueueCompat.isInstalled('P4TidyUpMeister'),frames={},p4RestoreSite=false,stackAvailable=false}
- if getCurrentCoroutine and getCallframeTop and getCoroutineCallframeStack and getFilenameOfCallframe and getLineNumber then
-  r.stackAvailable=true;local coroutine=getCurrentCoroutine();local top=getCallframeTop(coroutine)
-  for i=top-1,math.max(0,top-32),-1 do
-   local frame=getCoroutineCallframeStack(coroutine,i)
-   if frame then
-    local file=getFilenameOfCallframe(frame);local line=getLineNumber(frame)
-    if file then
-     file=tostring(file):gsub('\\','/');r.frames[#r.frames+1]={file=file,line=line}
-    end
-   end
-  end
-  -- Current pinned P4/42.20: add838 reports839; caller895 is the same-item branch.
-  local restoreFile
-  for _,frame in ipairs(r.frames)do
-   if frame.file:match('([^/]+)$')=='P4TidyUpMeister.lua'and frame.line==839 then restoreFile=frame.file
-   elseif restoreFile and frame.file==restoreFile and frame.line==895 then r.p4RestoreSite=true;break end
-  end
-  if config.kind=='mp'then
-   r.replayProof=run.replayProof;r.compatReplaySite=false
-   if r.replayProof and r.replayProof.verified then
-    for _,frame in ipairs(r.frames)do
-     if frame.file:sub(-#r.replayProof.frameSuffix)==r.replayProof.frameSuffix and frame.line==r.replayProof.replayLine then
-      r.compatReplaySite=true;break
-     end
-    end
-   end
-  end
- end
- return r
-end
 local function observeCleanTransfer(action)
  if not run or not run.bandage or action.Type~='ISInventoryTransferAction'or not action.item or action.character~=getPlayer()then return end
  local item=action.item;if item:getFullType()~=ids.bandage.afterType then return end
  for _,known in ipairs(ids.bandage.baselineClean)do if known.id==item:getID()then return end end
  if not run.cleanTransfers[action]then run.cleanTransfers[action]=true;run.newBandageTransfers=run.newBandageTransfers+1 end
 end
-local add=ISTimedActionQueue.add
-ISTimedActionQueue.add=function(action,...)
+-- addAfter and deferred add can insert directly. A rejected add has no
+-- queue result, while addToQueue unconditionally inserts and returns nothing.
+local function admitted(action)
  observeCleanTransfer(action)
- if run and not run.body and(run.reset or run.resetting)and action.Type=='ISInventoryTransferAction'and action.item and run.allowed[action.item:getID()]then
-  if run.creationCount<16 then
-   run.creationCount=run.creationCount+1
-   local ok,value=pcall(creationTrace,action)
-   run.creations[action]=ok and value or {error=tostring(value)}
-  else run.creationOverflow=true end
- end
- return add(action,...)
+ if not run or not (run.resetting or run.reset) or action.character~=getPlayer()then return end
+ if rawequal(action,run.admittingReader)then return end
+ run.lateSourceActions=run.lateSourceActions+1
 end
-local function ownedRestore(trace)
- local site=trace and(trace.p4RestoreSite or config.kind=='mp'and trace.compatReplaySite and trace.replayProof and trace.replayProof.verified)
- return trace and trace.stackAvailable and site and trace.p4SourceVerified and trace.actorMatches and trace.fromRoot and trace.toDeclaredBag
-  and trace.destinationBagId==ids.bagId and trace.destinationBagType==ids.bagType and trace.rootPresent and trace.noCallbacks
+local function afterAdd(action,...)
+ if (...)then admitted(action)end
+ return ...
+end
+local add,addAfter,addToQueue=ISTimedActionQueue.add,ISTimedActionQueue.addAfter,ISTimedActionQueue.addToQueue
+ISTimedActionQueue.add=function(action,...)
+ return afterAdd(action,add(action,...))
+end
+ISTimedActionQueue.addAfter=function(previous,action,...)
+ return afterAdd(action,addAfter(previous,action,...))
+end
+ISTimedActionQueue.addToQueue=function(q,action,...)
+ admitted(action)
+ return addToQueue(q,action,...)
+end
+local function checkResetQueue()
+ if not run or not run.reset or run.lateSourceActions>0 then return end
+ for _,action in ipairs(queue().queue)do
+  if not rawequal(action,run.freshTail)then run.lateSourceActions=run.lateSourceActions+1;return end
+ end
 end
 local function remember(action)
  observeCleanTransfer(action)
@@ -127,10 +94,7 @@ local function remember(action)
  if ids.bandage and not contract then r.reviewedNativeFallback,r.fallbackOrigins,r.fallbackFacts=require('QueueWashingBandage').reviewedFallback(action)end
  local saved={};for _,name in ipairs(methods)do saved[name]=action[name]end
  run.seen[action]={row=r,methods=saved};run.records[#run.records+1]=r
- if r.postReset then
-  r.creation=run.creations[action];r.ownedRestore=action.Type=='ISInventoryTransferAction'and ownedRestore(r.creation)or false
-  if r.ownedRestore then run.ownedCleanupActions=run.ownedCleanupActions+1 else run.lateSourceActions=run.lateSourceActions+1 end
- end
+ if r.postReset then run.lateSourceActions=run.lateSourceActions+1 end
 end
 assert(T.ActionQueueLifecycle.registerObserver('native-washing-fixture',{
  begin=function(action,nativePhase)
@@ -236,7 +200,7 @@ end
 local function readTail(player)
  local tail=ISReadABook:new(player,state.book)
  assert(tail.minutesPerPage==2.0 and tail.maxTime>1 and not player:isTimedActionInstant(),'native reader cost changed')
- ISTimedActionQueue.add(tail);return tail
+ run.admittingReader=tail;ISTimedActionQueue.add(tail);run.admittingReader=nil;return tail
 end
 local function dispatch(player)
  assert(#queue().queue==0 and not player:hasTimedActions(),'washing menu did not start from native idle')
@@ -244,26 +208,21 @@ local function dispatch(player)
  if carts and carts.status then cartsReady,cartsReason=carts.status()end
  if carts and carts.isTransferConstructor then transferConstructor=carts.isTransferConstructor(ISInventoryTransferAction.new)end
  print('[WASHING_TEST] PREFLIGHT '..JSON.encode({case=case(),queueEnabled=T.Settings.actionQueue(),
-  washSourceVerified=T.ActionQueueCompat.isInstalled('WashFix'),p4SourceVerified=T.ActionQueueCompat.isInstalled('P4TidyUpMeister'),
+  washSourceVerified=T.ActionQueueCompat.isInstalled('WashFix'),
   cartsPresent=carts~=nil,cartsReady=cartsReady,cartsReason=cartsReason,transferConstructor=transferConstructor}))
  assert(T.Settings.actionQueue()==enabled and T.ActionQueueCompat.isInstalled('WashFix'),'washing source/setting proof missing')
  assert(player:getClothingItem_Back()==state.bag,'washing bag is not genuinely worn')
- run={seen={},records={},allowed={},creations={},creationCount=0,creationOverflow=false,ownedCleanupActions=0,
+ run={seen={},records={},allowed={},
   localDeferrals=0,lateSourceActions=0,tailProgress=false,returnsBeforeRead=false,
   originalTailStarted=false,reset=false}
- if config.kind=='mp'then
-  run.replayProof={};for k,v in pairs(replayMetadata)do run.replayProof[k]=v end
-  run.replayProof.verified=replaySourceProof.matches(replayMetadata.path,replayMetadata.checksum,replayMetadata.mod,true)
-  assert(run.replayProof.verified,'staged washing MP replay source no longer matches selected Toolkit')
- end
+ F.checkSources(case(),run)
  for _,meta in ipairs(ids.garments)do run.allowed[meta.id]=true end
  if ids.bandage then run.allowed[ids.bandage.id]=true end
  if mixedCase(case())then
   run.mixed=true;run.bandage=ids.bandage~=nil;run.cleanTransfers={};run.newBandageTransfers=0;Body=Body or require 'QueueWashingBody';Mixed=Mixed or require 'QueueWashingMixed'
-  assert(T.ActionQueueCompat.verifySources('WashFix')and (p4Free or T.ActionQueueCompat.verifySources('P4TidyUpMeister')),'mixed selected mod source differs')
+  assert(T.ActionQueueCompat.verifySources('WashFix'),'mixed selected mod source differs')
   assert(require('PZSurvivorToolkit/SourceProof').matches('media/lua/shared/TimedActions/ISWashYourself.lua',1510864116,nil,true),'mixed native body source differs')
-  if run.bandage then assert(require('PZSurvivorToolkit/SourceProof').matches('media/lua/shared/TimedActions/ISWashClothing.lua',4034905648,nil,true),'native transformation source differs')end
-  if run.bandage then local bound,reason=require('PZSurvivorToolkit/WashWaterRule').matchesComplete(ISWashClothing.complete);assert(bound,'client reviewed bandage water rule cleanup is not installed: '..tostring(reason))end
+  if run.bandage then assert(require('PZSurvivorToolkit/SourceProof').matches('media/lua/shared/TimedActions/ISWashClothing.lua',2927023541,nil,true),'native transformation source differs')end
   run.bodyRun=Body.track(player,state,ids,enabled)
  end
  local menu=ISContextMenu.get(player:getPlayerNum(),20,20)
@@ -344,14 +303,15 @@ local function advance()
   editorOption:setValue(editorOriginal)
   print('[WASHING_TEST] COMPLETE');done=true;return
  end
+ run=nil
  previousAuthority=authorityState;previousBag=state.bag
  if previousBag then ISInventoryPaneContextMenu.onUnEquip({previousBag},getPlayer():getPlayerNum())end
  step=step+1;phase=previousBag and 'unequip'or 'prepare';since=getTimestampMs();idle=0
- ids,state,authorityState,authority,run=nil,nil,nil,nil,nil
+ ids,state,authorityState,authority=nil,nil,nil,nil
 end
 local function finish()
  if run.body then
-  local body=Body.finish(run,authority,F);body.editor=T.Settings.actionQueue();body.p4Absent=p4Free
+  local body=Body.finish(run,authority,F);body.editor=T.Settings.actionQueue();body.p4Absent=run.p4Absent
   emit(body);advance();return
  end
  observe();local unchanged=true;local waits=0
@@ -361,11 +321,10 @@ local function finish()
   entry.row.methodsUnchanged=true
   for _,name in ipairs(methods)do if action[name]~=entry.methods[name]then unchanged=false;entry.row.methodsUnchanged=false end end
  end
- local row={event='case',id=case(),status='passed',editor=T.Settings.actionQueue(),p4Absent=p4Free,menu=run.menu,sourceMethodsUnchanged=unchanged,records=run.records,tailIndependent=run.tailIndependent,
+ local row={event='case',id=case(),status='passed',editor=T.Settings.actionQueue(),p4Absent=run.p4Absent,waterRuleVerified=run.waterRuleVerified,menu=run.menu,sourceMethodsUnchanged=unchanged,records=run.records,tailIndependent=run.tailIndependent,
   localDeferrals=run.localDeferrals,tailProgress=run.tailProgress,returnsBeforeRead=run.returnsBeforeRead,
   originalTailStarted=run.originalTailStarted,reset=run.reset,resetProof=run.resetProof,lateSourceActions=run.lateSourceActions,
-  lateObservedMs=run.resetAt and getTimestampMs()-run.resetAt or 0,waitsObserved=waits,ownedCleanupActions=run.ownedCleanupActions,creationOverflow=run.creationOverflow}
- if config.kind=='mp'then row.replayProof=run.replayProof end
+  lateObservedMs=run.resetAt and getTimestampMs()-run.resetAt or 0,waitsObserved=waits}
  if run.mixed then row.bodyEvidence=Body.finish(run.bodyRun,authority,F);row.mixed=true end
  if run.bandage then row.bandageMode=true;row.newBandageTransfers=run.newBandageTransfers end
  row.actualResources=assert(F.verify({player=getPlayer(),root=state.root,sink=state.sink,case=case(),ids=ids}))
@@ -374,7 +333,7 @@ local function finish()
  advance()
 end
 require('QueuePreflight').onGameStart(Events,function()
- if p4Free then assert(not getActivatedMods():contains('P4TidyUpMeister'),'P4 is active in the removal qualification')end
+ assert(not getActivatedMods():contains('P4TidyUpMeister'),'washing requires P4 absent')
  editorOption=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue')
  editorOriginal=editorOption:getValue()
  started=true;since=getTimestampMs();getCore():setOptionPauseOnFocusloss(false)
@@ -389,6 +348,7 @@ require('QueuePreflight').onTick(Events,function()
   assert(getTimestampMs()-since<180000,'washing native deadline: '..phase)
   local player=getPlayer();if not player or player:isDead()or not player:getSquare()then return end
   if config.kind=='mp'and(not isClient()or player:getOnlineID()<0)then return end
+  checkResetQueue()
   if phase=='unequip'then
    if idle<10 or #queue().queue>0 or player:hasTimedActions()then return end
    assert(not player:isEquipped(previousBag));previousBag=nil;phase='prepare';return
@@ -402,7 +362,7 @@ require('QueuePreflight').onTick(Events,function()
    phase='equip';return
   elseif phase=='equip'then
    if idle<10 or #queue().queue>0 or player:hasTimedActions()then return end
-   if bodyCase(case())then Body=Body or require 'QueueWashingBody';run=Body.start(player,state,ids,enabled)else dispatch(player)end
+   if bodyCase(case())then Body=Body or require 'QueueWashingBody';run=Body.start(player,state,ids,enabled);F.checkSources(case(),run)else dispatch(player)end
    phase='running';since=getTimestampMs();idle=0;return
   elseif phase=='running'then
    if run.body then Body.tick(run)else observe();if run.mixed then Body.observe(run.bodyRun);cancelAfterBody(player)else cancelAfterPickup(player)end end

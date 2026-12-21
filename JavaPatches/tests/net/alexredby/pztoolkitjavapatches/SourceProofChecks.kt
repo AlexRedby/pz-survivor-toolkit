@@ -36,12 +36,7 @@ object SourceProofChecks {
             KahluaThread(platform, environment).apply {
                 debugOwnerThread = Thread.currentThread()
             }
-        val matches = JavaFunction { frame, count ->
-            frame.push(QueueLeafTransferFacts.luaMetatableMatches(frame.get(0), if (count > 1) frame.get(1) else null))
-            1
-        }
-        environment.rawset("NativeMetatableMatches", matches)
-        environment.rawset("toolkitLuaMetatableMatches", matches)
+        environment.installMetatableMatches()
         val owner = platform.newTable() as KahluaTableImpl
         val parent = platform.newTable() as KahluaTableImpl
         val replacement = platform.newTable() as KahluaTableImpl

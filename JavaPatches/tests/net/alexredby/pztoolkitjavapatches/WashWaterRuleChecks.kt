@@ -27,6 +27,7 @@ object WashWaterRuleChecks {
         LuaManager.platform = platform
         LuaManager.env = environment
         LuaManager.thread = thread
+        environment.installMetatableMatches()
         environment.rawset("ProjectRoot", root.toString())
         environment.rawset("NativeActionRoot", Path.of("media/lua").toAbsolutePath().toString())
         environment.rawset("NativeWishlistWorkshopRoot", Path.of(workshop).toAbsolutePath().toString())

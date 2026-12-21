@@ -36,7 +36,7 @@ local function setup(options)
     f.native('shared/TimedActions/ISBaseTimedAction.lua')
     f.native('shared/TimedActions/ISWashClothing.lua')
     local nativeComplete = ISWashClothing.complete
-    getGameVersion = function() return '42.21.0' end
+    getGameVersion = function() return '42.23.0' end
     isClient = function() return options.client or false end
     isServer = function() return options.server or false end
     getActivatedMods = function() return {contains = function(_, id) return id == 'WashFix' and not options.inactive end} end
@@ -77,6 +77,9 @@ local function setup(options)
     local actor, effects = f.player, {blood = 0, fields = 0, visuals = 0, hands = 0, water = 0}
     local item = {getItemAfterCleaning = function() end, getBloodLevel = function() return 0 end,
         setBloodLevel = function(_, value) assert(value == 0); effects.blood = effects.blood + 1 end}
+    function item:getContainer()
+        if not options.missing then return actor:getInventory() end
+    end
     function actor:updateHandEquips() effects.hands = effects.hands + 1 end
     function actor:isPrimaryHandItem() return false end
     function actor:isSecondaryHandItem() return false end
@@ -84,11 +87,12 @@ local function setup(options)
     syncVisuals = function() effects.visuals = effects.visuals + 1 end
     Math = {ceil = math.ceil}
     local failure = {}
-    local sink = {useFluid = function(_, amount)
+    local sink = {getFluidAmount = function() return options.available or 4 end}
+    function sink:useFluid(amount)
         effects.water = effects.water + 1; effects.amount = amount
         if options.onWater then options.onWater() end
         if options.fail then error(failure, 0) end
-    end}
+    end
     local action
     if options.nativeConstructor then
         actor.inventory.getSoapList = function() return {size = function() return 0 end} end
@@ -141,13 +145,20 @@ for _, mode in ipairs({{}, {client = true}, {server = true}}) do
         and f.effects.water == 1 and f.effects.amount == 2, 'native effects replayed, skipped or changed')
     assert(f.rule.matchesComplete(f.owner.complete))
 end
-local success = setup()
-assert(success.action:complete() == true and ISWashClothing.GetRequiredWater == success.water and success.effects.water == 1)
+local success = setup({available = 2})
+assert(success.action:complete() == true and ISWashClothing.GetRequiredWater == success.water and success.effects.water == 1 and success.effects.amount == 2)
 local installed, installReason = success.rule.install()
 local unchanged, unchangedReason = success.rule.unchanged()
 assert(installed and unchanged and installReason == 'installed' and unchangedReason == 'installed')
 local owned, ownedReason = success.rule.matchesComplete(function() end)
 assert(not owned and ownedReason == 'completion-not-owned', 'foreign completion diagnostic changed')
+-- 42.23 revalidates in complete, while WMI still owns its temporary rule.
+for _, options in ipairs({{available = 1}, {missing = true, server = true}}) do
+    local denied = setup(options)
+    assert(denied.action:complete() == false and denied.owner.GetRequiredWater == denied.water,
+        'refused completion changed the native result or left the override installed')
+    for _, count in pairs(denied.effects) do assert(count == 0, 'refusal applied a wash effect') end
+end
 local ordinary = setup({override = false})
 assert(ordinary.action:complete() == true and ordinary.effects.amount == 4 and ISWashClothing.GetRequiredWater == ordinary.water,
     'direct native water/completion result changed')

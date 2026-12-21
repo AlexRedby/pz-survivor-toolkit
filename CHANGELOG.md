@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.208
+
+- Restored the WashFix safeguard on Build 42.23. If washing fails, later washes use their own water requirements again.
+
 ### 0.2.207
 
 - Restored the queue controls for keeping a placed tool or moving its active return after crafting with Neat Crafting on Build 42.23.

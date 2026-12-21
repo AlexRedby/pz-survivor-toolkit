@@ -18,12 +18,7 @@ object QueueOwnershipChecks {
         LuaManager.platform = platform
         LuaManager.env = environment
         LuaManager.thread = thread
-        val metatableMatches = JavaFunction { frame, count ->
-            frame.push(QueueLeafTransferFacts.luaMetatableMatches(frame.get(0), if (count > 1) frame.get(1) else null))
-            1
-        }
-        environment.rawset("NativeMetatableMatches", metatableMatches)
-        environment.rawset("toolkitLuaMetatableMatches", metatableMatches)
+        environment.installMetatableMatches()
         environment.rawset("ProjectRoot", root.toString())
         environment.rawset("NativeActionRoot", Path.of("media/lua").toAbsolutePath().toString())
         environment.rawset("NativeWishlistWorkshopRoot", workshop.toAbsolutePath().toString())

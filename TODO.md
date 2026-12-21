@@ -1,10 +1,5 @@
 # Toolkit maintenance plan
 
-## WashFix completion on Build 42.23
-
-- [ ] Reproduce the leaked temporary water rule with the installed WashFix and current native validity checks. Verify exact source ownership, unchanged normal completion, recovery on throw, and rejection without water or inventory mutation.
-- [ ] Recheck the selected washing controls in SP and menu Host, including transformations. Verify both Lua and native Kahlua fixtures before delivery.
-
 ## Java Patches compatibility on Build 42.23
 
 - [ ] Confirm the disabled recipe readers against the installed game. Verify callbacks, read-only behavior, fallback and affected recipe tags before restoring the exact class checks.
