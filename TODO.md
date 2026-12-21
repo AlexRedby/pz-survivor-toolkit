@@ -59,8 +59,6 @@ Collect the outstanding native checks below into one coordinated campaign. Reuse
 
 ## Preparation and fewer-launch execution
 
-- [ ] Qualify preserved wring prefix cases independently before automatic targeted retries can omit them. The adapter retains validated case outcomes and `evidence.completedPrefix`, while the common matrix correctly rejects a failed session as a whole. Bind actual run/cleanup boundaries to sealed execution and unchanged source/selection inputs, audit relevant case failures, then teach retry selection to reuse only accepted case evidence. Never manufacture a successful reduced-selection report from a failed bank.
-
 | Session group | Combine after fixture qualification | Required separate boundaries |
 |---|---|---|
 | SP with the unchanged complete pack | Inventory/storage, torch refill, food/UI and compatible vehicle checks | Natural-age/cooling baselines and timing must not inherit time, lighting, injury or workload changes; isolate performance from video/capture work. |

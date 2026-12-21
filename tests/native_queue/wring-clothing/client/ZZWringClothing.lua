@@ -115,14 +115,16 @@ local function diagnostic(reason,force)
   state=profile.diagnostics.capture(getPlayer(),ids,state,queue(),body,state and state.tailAction,profile.observation),
   control=profile.controlEvidence or false})
 end
-local function fail(e)
+local function fail(e,verdict)
  if done then return end
  done=true
  local reason=tostring(e)
  -- Disposed Java handles may not be safe to inspect during cleanup.
  if phase~='cleanup'then diagnostic(reason,true)end
- print('[QUEUE_TEST] FAIL wring-clothing '..reason)
- emit({event='case',id=config.cases[index],status='failed',phase=phase,reason=reason})
+ -- For a classified verdict the final stage is the sole stop signal.
+ -- A polling runner may see individual lines while this block is still writing.
+ if not verdict then print('[QUEUE_TEST] FAIL wring-clothing '..reason)end
+ emit({event='case',id=config.cases[index],status='failed',phase=phase,reason=reason,verdict=verdict})
  stages:fail(reason)
 end
 local function request(command)
@@ -567,7 +569,12 @@ require('QueuePreflight').onTick(Events,function()
    if not tracks[state.frontAction].progress then return end
    if swapPermission()then phase='running'end
   elseif phase=='swap-front'then
-   assert(queue().current==swapAction,'native Wear/front boundary elapsed before freshness permission');return
+   if queue().current==swapAction then return end
+   local attempt=swapEvidence.attempts[#swapEvidence.attempts]
+   local expired=attempt and attempt.fresh==false and attempt.accepted==false
+    and tracks[state.frontAction].progress and queue().current==groups.target[1]
+   fail('native Wear/front boundary elapsed before freshness permission',expired and 'wear-window-elapsed'or nil)
+   return
   elseif phase=='front'and tracks[state.frontAction].progress then
    if ids.wornPrepared then Witness.freshness('before-producers')end
    local before=JSON.encode(F.snapshot(state))

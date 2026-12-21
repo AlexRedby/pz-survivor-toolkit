@@ -8,6 +8,10 @@ from . import adapters
 PREFIX = '[QUEUE_CASE_STAGE] '
 
 
+class GameplayFailure(RuntimeError):
+    """Well-formed failure of an active gameplay stage."""
+
+
 class CaseStages:
     def __init__(self, runtime, selection):
         fixture = runtime.get('fixture', {}) if isinstance(runtime, dict) else None
@@ -104,7 +108,7 @@ class CaseStages:
                     self.failure(execution, role, self.cases[0], None,
                                  'Missing required case-stage receipts', protocol=True)
         if gameplay_failure:
-            raise RuntimeError(gameplay_failure)
+            raise GameplayFailure(gameplay_failure)
         if final:
             # Failed gameplay may stop before cleanup or before the next case.
             # Completed executions, however, need every declared cleanup receipt.

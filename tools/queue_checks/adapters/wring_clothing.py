@@ -75,7 +75,8 @@ def validate(selection):
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
-    return [*sorted(path for path in (root / 'wring-clothing').rglob('*') if path.suffix in ('.lua', '.java')), *sorted((root / 'startup').rglob('*.lua')),
+    return [Path(__file__).with_name('wring_clothing_retry.py'), Path(project) / 'tests/test_queue_wring_retry.py',
+            *sorted(path for path in (root / 'wring-clothing').rglob('*') if path.suffix in ('.lua', '.java')), *sorted((root / 'startup').rglob('*.lua')),
             root / 'health/shared/QueueHealthEvents.lua', root / 'support/QueueEnergyPlacement.lua', root / 'support/QueueCaseStages.lua',
             *verifier_sources(project, selection)]
 

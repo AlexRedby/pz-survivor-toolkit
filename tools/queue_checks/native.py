@@ -297,7 +297,7 @@ def runtime_lua_sources(runtime, selection, *, fixtures_only=False):
 
 @progress.operation('prepare')
 def prepare(project: Path, output: Path, game: Path, jdk: Path,
-            selection: dict, workshop: list[Path] = (), *, resource_wait=300) -> Path:
+            selection: dict, workshop: list[Path] = (), *, resource_wait=300, retry=None) -> Path:
     """Admit preparation before hashing, copying or compiling any native inputs."""
     output = Path(output).resolve()
     if output.exists():
@@ -307,11 +307,11 @@ def prepare(project: Path, output: Path, game: Path, jdk: Path,
     if resource_check:
         resource_check(selection)
     with admission.preparing(output, selection, wait=resource_wait):
-        return _prepare(project, output, game, jdk, selection, workshop)
+        return _prepare(project, output, game, jdk, selection, workshop, retry=retry)
 
 
 def _prepare(project: Path, output: Path, game: Path, jdk: Path,
-             selection: dict, workshop: list[Path] = ()) -> Path:
+             selection: dict, workshop: list[Path] = (), *, retry=None) -> Path:
     """Return a fresh snapshot directory; never reuse or change an earlier run."""
     project, output, game, jdk = (Path(path).resolve() for path in (project, output, game, jdk))
     launch_java = game / 'jre64/bin/java.exe' if os.name == 'nt' else jdk_binary(jdk, 'java')
@@ -325,6 +325,9 @@ def _prepare(project: Path, output: Path, game: Path, jdk: Path,
         selection = dict(selection, ports=json.loads((Path(selection['options']['seed_run']) / 'selection.json').read_text())['ports'])
     _validate(selection)
     selection = dict(selection, window_size=window_size(selection))
+    if retry is not None:
+        selection = retry.select(selection, output)
+        _validate(selection)
     locations, template, world = _source_inputs(project, game, jdk, selection, workshop)
     version = game_version(game)
     locked = selection.get('options', {}).get('pack_lock')
@@ -607,6 +610,8 @@ def _prepare(project: Path, output: Path, game: Path, jdk: Path,
     membership_issues = report.verify_mod_sources(output, source_manifest)
     if membership_issues:
         raise RuntimeError('Mod sources changed while preparing snapshot: ' + '; '.join(membership_issues))
+    if retry is not None:
+        _json(output / 'retry.json', retry.confirm(runtime, source_manifest, comparison))
     frozen = {path.name: sha256(path) for path in sorted(output.iterdir()) if path.is_file()}
     if sys.platform == 'darwin':
         frozen.update({'native/' + relative: digest for relative, digest in hashes(output / 'native').items()})

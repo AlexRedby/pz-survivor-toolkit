@@ -454,6 +454,9 @@ def main(argv=None):
         command.add_argument("--mode", choices=("toolkit", "native"), default="toolkit")
         command.add_argument('--scenarios', help='Comma-separated common behavior IDs; all requested action/scenario pairs must be implemented')
         command.add_argument('--actions', help='Comma-separated scenario action IDs; omitted selects all mapped actions in the suite')
+        if name == 'run':
+            command.add_argument('--retry-from', type=Path,
+                help='Repeat the full wring-clothing selection in a fresh run, omitting only independently verified cases before a classified Wear failure')
         command.add_argument("--cases", help="Comma-separated case IDs; omitted uses the suite default (all health cases for kind)")
         command.add_argument('--cart-scene', action='append', help='Exact SP cart scene ID for a partial debug capture; repeatable, e.g. male-full-corner')
         command.add_argument("--mods", help="Comma-separated Mod IDs, selected for project INI, or vanilla for startup/native without production mods; omitted uses suite defaults")
@@ -621,9 +624,15 @@ def main(argv=None):
             return 0
         if args.command in ("prepare", "run"):
             args.resources = {key: getattr(args, key) for key in admission.DEFAULTS}
+            retry = None
+            if getattr(args, 'retry_from', None):
+                from queue_checks.adapters.wring_clothing_retry import Retry
+                retry = Retry(args.retry_from, catalog)
             native.prepare(ROOT, args.output, args.game, args.jdk,
                            selection(args, catalog, desktop_mode=args.desktop_mode), args.workshop,
-                           resource_wait=args.resource_wait)
+                           resource_wait=args.resource_wait, retry=retry)
+            if retry:
+                print('Original run remains failed. Retrying ' + ', '.join(retry.remaining), flush=True)
             print("Prepared: " + str(args.output.resolve()), flush=True)
             if args.command == "prepare":
                 return 0

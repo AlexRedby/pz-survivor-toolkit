@@ -13,11 +13,25 @@ from .native import font_preload, mode_mod_options
 from .fixture_errors import FixtureLoadMonitor, check_fixture_loading
 from .preflight import ClientPreflight, check_loading_deadline, fail as setup_failure
 from .world_loading import WorldLoadingProgress
-from .case_stages import CaseStages
+from .case_stages import CaseStages, GameplayFailure
 
 
 LOCK = Path("/tmp/pz-queue-native-launch.lock")
 INHERITED_ENV_EXCLUSIONS = ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'PZ_CART_INVENTORY_EQUIP', 'PZ_CART_TIMELINE', 'PZ_CART_TIME_ALIGNMENT', 'PZ_CART_LEASE_CONTROL', 'PZ_CART_LEASE_LIFETIME', 'PZ_CART_ACTION_ADMISSION', 'PZ_CART_OBSERVER_ASSOCIATION', 'PZ_CART_ACTION_INVALIDATION', 'PZ_CART_SPEED_PARITY')
+
+
+def _live_stages(stages, logs, execution, preflight, processes, guard, window_action):
+    try:
+        stages.check(logs, execution)
+    except GameplayFailure as failure:
+        # A log found after a crash, isolation failure or during final teardown
+        # cannot establish that the gameplay verdict actually stopped the run.
+        if not preflight.pending() and all(process.poll() is None for process in processes.values()):
+            for role in stages.roles:
+                window_action(role, 'check')
+            if guard.poll() is None and all(process.poll() is None for process in processes.values()):
+                execution['gameplay_failure'] = str(failure)
+        raise
 
 
 def _fixture_environment(selection, role, cache, extra_env):
@@ -306,7 +320,7 @@ def run(root, resource_wait=300):
                 current = {role: text(role) for role in adapters.roles(selection)}
                 check_fixture_loading(fixture_monitor, current, execution, 'execution')
                 preflight.check(current, execution, release=False)
-                case_stages.check(current, execution)
+                _live_stages(case_stages, current, execution, preflight, processes, guard, window_action)
                 for role in clients:
                     if processes[role].poll() is None:
                         window_action(role, 'check')
