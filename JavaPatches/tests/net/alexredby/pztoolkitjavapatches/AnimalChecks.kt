@@ -19,6 +19,13 @@ object AnimalChecks {
 
     class Animal : IsoAnimal(null) {
         override fun getAnimalTrailerSize(): Float = 3f
+
+        // Exercise the real network packet and consumption without requiring a world for XP,
+        // stress or friendship. Those effects run in the full Host scenario.
+        override fun feedFromHand(player: IsoPlayer, food: zombie.inventory.InventoryItem) {
+            check(GameClient.client && !GameServer.server)
+            data.eatItem(food, false)
+        }
     }
 
     private class Carrier : IsoPlayer(null) {

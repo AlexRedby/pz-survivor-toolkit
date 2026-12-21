@@ -8,6 +8,7 @@ import zombie.characters.IsoPlayer
 import zombie.characters.animals.IsoAnimal
 import zombie.core.NetTimedAction
 import zombie.entity.components.fluids.Fluid
+import zombie.entity.components.fluids.FluidContainer
 import zombie.inventory.InventoryItem
 import zombie.inventory.types.AnimalInventoryItem
 import zombie.inventory.types.DrainableComboItem
@@ -15,8 +16,8 @@ import zombie.network.GameServer
 import zombie.popman.animal.AnimalInstanceManager
 
 /**
- * AnimalCommand serializes the food after consumption. Replaying a now-empty feed bag or milk
- * bottle cannot recover the effect on the carried animal. Attach the server's actual stats to the
+ * AnimalCommand serializes the food after consumption. An empty supply or a short remainder cannot
+ * reliably reproduce the server's result on the carried animal. Include its actual stats with the
  * owner's existing ordered receipts.
  */
 internal object CarriedMealReceipt {
@@ -70,6 +71,12 @@ internal object CarriedMealReceipt {
         return Meal(holder, animal, food)
     }
 
+    internal fun pureMilk(animal: IsoAnimal, fluid: FluidContainer): Boolean {
+        if (fluid.isPureFluid(Fluid.AnimalMilk)) return true
+        val milk = animal.breed?.milkType
+        return !milk.isNullOrEmpty() && fluid.isPureFluid(Fluid.Get(milk) ?: return false)
+    }
+
     fun snapshot(action: NetTimedAction, owner: IsoPlayer, state: String): KahluaTable? {
         if (!supported || !GameServer.server || action.type != KIND) return null
         val initial =
@@ -86,6 +93,7 @@ internal object CarriedMealReceipt {
         val root = owner.inventory
         val present = root.getItemWithID(food.getID())
         val kind = food.fullType
+        var milk: Double? = null
         when (kind) {
             "Base.AnimalFeedBag" -> {
                 if (food !is DrainableComboItem || !food.isAnimalFeed) return null
@@ -97,17 +105,12 @@ internal object CarriedMealReceipt {
             "Base.FeedingBottle" -> {
                 val fluid = food.fluidContainer ?: return null
                 if (present !== food || food.container !== root) return null
-                if (initial) {
-                    if (fluid.isEmpty) return null
-                    if (!fluid.isPureFluid(Fluid.AnimalMilk)) {
-                        val milk = animal.breed?.milkType
-                        if (
-                            milk.isNullOrEmpty() ||
-                                !fluid.isPureFluid(Fluid.Get(milk) ?: return null)
-                        )
-                            return null
-                    }
-                } else if (!fluid.isEmpty) return null
+                if (fluid.isEmpty) {
+                    if (initial) return null
+                } else {
+                    if (!pureMilk(animal, fluid)) return null
+                    milk = fluid.amount.toDouble()
+                }
             }
             else -> return null
         }
@@ -118,6 +121,7 @@ internal object CarriedMealReceipt {
             rawset("online", online.toDouble())
             rawset("tool", food.getID().toDouble())
             rawset("kind", kind)
+            if (milk != null) rawset("milk", milk)
             rawset("hunger", stats.get(CharacterStat.HUNGER).toDouble())
             rawset("thirst", stats.get(CharacterStat.THIRST).toDouble())
         }

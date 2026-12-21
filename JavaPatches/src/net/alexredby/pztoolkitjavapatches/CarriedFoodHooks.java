@@ -4,9 +4,12 @@ import me.zed_0xff.zombie_buddy.Patch;
 import zombie.characters.IsoPlayer;
 import zombie.characters.animals.IsoAnimal;
 import zombie.core.NetTimedAction;
+import zombie.core.raknet.UdpConnection;
 import zombie.inventory.InventoryItem;
+import zombie.network.packets.character.AnimalCommandPacket;
+import se.krka.kahlua.vm.KahluaTable;
 
-/** Only the last argument to the stock notification can change. */
+/** Only the last argument to the server notification can change. Observe client replay in place. */
 public final class CarriedFoodHooks {
     private CarriedFoodHooks() { }
 
@@ -32,6 +35,21 @@ public final class CarriedFoodHooks {
                 @Patch.Argument(value=2, readOnly=false) InventoryItem food) {
             try { food = CarriedFoodPayload.forPacket(animal, owner, food); }
             catch (Throwable ignored) { /* Preserve the native notification. */ }
+        }
+    }
+
+    @Patch(className="zombie.network.packets.character.AnimalCommandPacket", methodName="processClient", warmUp=true, strictMatch=true)
+    public static class Playback {
+        @Patch.OnEnter
+        public static void enter(@Patch.This AnimalCommandPacket packet, @Patch.Argument(0) UdpConnection connection,
+                @Patch.Local("toolkitMilk") KahluaTable observed) {
+            try { observed = CarriedMilkPlayback.before(packet); }
+            catch (Throwable ignored) { observed = null; }
+        }
+
+        @Patch.OnExit(suppress=Throwable.class)
+        public static void exit(@Patch.Local("toolkitMilk") KahluaTable observed) {
+            if (observed != null) CarriedMilkPlayback.after(observed);
         }
     }
 }

@@ -21,9 +21,11 @@ object FluidColdChecks {
     fun main(args: Array<String>) {
         zombie.ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
         val fluidParser = "zombie.scripting.entity.components.fluids.FluidContainerScript"
+        val animalCommand = "zombie.network.packets.character.AnimalCommandPacket"
         val luaGlobals = "zombie.Lua.LuaManager\$GlobalObject"
         FluidChecks.require(!loaded(fluidParser), "cold check started with fluid parser loaded")
         FluidChecks.require(!loaded(luaGlobals), "cold check started with Lua globals loaded")
+        FluidChecks.require(!loaded(animalCommand), "cold check started with animal command loaded")
         Main.main(emptyArray())
         FluidChecks.require(loaded(fluidParser), "mod entry point did not preload fluid parser")
         // A recursive load while ZombieBuddy transforms other targets can leave the hand-feed
@@ -31,6 +33,10 @@ object FluidColdChecks {
         FluidChecks.require(
             loaded(luaGlobals),
             "mod entry point did not preload hand-feed notification target",
+        )
+        FluidChecks.require(
+            loaded(animalCommand),
+            "mod entry point did not preload hand-feed replay target",
         )
         PatchEngine.applyPatches(
             "net.alexredby.pztoolkitjavapatches",
@@ -59,7 +65,7 @@ object FluidColdChecks {
             logger.setStdErr(System.err)
         }
         println(
-            "FLUID_COLD_CHECKS_PASS (unloaded parser, mod entry point, Lua globals ready before patch registration, actual loader advice, native asset blocks, zero fluid validation errors)",
+            "FLUID_COLD_CHECKS_PASS (unloaded parser, mod entry point, hand-feed notification and replay ready before patch registration, actual loader advice, native asset blocks, zero fluid validation errors)",
         )
     }
 }

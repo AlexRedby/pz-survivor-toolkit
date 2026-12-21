@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.217
+
+- In Host games, a small amount of milk left in a feeding bottle no longer makes a carried animal look thirsty after the server has given it enough to drink.
+
 ### 0.2.216
 
 - The action queue now shows translated names for Build 42.23 actions including climbing ladders, chambering a round and plugging in devices. Quartermaster steps and inserting or ejecting media in a vehicle radio also use translated names.
@@ -2658,6 +2662,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.62
+
+- Report the remaining milk with the original feeding confirmation. Observe the client’s actual sips so Toolkit can apply the server result to the same animal and bottle without overwriting newer hunger or thirst.
 
 ### 0.2.61
 

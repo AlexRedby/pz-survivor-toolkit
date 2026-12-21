@@ -15,10 +15,10 @@ function F.holder(player,ids)
         and not animal:isExistInTheWorld() and not animal:getVehicle() then return holder,animal end
 end
 
-function F.snapshot(state)
+function F.snapshot(state,exactStats)
     local p,ids=state.player,state.ids
     local holder,animal=F.holder(p,ids)
-    if Supplies.isCase(ids.case) then return Supplies.snapshot(p:getInventory(),ids,holder,animal) end
+    if Supplies.isCase(ids.case) then return Supplies.snapshot(p:getInventory(),ids,holder,animal,exactStats) end
     local food=p:getInventory():getItemById(ids.toolId)
     local fedThreshold=ids.initialHunger and .01 or .99
     local row={case=ids.case,carrier=holder and holder:getID() or false,
@@ -152,7 +152,7 @@ function F.moveMeal(state)
 end
 
 function F.verify(state)
-    local row=F.snapshot(state)
+    local row=F.snapshot(state,true)
     if state.observeDebit then preflight.removeTick(Events,state.observeDebit);state.observeDebit=nil end
     row.first=state.first
     row.authority=not isClient()

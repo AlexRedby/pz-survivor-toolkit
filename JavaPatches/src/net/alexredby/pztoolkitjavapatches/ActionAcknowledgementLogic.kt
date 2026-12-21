@@ -165,5 +165,6 @@ internal object ActionAcknowledgementLogic {
         if (id.toByte().toInt() == 0 || (custom && "ISBuildAction" != type)) return
         action.rawset("toolkitNativeTransaction", id.toByte().toDouble())
         action.rawset("toolkitNativeKind", if (custom) "build" else type)
+        if (type == CarriedMealReceipt.KIND) CarriedMilkPlayback.bind(action)
     }
 }

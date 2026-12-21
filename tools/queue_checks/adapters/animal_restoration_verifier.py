@@ -2,8 +2,10 @@
 from collections import Counter
 import math
 
-from .mod_tool_restoration import CARRIED_GRAIN, CARRIED_MILK, CARRIED_REMAINDER, CARRIED_SUPPLIES, SEED, RELOAD
-from .mod_tool_restoration_verifier import close, loan_transfer_errors, transfer_seen
+from .mod_tool_restoration import (
+    CARRIED_GRAIN, CARRIED_MILK, CARRIED_MILK_LEFT, CARRIED_REMAINDER, CARRIED_SUPPLIES, SEED, RELOAD,
+)
+from .mod_tool_restoration_verifier import MILK_FLOAT_TOLERANCE, close, loan_transfer_errors, same_milk_amount, transfer_seen
 
 
 PROFILES = {
@@ -25,6 +27,8 @@ BAG_LOST = 'animal-feed-carried-bag-lost'
 BAGS = (BAG_FEED, BAG_REPEAT, BAG_LOST)
 PICKUPS = (CARRIED_FEED, REPEAT, *BAGS)
 CARRIED = (*PICKUPS, SEED, RELOAD)
+GRAIN_REMAINDER = (CARRIED_REMAINDER, CARRIED_MILK_LEFT)
+MILK_LEFT_SEED = .17
 
 
 def bag_state(ids, row, *, worn, retained):
@@ -47,12 +51,18 @@ def exact_int(value, expected):
     return type(value) is int and value == expected
 
 
+def exact_zero(value):
+    return type(value) in (int, float) and value == 0
+
+
 def supply_seed_errors(ids, row):
     grain, bottle = ids['grainId'], ids['bottleId']
     case = ids['case']
-    uses = {CARRIED_GRAIN: 1, CARRIED_MILK: 10, CARRIED_REMAINDER: 7}[case]
+    uses = {CARRIED_GRAIN: 1, CARRIED_MILK: 10, CARRIED_REMAINDER: 7, CARRIED_MILK_LEFT: 7}[case]
     grain_first = case != CARRIED_MILK
     tool, next_tool = (grain, bottle) if grain_first else (bottle, grain)
+    milk_ok = (same_milk_amount(row['milk'], MILK_LEFT_SEED) if case == CARRIED_MILK_LEFT
+               else close(row['milk'], 1 if case == CARRIED_GRAIN else .01))
     if (any(type(item) is not int or item <= 0 for item in (grain, bottle)) or grain == bottle
             or not exact_int(ids['toolId'], tool) or not exact_int(ids['nextId'], next_tool)
             or type(ids['targetId']) is not int or ids['targetId'] < 0
@@ -61,7 +71,7 @@ def supply_seed_errors(ids, row):
             or any(row[key] is not False for key in ('carrier', 'animal', 'hunger', 'thirst'))
             or not exact_int(row['grain'], grain) or not exact_int(row['bottle'], bottle)
             or not exact_int(row['uses'], uses)
-            or not close(row['milk'], 1 if case == CARRIED_GRAIN else .01) or row['pure'] is not True
+            or not milk_ok or row['pure'] is not True
             or not exact_int(row['empty'], 0) or not exact_int(row['outputs'], 0)):
         return ['Initial grain, milk, empty sack count or carried animal differs']
     return []
@@ -85,18 +95,29 @@ def supply_result_errors(ids, row, authority):
 
     errors = []
     case = ids['case']
-    if (not close(first['hunger'], 0 if case == CARRIED_REMAINDER else .36)
+    if (not close(first['hunger'], 0 if case in GRAIN_REMAINDER else .36)
             or not close(first['thirst'], .36 if case == CARRIED_MILK else .56)):
         errors.append('First feed hunger or thirst differs')
-    if not close(row['hunger'], 0) or not close(row['thirst'], 0 if case == CARRIED_GRAIN else .36):
+    if case == CARRIED_MILK_LEFT:
+        final_stats_ok = exact_zero(row['hunger']) and exact_zero(row['thirst'])
+    else:
+        final_stats_ok = close(row['hunger'], 0) and close(row['thirst'], 0 if case == CARRIED_GRAIN else .36)
+    if not final_stats_ok:
         errors.append('Final hunger or thirst differs')
 
-    if case == CARRIED_REMAINDER:
+    if case in GRAIN_REMAINDER:
         if any(not exact_int(s['grain'], ids['grainId']) or not exact_int(s['uses'], 1)
                or not exact_int(s['empty'], 0) or not exact_int(s['outputs'], 0) for s in (first, row)):
             errors.append('The original grain bag must retain one use without an empty sack')
-        if (not close(first['milk'], .01) or first['pure'] is not True
-                or not close(row['milk'], 0) or row['pure'] is not False):
+        if case == CARRIED_MILK_LEFT:
+            # Three native sips, each taking between .2/9 and .5/9 L.
+            remaining = row['milk']
+            if (not same_milk_amount(first['milk'], MILK_LEFT_SEED) or first['pure'] is not True
+                    or row['pure'] is not True or type(remaining) not in (int, float) or not remaining > 0
+                    or not .2 / 3 - MILK_FLOAT_TOLERANCE <= first['milk'] - remaining <= .5 / 3 + MILK_FLOAT_TOLERANCE):
+                errors.append('The original bottle did not retain milk after the three-sip debit')
+        elif (not close(first['milk'], .01) or first['pure'] is not True
+              or not close(row['milk'], 0) or row['pure'] is not False):
             errors.append('The first feed spent milk or the second feed did not empty the original bottle')
     elif case == CARRIED_GRAIN:
         # The second feed takes three sips with a random native dose of .2/9 to .5/9 per sip.
@@ -118,6 +139,23 @@ def supply_result_errors(ids, row, authority):
                or not exact_int(s['empty'], 0) or not exact_int(s['outputs'], 0) for s in (first, row)):
             errors.append('Bottle is not empty or an unexpected empty sack appeared')
     return errors
+
+
+def milk_completion_errors(row, ids):
+    completion = row.get('milkCompletion')
+    if not isinstance(completion, dict) or not isinstance(completion.get('server'), dict):
+        return ['Missing the second feed’s first accepted Host completion']
+    server, online = completion['server'], completion.get('online')
+    after = row['after']
+    if (type(online) is not int or online < 0 or not exact_int(server.get('online'), online)
+            or not exact_int(server.get('carrier'), after['carrier']) or not exact_int(server.get('animal'), ids['targetId'])
+            or not exact_int(server.get('tool'), ids['bottleId']) or server.get('kind') != 'Base.FeedingBottle'
+            or not same_milk_amount(server.get('milk'), after['milk'])
+            or not same_milk_amount(server.get('milk'), row['authority']['milk'])):
+        return ['Server completion does not identify the original held meal and actual milk remainder']
+    if any(not exact_zero(snapshot.get(stat)) for snapshot in (completion, server) for stat in ('hunger', 'thirst')):
+        return ['Hunger or thirst is nonzero at the second feed’s first accepted Host completion']
+    return []
 
 
 def supply_evidence_errors(row, ids, selection):
@@ -145,6 +183,12 @@ def supply_evidence_errors(row, ids, selection):
         return ['Feed actions did not retain their separate native walks']
     if not isinstance(first, dict) or row.get('second') != first:
         return ['The first paid effect was not still visible when the second feed progressed']
+    if ids['case'] == CARRIED_MILK_LEFT:
+        kind = selection.get('kind')
+        if type(ids['host']) is not bool or kind in ('sp', 'mp') and ids['host'] is not (kind == 'mp'):
+            return ['Milk completion evidence does not match the selected game mode']
+        if ids['host']:
+            return milk_completion_errors(row, ids)
     return []
 
 

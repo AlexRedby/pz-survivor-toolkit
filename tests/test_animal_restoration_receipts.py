@@ -53,9 +53,11 @@ def supply_fixture(case, *, host, editor):
     grain_first = case != adapter.CARRIED_MILK
     grain, bottle, carrier, target = 7, 9, 31, 27
     first_tool, second_tool = (grain, bottle) if grain_first else (bottle, grain)
-    uses = {adapter.CARRIED_GRAIN: 1, adapter.CARRIED_MILK: 10, adapter.CARRIED_REMAINDER: 7}[case]
+    uses = {adapter.CARRIED_GRAIN: 1, adapter.CARRIED_MILK: 10,
+            adapter.CARRIED_REMAINDER: 7, adapter.CARRIED_MILK_LEFT: 7}[case]
+    milk = {adapter.CARRIED_GRAIN: 1, adapter.CARRIED_MILK_LEFT: .17}.get(case, .01)
     before = dict(case=case, carrier=False, animal=False, grain=grain, bottle=bottle,
-                  uses=uses, milk=1 if case == adapter.CARRIED_GRAIN else .01,
+                  uses=uses, milk=milk,
                   pure=True, empty=0, outputs=0, hunger=False, thirst=False)
     ids = dict(case=case, host=host, grainId=grain, bottleId=bottle, toolId=first_tool, nextId=second_tool,
                targetId=target, initialHunger=.56, initialThirst=.56, baseline=before)
@@ -68,7 +70,10 @@ def supply_fixture(case, *, host, editor):
         final = dict(first, hunger=0, uses=6)
     else:
         first = dict(picked, uses=1, hunger=0)
-        final = dict(first, milk=0, pure=False, thirst=.36)
+        if case == adapter.CARRIED_MILK_LEFT:
+            final = dict(first, milk=.07, thirst=0)
+        else:
+            final = dict(first, milk=0, pure=False, thirst=.36)
     after = dict(final, first=first)
     authority = dict(final, first=copy.deepcopy(first), authority=True)
     walk, feed = 'ISWalkToTimedAction', 'ISFeedAnimalFromHand'
@@ -80,6 +85,10 @@ def supply_fixture(case, *, host, editor):
                denial='edit_unknown' if editor else None, nextDenial='edit_unknown' if editor else None,
                diagnostics=dict(transfers=[], blocked=[]), actions=[dict(type=t) for t in (walk, feed, walk, feed, walk)],
                finished=[1, 2], terminals=['completed', 'completed'] if host else None)
+    if case == adapter.CARRIED_MILK_LEFT and host:
+        row['milkCompletion'] = dict(online=11, hunger=0, thirst=0,
+                                     server=dict(online=11, carrier=carrier, animal=target, tool=bottle,
+                                                 kind='Base.FeedingBottle', hunger=0, thirst=0, milk=final['milk']))
     return ids, row
 
 
@@ -234,7 +243,7 @@ class AnimalRestorationReceipts(unittest.TestCase):
                     self.assertEqual([], animal.seed_errors(ids))
                     self.assertTrue(animal.seed_errors(dict(ids, toolId=ids['nextId'])))
                     self.assertTrue(animal.seed_errors(dict(ids, baseline=dict(ids['baseline'], outputs=1))))
-                    if case == adapter.CARRIED_REMAINDER:
+                    if case in (adapter.CARRIED_REMAINDER, adapter.CARRIED_MILK_LEFT):
                         for change in (dict(uses=6), dict(milk=1), dict(pure=False)):
                             self.assertTrue(animal.seed_errors(dict(ids, baseline=dict(ids['baseline'], **change))))
                     self.assertEqual([], animal.evidence_errors(row, ids, selection))
@@ -256,7 +265,11 @@ class AnimalRestorationReceipts(unittest.TestCase):
             else:
                 first_changes = (dict(uses=2), dict(grain=42), dict(milk=0, pure=False), dict(thirst=.36))
                 final_changes = (dict(grain=42), dict(uses=0), dict(uses=2), dict(empty=41, outputs=1),
-                                 dict(milk=.01), dict(pure=True), dict(thirst=.56))
+                                 dict(pure=case == adapter.CARRIED_REMAINDER), dict(thirst=.56))
+                if case == adapter.CARRIED_REMAINDER:
+                    final_changes += (dict(milk=.01),)
+                else:
+                    final_changes += (dict(milk=0), dict(milk=.003), dict(milk=.104), dict(thirst=1e-8))
             for authority in (False, True):
                 result = dict(after, authority=authority)
                 self.assertEqual([], animal.result_errors(ids, result, authority=authority))
@@ -289,13 +302,48 @@ class AnimalRestorationReceipts(unittest.TestCase):
                 self.assertIn(f'{case}: First feed hunger or thirst differs', issues)
                 self.assertIn(f'{case}: Owner and authority physical receipts differ', issues)
 
-                if case == adapter.CARRIED_REMAINDER:
+                if case == adapter.CARRIED_MILK_LEFT:
+                    stale = copy.deepcopy(row)
+                    stale['milkCompletion']['thirst'] = .56
+                    write('client1', [('EVIDENCE', stale), complete])
+                    issues = common.verify(directory, selection, {})['issues']
+                    self.assertIn(f'{case}: Hunger or thirst is nonzero at the second feed’s first accepted Host completion',
+                                  issues)
+
+                if case in (adapter.CARRIED_REMAINDER, adapter.CARRIED_MILK_LEFT):
                     server = dict(row['authority'], thirst=.56)
                     write('server', [('PREPARED', ids), ('AUTHORITY', server)])
                     write('client1', [('EVIDENCE', dict(row, authority=server)), complete])
                     issues = common.verify(directory, selection, {})['issues']
                     self.assertIn(f'{case}: Final hunger or thirst differs', issues)
                     self.assertIn(f'{case}: Owner and authority physical receipts differ', issues)
+
+    def test_partial_milk_host_requires_matching_zero_stats_at_first_completion(self):
+        ids, row = supply_fixture(adapter.CARRIED_MILK_LEFT, host=True, editor=True)
+        completion = row['milkCompletion']
+        self.assertEqual([], animal.evidence_errors(row, ids, {}))
+        sp_ids, sp_row = supply_fixture(adapter.CARRIED_MILK_LEFT, host=False, editor=True)
+        self.assertTrue(animal.evidence_errors(sp_row, sp_ids, dict(kind='mp')))
+        for change in (None, {}, dict(completion, server=False), dict(completion, online=12),
+                       dict(completion, hunger=1e-8), dict(completion, thirst=.56)):
+            self.assertTrue(animal.evidence_errors(dict(row, milkCompletion=change), ids, {}), change)
+        for change in (dict(carrier=32), dict(animal=28), dict(tool=7), dict(online=12),
+                       dict(kind='Base.AnimalFeedBag'), dict(milk=.071), dict(milk=0), dict(milk=None),
+                       dict(thirst=.56), dict(hunger=1e-8)):
+            wrong = dict(completion, server=dict(completion['server'], **change))
+            self.assertTrue(animal.evidence_errors(dict(row, milkCompletion=wrong), ids, {}), change)
+
+    def test_partial_milk_agreement_allows_float_rounding_with_exact_identity(self):
+        ids, row = supply_fixture(adapter.CARRIED_MILK_LEFT, host=True, editor=True)
+        after = copy.deepcopy(row['after'])
+        after['milk'] += 1e-8
+        after['first']['milk'] -= 1e-8
+        original = copy.deepcopy(after)
+        self.assertTrue(common.same_physical_rows(ids, after, row['authority']))
+        self.assertEqual(original, after)
+        for changed in (dict(after, milk=.071), dict(after, bottle=88),
+                        dict(after, first=dict(after['first'], milk=.169))):
+            self.assertFalse(common.same_physical_rows(ids, changed, row['authority']))
 
     def test_require_menu_hold_untouched_by_preview_and_local_stop_release(self):
         for key in ('before', 'queued', 'afterPreview', 'active', 'settled'):

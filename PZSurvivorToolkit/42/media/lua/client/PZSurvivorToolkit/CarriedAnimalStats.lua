@@ -1,6 +1,6 @@
--- AnimalCommand replays the item after use. Once the feed bag or milk bottle
--- is empty, the owner's copy cannot infer the change in hunger or thirst.
--- Use only the matching server receipts. Never run the meal a second time.
+-- AnimalCommand replays what is left in the item. A short milk remainder
+-- can give the owner fewer sips. Use the actual packet result and the two
+-- matching server receipts. Never run the meal a second time.
 local held = require 'PZSurvivorToolkit/CarriedAnimal'
 local Stats = {}
 
@@ -45,6 +45,9 @@ function Stats.capture(action, before)
     if not matches(before) or online == -1 or getAnimal(online) ~= animal
         or food:getContainer() ~= root or root:getItemWithID(tool) ~= food or not available(food, kind, animal) then return end
     local hunger, thirst = before.hunger, before.thirst
+    local milk, replay = before.milk, rawget(action, 'toolkitMilkPlayback')
+    if milk ~= nil and (kind ~= 'Base.FeedingBottle' or not valid(milk)
+        or milk <= 0 or food:getFluidContainer():getAmount() ~= milk) then return end
     local stats = animal:getStats()
     if stats:get(CharacterStat.HUNGER) ~= hunger or stats:get(CharacterStat.THIRST) ~= thirst then return end
     return function(after)
@@ -57,8 +60,19 @@ function Stats.capture(action, before)
             or holder:getID() ~= carrier or animal:getAnimalID() ~= animalID
             or animal:getOnlineID() ~= online or getAnimal(online) ~= animal then return end
         local h, t = stats:get(CharacterStat.HUNGER), stats:get(CharacterStat.THIRST)
-        -- A different value on either axis supersedes this pair.
-        if h ~= hunger and h ~= after.hunger or t ~= thirst and t ~= after.thirst then return end
+        if after.milk ~= nil then
+            -- A partial bottle runs native client code with its own random sip sizes.
+            -- Only that packet can explain a value between the two server samples.
+            if not milk or not valid(after.milk) or after.milk <= 0 or after.milk >= milk
+                or food:getContainer() ~= root or root:getItemWithID(tool) ~= food
+                or type(replay) ~= 'table' or getmetatable(replay)
+                or replay.actor ~= actor or replay.holder ~= holder or replay.animal ~= animal
+                or replay.milk ~= after.milk or replay.beforeHunger ~= hunger or replay.beforeThirst ~= thirst
+                or replay.hunger ~= h or replay.thirst ~= t then return end
+        elseif h ~= hunger and h ~= after.hunger or t ~= thirst and t ~= after.thirst then
+            -- A different value on either axis supersedes a depletion receipt.
+            return
+        end
         if h ~= after.hunger then stats:set(CharacterStat.HUNGER, after.hunger) end
         if t ~= after.thirst then stats:set(CharacterStat.THIRST, after.thirst) end
     end

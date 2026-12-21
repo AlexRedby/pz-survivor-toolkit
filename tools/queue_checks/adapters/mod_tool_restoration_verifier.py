@@ -2,8 +2,10 @@
 from pathlib import Path
 import math
 from .. import receipts
+from .mod_tool_restoration import CARRIED_MILK_LEFT
 
 PREFIX = '[MOD_TOOL_RESTORATION] '
+MILK_FLOAT_TOLERANCE = 1e-7
 PRODUCERS = {'medical-disinfect': 'MiniHealthTreatment.doBodyPartContextMenu/HDisinfect',
              'medical-stitch': 'MiniHealthTreatment.doBodyPartContextMenu/HStitch',
              'music-disassemble': 'NMContextMenusEnv.queueDeviceDisassembleAction',
@@ -16,13 +18,26 @@ BODY = {'medical-disinfect': 'ISDisinfect', 'medical-stitch': 'ISStitch',
 def field(case):
     return case.startswith('towel-') or case == 'ground-fill'
 
-def close(a, b):
+def close(a, b, *, tolerance=.0001):
     return (type(a) in (int, float) and type(b) in (int, float)
-            and math.isfinite(a) and math.isfinite(b) and abs(a - b) < .0001)
+            and math.isfinite(a) and math.isfinite(b) and abs(a - b) < tolerance)
+
+def same_milk_amount(a, b):
+    # Milk is stored as a binary32 quantity. Allow a few ULPs at .17 L.
+    return close(a, b, tolerance=MILK_FLOAT_TOLERANCE)
 
 def same_physical_rows(ids, owner, authority):
     actual = {key: value for key, value in owner.items() if key != 'authority'}
     expected = {key: value for key, value in authority.items() if key != 'authority'}
+    if ids.get('case') == CARRIED_MILK_LEFT:
+        if not same_milk_amount(actual.pop('milk', None), expected.pop('milk', None)):
+            return False
+        first_owner, first_authority = actual.get('first'), expected.get('first')
+        if not isinstance(first_owner, dict) or not isinstance(first_authority, dict):
+            return False
+        actual['first'], expected['first'] = dict(first_owner), dict(first_authority)
+        if not same_milk_amount(actual['first'].pop('milk', None), expected['first'].pop('milk', None)):
+            return False
     if ids.get('case', '').startswith('animal-lure'):
         # Position, hunger and acceptance change between native ticks, even in SP.
         # The case verifier checks the feeding effects at each authoritative observation.

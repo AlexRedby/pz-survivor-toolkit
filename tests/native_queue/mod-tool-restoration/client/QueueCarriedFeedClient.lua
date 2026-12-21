@@ -1,4 +1,5 @@
 local F=require 'QueueCarriedFeed'
+local Supplies=require 'QueueCarriedFeedSupplies'
 local Animals=require 'QueueAnimalRestoration'
 local C={}
 
@@ -79,6 +80,41 @@ local function observeFeeds(state,evidence)
             end
         end,
     }))
+end
+
+local function observeMilkCompletion(state,evidence)
+    -- Require Toolkit's listener before ours so the receipt has been settled
+    -- in this same dispatch, before any subsequent stat packet or tick.
+    local ack=require 'PZSurvivorToolkit/ActionQueueAcknowledgements'
+    local action=state.nextBody
+    local record
+    local function onState(module,command,args)
+        if module~='PZSurvivorToolkitActions' or command~='State' or type(args)~='table'
+            or args.protocol~=1 or args.kind~='ISFeedAnimalFromHand' or args.player~=state.player:getOnlineID() then return end
+        if args.state=='started' then
+            local current=ack.capture(action)
+            if current and current.state=='started' and current.transaction==args.transaction
+                and current.token==args.token then record=current end
+            return
+        end
+        if not record or args.transaction~=record.transaction or args.token~=record.token
+            or args.state~='completed' or ack.observe(action,record)~='completed' then return end
+        Events.OnServerCommand.Remove(onState)
+        local holder,animal=F.holder(state.player,state.ids)
+        assert(holder==state.holder and animal==state.animal,'milk receipt lost the original held animal')
+        local online=animal:getOnlineID()
+        assert(online>=0 and getAnimal(online)==animal,'milk receipt lost the registered animal')
+        local stats=animal:getStats()
+        local meal=args.carriedMeal
+        local replay=rawget(action,'toolkitMilkPlayback')
+        local seen=type(replay)=='table' and replay.actor==state.player and replay.holder==holder
+            and replay.animal==animal and {milk=replay.milk,beforeHunger=replay.beforeHunger,
+                beforeThirst=replay.beforeThirst,hunger=replay.hunger,thirst=replay.thirst} or false
+        evidence.milkCompletion={replay=seen,online=online,hunger=stats:get(CharacterStat.HUNGER),thirst=stats:get(CharacterStat.THIRST),
+            server=type(meal)=='table' and {carrier=meal.carrier,animal=meal.animal,online=meal.online,
+                tool=meal.tool,kind=meal.kind,hunger=meal.hunger,thirst=meal.thirst,milk=meal.milk} or false}
+    end
+    Events.OnServerCommand.Add(onState)
 end
 
 function C.produce(state,evidence)
@@ -170,6 +206,7 @@ function C.produce(state,evidence)
         if ids.nextId then state.secondFood=assert(p:getInventory():getItemWithID(ids.nextId)) end
         state.nextBody,evidence.nextDenial=queueFeed(state,q,state.secondFood or food)
         assert(not state.body.action and state.nextBody~=state.body)
+        if isClient() and ids.case==Supplies.milkLeftCase then observeMilkCompletion(state,evidence) end
     end
     if ids.bagId or ids.nextId then
         local tailX=ids.initialHunger and at.x-1 or at.x

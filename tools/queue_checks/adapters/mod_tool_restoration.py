@@ -37,7 +37,8 @@ REPEAT_CASE = 'animal-feed-carried-repeat'
 CARRIED_GRAIN = 'animal-feed-carried-grain'
 CARRIED_MILK = 'animal-feed-carried-milk'
 CARRIED_REMAINDER = 'animal-feed-carried-remainder'
-CARRIED_SUPPLIES = (CARRIED_GRAIN, CARRIED_MILK, CARRIED_REMAINDER)
+CARRIED_MILK_LEFT = 'animal-feed-carried-milk-left'
+CARRIED_SUPPLIES = (CARRIED_GRAIN, CARRIED_MILK, CARRIED_REMAINDER, CARRIED_MILK_LEFT)
 CARRIED_ONLY = (REPEAT_CASE, 'animal-feed-carried-bag', 'animal-feed-carried-bag-repeat',
                 'animal-feed-carried-bag-lost', *CARRIED_SUPPLIES)
 PEER_CASE = 'animal-care-peers'

@@ -13,15 +13,18 @@ import se.krka.kahlua.vm.KahluaTable
 import se.krka.kahlua.vm.KahluaThread
 import zombie.Lua.LuaManager
 import zombie.characters.CharacterStat
+import zombie.characters.CharacterTimedActions.LuaTimedActionNew
 import zombie.characters.IsoPlayer
 import zombie.characters.animals.AnimalDefinitions
 import zombie.characters.animals.IsoAnimal
+import zombie.characters.animals.datas.AnimalBreed
 import zombie.characters.animals.datas.AnimalData
 import zombie.core.NetTimedAction
 import zombie.core.network.ByteBufferReader
 import zombie.core.network.ByteBufferWriter
 import zombie.core.raknet.UdpConnection
 import zombie.core.raknet.UdpEngine
+import zombie.entity.components.fluids.Fluid
 import zombie.inventory.InventoryItem
 import zombie.inventory.InventoryItemFactory
 import zombie.inventory.types.DrainableComboItem
@@ -113,6 +116,12 @@ internal object CarriedFoodPayloadChecks {
             "ItemType = base:food, Icon = ToolkitTestCarrots, DaysFresh = 6, DaysTotallyRotten = 8, " +
                 "HungerChange = -8.0, ThirstChange = -4.0,",
         )
+        register(
+            32003,
+            "FeedingBottle",
+            "ItemType = base:normal, Icon = Animalbottle_Empty, Weight = .1, " +
+                "component FluidContainer { ContainerName = FeedingBottle, Capacity = 1.0, }",
+        )
         // The native weight update looks up the empty sack after every use.
         register(32002, "EmptySandbag", "ItemType = base:container, Weight = 0.5, Capacity = 15,")
         register(
@@ -161,7 +170,12 @@ internal object CarriedFoodPayloadChecks {
                 hungerBoost = 9f
                 thirstBoost = 1f
             }
-        val data = bare(AnimalData::class.java).apply { parent = animal }
+        val data =
+            bare(AnimalData::class.java).apply {
+                parent = animal
+                breed = bare(AnimalBreed::class.java).also { set(it, "milkType", "AnimalMilk") }
+            }
+        set(animal, "data", data)
         val stats = animal.stats
         val root = player.inventory
         val perform =
@@ -227,7 +241,7 @@ internal object CarriedFoodPayloadChecks {
             }
         }
 
-        fun decode(sent: Sent): InventoryItem {
+        fun decode(sent: Sent, play: ((AnimalCommandPacket) -> Unit)? = null): InventoryItem {
             val reader = ByteBufferReader(sent.contents)
             reader.getByte()
             check(reader.getShort() == PacketType.AnimalCommand.id)
@@ -239,6 +253,7 @@ internal object CarriedFoodPayloadChecks {
                 packet.parse(reader, connection)
                 check(packet.type == AnimalCommandPacket.Type.FeedAnimalFromHand)
                 check(!sent.contents.hasRemaining()) { "AnimalCommand was not fully decoded" }
+                play?.invoke(packet)
                 return checkNotNull(packet.item)
             } finally {
                 if (previousPlayer == null) GameClient.IDToPlayerMap.remove(player.onlineId)
@@ -357,6 +372,104 @@ internal object CarriedFoodPayloadChecks {
             data.eatItem(wireBag, false)
             near(stats.get(CharacterStat.HUNGER), 0f, "woven grain replay")
             check(wireBag.currentUses == 1 && bag.currentUses == 1)
+            val supply =
+                checkNotNull(InventoryItemFactory.CreateItem(32003.toShort())).apply {
+                    id = FOOD_ID
+                }
+            val bottle = checkNotNull(supply.fluidContainer)
+            bottle.addFluid(Fluid.AnimalMilk, .17f)
+            val sentBottle =
+                complete(supply, hunger = 0f) {
+                        val command = NetTimedAction()
+                        command.type = feedKind
+                        command.action =
+                            LuaManager.platform.newTable().apply {
+                                rawset("character", player)
+                                rawset("food", supply)
+                                rawset("animal", animal)
+                                rawset("netAction", command)
+                            }
+                        fun sample(state: String) =
+                            checkNotNull(CarriedMealReceipt.snapshot(command, player, state))
+                        stats.set(CharacterStat.THIRST, .56f)
+                        val before = sample("started")
+                        data.eatItem(it, false)
+                        val paid = sample("completed")
+                        check(
+                            before.rawget("milk") == .17f.toDouble() &&
+                                paid.rawget("milk") == bottle.amount.toDouble(),
+                        )
+                        check(
+                            bottle.amount > 0f &&
+                                bottle.amount < .17f &&
+                                paid.rawget("thirst") == 0.0,
+                        )
+                        // Force a deterministic short remainder for the separate packet check.
+                        // With a .01 litre copy even the smallest possible sip empties it.
+                        bottle.Empty()
+                        bottle.addFluid(Fluid.AnimalMilk, .01f)
+                        send(it)
+                    }
+                    .single()
+            check(sentBottle.item === supply)
+            supply.container = root
+            root.items.add(supply)
+            try {
+                resetStats(0f)
+                stats.set(CharacterStat.THIRST, .56f)
+                decode(sentBottle) { packet ->
+                    val action = bare(LuaTimedActionNew::class.java)
+                    val table =
+                        LuaManager.platform.newTable().apply {
+                            rawset("Type", feedKind)
+                            rawset("food", supply)
+                        }
+                    set(action, "table", table)
+                    set(action, "transactionId", 1.toByte())
+                    ActionAcknowledgementLogic.bind(action)
+                    val observation =
+                        checkNotNull(table.rawget("toolkitMilkPlayback") as? KahluaTable)
+                    check(observation.isEmpty)
+                    check(packet.item !== supply && packet.item.id == supply.id)
+                    check(packet.isConsistent(connection)) { "incomplete hand feed packet" }
+                    check(get<ConnectionPlayer>(packet, "player").getPlayer() === player) {
+                        "wrong feed owner"
+                    }
+                    check(
+                        get<zombie.network.fields.character.AnimalID>(packet, "animalId")
+                            .getAnimal() === animal,
+                    ) {
+                        "wrong feed target"
+                    }
+                    packet.processClient(connection)
+                    check(!observation.isEmpty) { "native playback was not observed" }
+                    check(
+                        observation.rawget("actor") === player &&
+                            observation.rawget("holder") === player.primaryHandItem &&
+                            observation.rawget("animal") === animal,
+                    )
+                    check(observation.rawget("milk") == .01f.toDouble())
+                    check(
+                        observation.rawget("beforeHunger") == 0.0 &&
+                            observation.rawget("beforeThirst") == .56f.toDouble(),
+                    )
+                    near(
+                        stats.get(CharacterStat.THIRST),
+                        .36f,
+                        "a small remainder gives only one sip",
+                    )
+                    check(
+                        observation.rawget("hunger") == 0.0 &&
+                            observation.rawget("thirst") ==
+                                stats.get(CharacterStat.THIRST).toDouble(),
+                    )
+                    check(packet.item.fluidContainer.isEmpty && bottle.amount == .01f)
+                    check(CarriedMilkPlayback.before(packet) == null)
+                }
+            } finally {
+                root.items.remove(supply)
+                supply.container = null
+            }
         } finally {
             VehicleManager.instance = vehicles
             player.onlineId = previousId

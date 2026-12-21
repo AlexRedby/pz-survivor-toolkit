@@ -247,4 +247,40 @@ for _, alreadySynced in ipairs({false, true}) do
     assertStats(f, 'ordinary sync before completion', after, after, {[thirst] = not alreadySynced})
 end
 
+-- The stock AnimalCommand replays the remaining milk. Its own random sip
+-- can leave the owner thirstier than the server until the next animal sync.
+local function partial(label, change, expect)
+    local f = fixture(bottle)
+    local started, completed = receipt(f, 'started'), receipt(f, 'completed')
+    f.values[hunger], started.carriedMeal.hunger, completed.carriedMeal.hunger = 0, 0, 0
+    started.carriedMeal.milk, completed.carriedMeal.milk, completed.carriedMeal.thirst = .1, .01, 0
+    local replay = {}
+    f.action.toolkitMilkPlayback = replay
+    deliver(f, started)
+    f.values[thirst] = after
+    replay.actor, replay.holder, replay.animal = f.actor, f.holder, f.animal
+    replay.beforeHunger, replay.beforeThirst = 0, before
+    replay.hunger, replay.thirst, replay.milk = 0, after, .01
+    if change then change(f, replay, completed.carriedMeal) end
+    local h, t = f.values[hunger], f.values[thirst]
+    f.queue.current, f.queue.queue, f.action.food = nil, {}, nil
+    deliver(f, completed)
+    assertStats(f, label, h, expect and 0 or t, expect and {[thirst] = true} or nil)
+end
+partial('confirmed partial milk replay', nil, true)
+partial('newer thirst after native replay', function(f) f.values[thirst] = .34 end)
+partial('unrelated hunger after native replay', function(f) f.values[hunger] = .1 end)
+partial('different amount in the packet', function(_, r) r.milk = .02 end)
+partial('already changed before packet', function(_, r) r.beforeThirst = .4 end)
+partial('same bottle ID in a different hand', function(_, r) r.holder = {} end)
+partial('another player replayed', function(_, r) r.actor = {} end)
+partial('different animal replayed', function(_, r) r.animal = {} end)
+partial('replaced bottle', function(f) f.items[f.food:getID()] = {} end)
+partial('unpaid bottle', function(_, r, row) row.milk, r.milk = .1, .1 end)
+partial('no playback evidence', function(f, r)
+    f.values[thirst] = before
+    for key in pairs(r) do r[key] = nil end
+end)
+partial('malformed remaining milk', function(_, _, row) row.milk = '0.01' end)
+
 print('Carried animal stat receipt checks passed.')

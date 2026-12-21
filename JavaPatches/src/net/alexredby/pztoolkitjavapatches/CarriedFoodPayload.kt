@@ -44,15 +44,13 @@ object CarriedFoodPayload {
                 .all { (name, hash) -> BytecodeSupport.supports(name, hash) }
     }
 
-    // On menu Host the Lua globals can first load during another transform.
-    // Define the notification target before ZombieBuddy installs its hooks.
+    // A recursive load during another transform bypasses ZombieBuddy. Define
+    // both ends of the notification before registering the packet hooks.
     fun prepare() {
-        if (supported)
-            Class.forName(
-                "zombie.Lua.LuaManager\$GlobalObject",
-                false,
-                CarriedFoodPayload::class.java.classLoader,
-            )
+        if (!supported) return
+        val loader = CarriedFoodPayload::class.java.classLoader
+        Class.forName("zombie.Lua.LuaManager\$GlobalObject", false, loader)
+        Class.forName("zombie.network.packets.character.AnimalCommandPacket", false, loader)
     }
 
     class Scope internal constructor(internal val previous: Scope?, internal var meal: Pending?)

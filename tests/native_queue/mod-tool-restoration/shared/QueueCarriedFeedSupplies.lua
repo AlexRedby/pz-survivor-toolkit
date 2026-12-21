@@ -1,10 +1,11 @@
-local Supplies = {}
+local Supplies = {milkLeftCase = 'animal-feed-carried-milk-left'}
 local grainCase, milkCase = 'animal-feed-carried-grain', 'animal-feed-carried-milk'
 local remainderCase = 'animal-feed-carried-remainder'
 local seeds = {
     [grainCase] = {uses = 1, milk = 1, grainFirst = true},
     [milkCase] = {uses = 10, milk = .01, grainFirst = false},
     [remainderCase] = {uses = 7, milk = .01, grainFirst = true},
+    [Supplies.milkLeftCase] = {uses = 7, milk = .17, grainFirst = true},
 }
 
 function Supplies.isCase(case)
@@ -35,7 +36,7 @@ function Supplies.ready(root, ids)
     return root:getItemWithID(ids.grainId) and root:getItemWithID(ids.bottleId)
 end
 
-function Supplies.snapshot(root, ids, holder, animal)
+function Supplies.snapshot(root, ids, holder, animal, exactStats)
     local grain = root:getItemById(ids.grainId)
     local bottle = assert(root:getItemById(ids.bottleId))
     assert(bottle:getFullType() == 'Base.FeedingBottle' and bottle:getContainer() == root)
@@ -45,9 +46,12 @@ function Supplies.snapshot(root, ids, holder, animal)
     local empty = sacks:size() == 1 and sacks:get(0):getID() or 0
     local fluid = assert(bottle:getFluidContainer())
     local stats = animal and animal:getStats()
-    -- The animal can tick with the walk. Keep hundredths for the observed stats.
+    -- Walk observations use hundredths. The milk-left outcome requires raw zeros.
     local function stat(key)
-        return stats and math.floor(stats:get(key) * 100 + .5) / 100 or false
+        if not stats then return false end
+        local value = stats:get(key)
+        if exactStats and ids.case == Supplies.milkLeftCase then return value end
+        return math.floor(value * 100 + .5) / 100
     end
     return {case = ids.case, carrier = holder and holder:getID() or false,
         animal = animal and animal:getAnimalID() or false,
@@ -60,7 +64,7 @@ function Supplies.firstPaid(ids, row)
     if ids.case == grainCase then
         return row.carrier and row.grain == false and row.outputs == 1
     end
-    if ids.case == remainderCase then
+    if ids.case == remainderCase or ids.case == Supplies.milkLeftCase then
         return row.carrier and row.grain == ids.grainId and row.uses == 1
     end
     return row.carrier and row.milk == 0
