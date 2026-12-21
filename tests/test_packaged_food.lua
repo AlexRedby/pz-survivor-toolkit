@@ -210,7 +210,7 @@ nativeCallback = function(actualData)
     actual = meal(actualData:getAllCreatedItems():get(0), 0)
     table.insert(nativeQueue.queue, 1, actual)
 end
-for _, percent in ipairs({25, 50}) do
+for _, percent in ipairs({1, 25, 37, 50, 99}) do
     data.eatPercentage = percent
     other = meal(sealed, 0)
     nativeQueue.queue = {other}
@@ -220,7 +220,12 @@ for _, percent in ipairs({25, 50}) do
 end
 wrapped(data, character)
 assert(actual.percentage == 0, "pre-existing intent on the exact output prevents correction")
-nativeQueue.queue = {}
+for _, percent in ipairs({-1, 0, 0.37, 100, 101, "37"}) do
+    data.eatPercentage, nativeQueue.queue = percent, {}
+    wrapped(data, character)
+    assert(actual.percentage == 0 and actual.maxTime == 460, "invalid, open-only or whole portions must remain native")
+end
+data.eatPercentage, nativeQueue.queue = 37, {}
 server = true
 wrapped(data, character)
 assert(actual.percentage == 0, "Host supplies its own native fraction")

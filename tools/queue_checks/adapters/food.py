@@ -29,6 +29,7 @@ DEPLETION_CASE = 'food-root-depletion'
 SMART_MOVE_CASE = 'food-smart-move-portions'
 SMART_CANCEL_CASE = 'food-smart-cancel-first-portion'
 SMART_CASES = (SMART_MOVE_CASE, SMART_CANCEL_CASE)
+SELECTED_CASE = 'food-selected-half'
 UTENSIL_MOVE_CASE = 'food-utensil-move-portions'
 UTENSIL_CANCEL_CASE = 'food-utensil-cancel-first-portion'
 UTENSIL_CASES = (UTENSIL_MOVE_CASE, UTENSIL_CANCEL_CASE)
@@ -69,12 +70,14 @@ ALL_COOKABLE_CASES = (*COOKABLE_CASES, WORLD_COOKED_CASE, WORLD_RAW_CAPACITY_CAS
 ALL_REPLACEMENT_CASES = (*REPLACEMENT_CASES, WORLD_REPLACEMENT_CASE)
 ALL_WORLD_CASES = (*WORLD_CASES, *WORLD_BAG_CASES)
 BAG_CASES = (BAG_CASE, *EXTRA_TRANSFER_CASES, *ALL_WORLD_CASES)
-CASES = [MOVE_CASE, CANCEL_CASE, BAG_CASE, DEPLETION_CASE, *SMART_CASES, *UTENSIL_CASES, *COOKABLE_CASES, *REPLACEMENT_CASES, *CONSUMPTION_CASES, *CUSTOM_WEIGHT_CASES, *EXTRA_WEIGHT_CASES, *ALL_WORLD_CASES, *FULL_CASES]
+CASES = [MOVE_CASE, CANCEL_CASE, BAG_CASE, DEPLETION_CASE, *SMART_CASES, SELECTED_CASE, *UTENSIL_CASES, *COOKABLE_CASES, *REPLACEMENT_CASES, *CONSUMPTION_CASES, *CUSTOM_WEIGHT_CASES, *EXTRA_WEIGHT_CASES, *ALL_WORLD_CASES, *FULL_CASES]
 # The full selected installation. Locked EatSmart debug logging leaves native completion unchanged.
 MODS = mod_ids(metadata(Path(__file__).resolve().parents[3] / 'SurvivorQoL-selected.ini')['Mods'])
 RECEIPT_KEYS = {'case', 'bagId', 'bagType', 'bagCount', 'foodId', 'foodType', 'baseHunger', 'remaining',
                 'source', 'foodCount', 'foodTypeCount', 'deleted', 'anchorId', 'anchorType', 'anchorAmount', 'anchorCount',
                 'anchorThirstChange', 'hunger', 'thirst'}
+SELECTED_RECEIPT_KEYS = {'secondId', 'secondType', 'secondCount', 'secondBaseHunger', 'secondRemaining', 'secondSource'}
+MENU_METHOD = 'ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp'
 UTENSIL_RECEIPT_KEYS = {'forkId', 'forkType', 'forkSource', 'forkCondition', 'forkCount',
                         'spoonId', 'spoonType', 'spoonSource', 'spoonCondition', 'spoonCount'}
 UTENSIL_COMMAND_KEYS = {'useUtensil', 'utensilId', 'forkId', 'spoonId'}
@@ -113,13 +116,18 @@ def definitions():
             'cancel-waiting': {CANCEL_CASE: edited[CANCEL_CASE]},
             'server-authority': {case: {'effectsVerified': True, 'serverAuthorityVerified': True} for case in (MOVE_CASE, CANCEL_CASE, DEPLETION_CASE)}}},
         'eat-smart-portions': {
-            'scope': 'Partly eaten Base.Cereal dispatched through public EatSmart ES_subMenuEat options with hunger goals 15 then 5. Both original-food fractions wait behind one clean-water drink; move the second first or cancel the first. Native controls execute both in original order. No physical menu input, OnEat, replacements, utensils or smoking.',
+            'scope': 'Partly eaten Base.Cereal dispatched through ISInventoryPaneContextMenu.createMenu and ISContextMenu.onMouseUp with integrated EatSmart hunger goals 15 then 5. All, Half and Quarter must share the same submenu. Both original-food fractions wait behind one clean-water drink; move the second first or cancel the first. Native controls execute both in original order. No physical menu input, OnEat, replacements, utensils or smoking.',
             'mods': MODS, 'checks': {
                 'success-queued': {case: common[case] for case in SMART_CASES},
                 'repeat-same': {case: common[case] for case in SMART_CASES},
                 'move-independent': {SMART_MOVE_CASE: edited[SMART_MOVE_CASE]},
                 'cancel-waiting': {SMART_CANCEL_CASE: edited[SMART_CANCEL_CASE]},
                 'server-authority': {case: {'effectsVerified': True, 'serverAuthorityVerified': True} for case in SMART_CASES}}},
+        'eat-selected': {
+            'scope': 'Select two exact root Base.Cereal items and dispatch the half portion through the inventory menu callback behind a clean-water drink. Toolkit queues one native half for each item in selection order. The native Half control consumes only the first item. The menu layout and separate item effects are checked.',
+            'mods': MODS, 'checks': {
+                'success-queued': {SELECTED_CASE: common[SELECTED_CASE]},
+                'server-authority': {SELECTED_CASE: {'effectsVerified': True, 'serverAuthorityVerified': True}}}},
         'eat-utensils': {
             'scope': 'Base.OatsRaw original-food fractions .625 then .125 retain a captured native utensil from a worn army bag behind a clean-water drink. A valid bag fork wins over a root spoon; a broken root fork is excluded in favor of the bag spoon. Both native durations stay 232 with useUtensil. Move the second first or cancel the first; native controls retain both. No utensil transfers or active eating cancellation.',
             'mods': MODS, 'checks': {
@@ -258,6 +266,7 @@ def _case(case, row, prep, receipt, kind='sp', mode='toolkit'):
     issues = []
     bag, enabled, depletion = case in BAG_CASES, mode == 'toolkit', case == DEPLETION_CASE
     smart, utensil, cookable = case in SMART_CASES, case in UTENSIL_CASES, case in ALL_COOKABLE_CASES
+    selected = case == SELECTED_CASE
     replacement = case in ALL_REPLACEMENT_CASES
     custom_weight = case in CUSTOM_WEIGHT_CASES
     extra_weight = case in EXTRA_WEIGHT_CASES
@@ -275,6 +284,14 @@ def _case(case, row, prep, receipt, kind='sp', mode='toolkit'):
     storage_source = 'world-bag' if nested else 'world' if world else 'bag'
     receipt_keys = RECEIPT_KEYS | (UTENSIL_RECEIPT_KEYS if utensil else set()) | (COOKABLE_RECEIPT_KEYS if thermal else set()) | (REPLACEMENT_RECEIPT_KEYS if replacement else set()) | (CONSUMPTION_RECEIPT_KEYS if consumption else set()) | (EXTRA_WEIGHT_RECEIPT_KEYS if extra_weight else set()) | (CAPACITY_RECEIPT_KEYS if capacity_case else set()) | (WORLD_RECEIPT_KEYS if world else set()) | (WORLD_BAG_RECEIPT_KEYS if nested else set()) | (WORLD_THERMAL_RECEIPT_KEYS if world and thermal else set())
     identity_keys = ('bagId', 'foodId', 'anchorId') + (('forkId', 'spoonId') if utensil else ()) + (('capacityFillerId',) if capacity_case else ()) + (('storageFillerId',) if world else ()) + (('worldBagId',) if nested else ())
+    if selected:
+        receipt_keys |= SELECTED_RECEIPT_KEYS
+        identity_keys += ('secondId',)
+        event_keys = {'event', 'id', 'status', 'commands', 'editEvidence', 'client', 'suite', 'kind', 'mode', 'actor'}
+        if set(row) - {'reason'} != receipt_keys | event_keys:
+            return ['Food selected event evidence differs: ' + case]
+    elif SELECTED_RECEIPT_KEYS & set(row):
+        return ['Food unexpected selected-item evidence: ' + case]
     if not utensil and UTENSIL_RECEIPT_KEYS & set(row):
         return ['Food unexpected utensil evidence: ' + case]
     if not thermal and COOKABLE_RECEIPT_KEYS & set(row):
@@ -291,10 +308,14 @@ def _case(case, row, prep, receipt, kind='sp', mode='toolkit'):
             or not craft._ids([prep.get(key) for key in identity_keys], len(identity_keys))
             or any(not fluid._close(prep.get(key), value) for key, value in
                    dict(baseHunger=base_hunger, remaining=-.3 if smart else base_hunger, anchorAmount=1,
-                        hunger=.2 if smart else .8, thirst=.8).items())
+                        hunger=.5 if selected else .2 if smart else .8, thirst=.8).items())
             or type(prep.get('foodTypeCount')) is not int or prep['foodTypeCount'] < 1
             or not fluid._number(prep.get('anchorThirstChange')) or prep['anchorThirstChange'] >= 0):
         return ['Food preparation identity/state differs: ' + case]
+    if selected and (not craft._matches(prep, dict(secondType=food_type, secondCount=1, secondSource='root', foodTypeCount=2))
+                     or not fluid._close(prep.get('secondBaseHunger'), base_hunger)
+                     or not fluid._close(prep.get('secondRemaining'), base_hunger)):
+        return ['Food second selected preparation differs: ' + case]
     if thermal and (not craft._matches(prep, dict(cookable=True, cooked=cooked, burnt=False, rotten=False,
                                                 fertilized=False, inventoryTemperature=1))
                      or not fluid._close(prep.get('heat'), 1)):
@@ -355,10 +376,10 @@ def _case(case, row, prep, receipt, kind='sp', mode='toolkit'):
             or (prep['forkCondition'] <= 0 if case == UTENSIL_MOVE_CASE else prep['forkCondition'] != 0)
             or type(prep.get('spoonCondition')) is not int or prep['spoonCondition'] <= 0):
         return ['Food preparation utensil identity/state differs: ' + case]
-    fixed = {key: prep[key] for key in receipt_keys - {'remaining', 'source', 'hunger', 'thirst', 'anchorAmount', 'foodCount', 'foodTypeCount', 'deleted', 'anchorThirstChange', 'heat', 'foodWeight', 'foodThirstChange', 'bagLoad', 'storageLoad', 'storageItemCount', 'storageFoodCount', 'storageFoodWeight', 'worldBagLoad', 'worldBagWeight'}}
+    fixed = {key: prep[key] for key in receipt_keys - {'secondRemaining', 'remaining', 'source', 'hunger', 'thirst', 'anchorAmount', 'foodCount', 'foodTypeCount', 'deleted', 'anchorThirstChange', 'heat', 'foodWeight', 'foodThirstChange', 'bagLoad', 'storageLoad', 'storageItemCount', 'storageFoodCount', 'storageFoodWeight', 'worldBagLoad', 'worldBagWeight'}}
     fixed.update(source='deleted' if depletion else 'root' if not bag or enabled and not tight else storage_source,
                  foodCount=0 if depletion else 1, foodTypeCount=prep['foodTypeCount'] - int(depletion), deleted=depletion)
-    portion = (.125 if cancelled else .75) if utensil else (.375 if cancelled else .5) if smart else 1 if depletion else .5 if bag else .25 if cancelled else .75
+    portion = (.125 if cancelled else .75) if utensil else (.375 if cancelled else .5) if smart else 1 if depletion else .5 if bag or selected else .25 if cancelled else .75
     commands = row.get('commands')
     if (smart and type(commands) is list and len(commands) == 2
             and all(type(command) is dict and fluid._number(command.get('portion')) for command in commands)):
@@ -372,6 +393,7 @@ def _case(case, row, prep, receipt, kind='sp', mode='toolkit'):
             or consumption and not fluid._close(receipt.get('foodWeight'), .5 + .12 * (1 - portion) if extra_weight else prep['foodWeight'] if custom_weight else .2 + .6 * (1 - portion), 1e-5)
             or any(not fluid._close(row['client'].get(field), receipt.get(field), .01) for field in ('hunger', 'thirst'))
             or not fluid._close(receipt.get('remaining'), expected_remaining)
+            or selected and not fluid._close(receipt.get('secondRemaining'), base_hunger * (.5 if enabled else 1))
             or not fluid._number(receipt.get('anchorAmount')) or not .49 <= receipt['anchorAmount'] <= .5001
             or not fluid._close(receipt.get('anchorThirstChange'),
                                 prep['anchorThirstChange'] * receipt['anchorAmount'] / prep['anchorAmount'])):
@@ -392,6 +414,8 @@ def _case(case, row, prep, receipt, kind='sp', mode='toolkit'):
     if extra_weight and not fluid._close(receipt.get('foodThirstChange'), -.04 * (1 - portion), 1e-5):
         issues.append('Food extra-ingredient thirst differs: ' + case)
     expected_hunger = prep['hunger'] + prep['baseHunger'] * portion * (1.3 if cooked else 1)
+    if selected and enabled:
+        expected_hunger += prep['secondBaseHunger'] * .5
     expected_thirst = prep['thirst'] + (prep['anchorAmount'] - receipt['anchorAmount']) * prep['anchorThirstChange'] / prep['anchorAmount']
     if extra_weight:
         expected_thirst -= .04 * portion
@@ -403,6 +427,8 @@ def _case(case, row, prep, receipt, kind='sp', mode='toolkit'):
     if not craft._matches(row, dict(status='passed', reason=None)):
         issues.append('Food native status differs: ' + case)
     portions = [.625, .125] if utensil else [.125, .375] if smart else [.25, 1] if depletion else [.5] if bag else [.5, .25]
+    if selected:
+        portions = [.5, .5] if enabled else [.5]
     if type(commands) is not list or len(commands) != len(portions):
         issues.append('Food native command count differs: ' + case)
     else:
@@ -411,6 +437,8 @@ def _case(case, row, prep, receipt, kind='sp', mode='toolkit'):
             expected = dict(id=prep['foodId'], portion=fraction, baseHunger=prep['baseHunger'], dispatchRemaining=prep['remaining'],
                 dispatchSource=storage_source if bag else 'root', menuDispatched=not bag, nativeDuration=464 if fraction == 1 else 232,
                 progress=not cancel, cancelled=cancel, pickupObserved=bag)
+            if selected and index == 1:
+                expected.update(id=prep['secondId'], baseHunger=prep['secondBaseHunger'], dispatchRemaining=prep['secondRemaining'])
             if utensil:
                 expected.update(useUtensil=True, utensilId=prep['forkId' if case == UTENSIL_MOVE_CASE else 'spoonId'],
                                 forkId=prep['forkId'] if case == UTENSIL_MOVE_CASE else -1, spoonId=prep['spoonId'])
@@ -418,8 +446,10 @@ def _case(case, row, prep, receipt, kind='sp', mode='toolkit'):
                 expected['cooked'] = cooked
             if smart:
                 expected.pop('portion')
-                expected['smartGoal'] = 15 if index == 0 else 5
-            if (type(command) is not dict or set(command) != COMMAND_KEYS | ({'smartGoal', 'dispatchHunger'} if smart else set()) | (UTENSIL_COMMAND_KEYS if utensil else set()) | (COOKABLE_COMMAND_KEYS if thermal else set())
+                expected.update(smartGoal=15 if index == 0 else 5,
+                                servings='BulkFood.queueOne' if mode == 'toolkit' else 'ISInventoryPaneContextMenu.onEatItems',
+                                menuMethod=MENU_METHOD)
+            if (type(command) is not dict or set(command) != COMMAND_KEYS | ({'smartGoal', 'dispatchHunger', 'servings', 'menuMethod'} if smart else set()) | (UTENSIL_COMMAND_KEYS if utensil else set()) | (COOKABLE_COMMAND_KEYS if thermal else set())
                     or not craft._matches(command, {key: value for key, value in expected.items() if key != 'smartGoal'})
                     or thermal and (not fluid._number(command.get('dispatchHeat')) or not 0 <= command['dispatchHeat'] <= 1.6)
                     or smart and (not fluid._number(command.get('smartGoal'))
@@ -434,9 +464,17 @@ def _case(case, row, prep, receipt, kind='sp', mode='toolkit'):
         moveRejected=enabled and (bag or depletion), cancelRejected=enabled and bag, manualPickup=bag,
         untouchedBefore=True, nativeDurationsUnchanged=True,
         order=[1] if bag else [1, 2] if depletion else [2] if cancelled else [2, 1] if enabled else [1, 2])
+    menu_evidence = {}
+    if selected:
+        selected_ids = [prep['foodId'], prep['secondId']]
+        expected.update(contractsVerified=False, order=[1, 2] if enabled else [1])
+        menu_evidence = dict(menuMethod=MENU_METHOD, standardRows=3, selectedRows=3 if enabled else 0,
+                             selectedIds=selected_ids, queuedIds=selected_ids if enabled else selected_ids[:1],
+                             smartGoal=15, smartRows=1)
+        expected.update(menu_evidence)
     if tight:
         expected['capacityDenied'] = enabled
-    if type(evidence) is not dict or set(evidence) != FLAGS | ({'weightBounds'} if extra_weight else set()) | ({'capacityDenied'} if tight else set()) | ({'pickupDuration', 'returnDuration', 'returning'} if bag else set()) | ({'denialReason'} if depletion else set()) or not craft._matches(evidence, expected):
+    if type(evidence) is not dict or set(evidence) != FLAGS | menu_evidence.keys() | ({'weightBounds'} if extra_weight else set()) | ({'capacityDenied'} if tight else set()) | ({'pickupDuration', 'returnDuration', 'returning'} if bag else set()) | ({'denialReason'} if depletion else set()) or not craft._matches(evidence, expected):
         issues.append('Food pending native edit/order evidence differs: ' + case)
     elif extra_weight:
         values = evidence.get('weightBounds')
@@ -493,14 +531,15 @@ def verify(root, selection, catalog):
         case_issues = _case(case, row, prep, receipt, selection['kind'], selection['mode'])
         issues.extend(case_issues)
         identity_fields = ['bagId', 'foodId', 'anchorId']
+        if case == SELECTED_CASE: identity_fields += ['secondId']
         if case in FULL_CASES: identity_fields += ['tailId', 'fixtureOutputId']
         if case in UTENSIL_CASES: identity_fields += ['forkId', 'spoonId']
         if case == EXTRA_CAPACITY_CASE: identity_fields += ['capacityFillerId']
         if case in ALL_WORLD_CASES: identity_fields += ['storageFillerId']
         if case in WORLD_BAG_CASES: identity_fields += ['worldBagId']
         identities += [prep.get(field) for field in identity_fields]
-        outcome = {key: row.get(key) for key in RECEIPT_KEYS | (FULL_RECEIPT_KEYS if case in FULL_CASES else set()) | (UTENSIL_RECEIPT_KEYS if case in UTENSIL_CASES else set()) | (COOKABLE_RECEIPT_KEYS if case in (*ALL_COOKABLE_CASES, *ALL_REPLACEMENT_CASES) else set()) | (REPLACEMENT_RECEIPT_KEYS if case in ALL_REPLACEMENT_CASES else set()) | (CONSUMPTION_RECEIPT_KEYS if case in (*CONSUMPTION_CASES, *CUSTOM_WEIGHT_CASES, *EXTRA_WEIGHT_CASES) else set()) | (EXTRA_WEIGHT_RECEIPT_KEYS if case in EXTRA_WEIGHT_CASES else set()) | (CAPACITY_RECEIPT_KEYS if case == EXTRA_CAPACITY_CASE else set()) | (WORLD_RECEIPT_KEYS if case in ALL_WORLD_CASES else set()) | (WORLD_BAG_RECEIPT_KEYS if case in WORLD_BAG_CASES else set()) | (WORLD_THERMAL_RECEIPT_KEYS if case in (*WORLD_THERMAL_CASES, WORLD_BAG_COOKED_CASE) else set()) | {'commands', 'editEvidence', 'client'}}
-        outcome.update(effectsVerified=not case_issues, pendingRequestsVerified=not case_issues, pendingEditsVerified=not case_issues and selection['mode'] == 'toolkit',
+        outcome = {key: row.get(key) for key in RECEIPT_KEYS | (SELECTED_RECEIPT_KEYS if case == SELECTED_CASE else set()) | (FULL_RECEIPT_KEYS if case in FULL_CASES else set()) | (UTENSIL_RECEIPT_KEYS if case in UTENSIL_CASES else set()) | (COOKABLE_RECEIPT_KEYS if case in (*ALL_COOKABLE_CASES, *ALL_REPLACEMENT_CASES) else set()) | (REPLACEMENT_RECEIPT_KEYS if case in ALL_REPLACEMENT_CASES else set()) | (CONSUMPTION_RECEIPT_KEYS if case in (*CONSUMPTION_CASES, *CUSTOM_WEIGHT_CASES, *EXTRA_WEIGHT_CASES) else set()) | (EXTRA_WEIGHT_RECEIPT_KEYS if case in EXTRA_WEIGHT_CASES else set()) | (CAPACITY_RECEIPT_KEYS if case == EXTRA_CAPACITY_CASE else set()) | (WORLD_RECEIPT_KEYS if case in ALL_WORLD_CASES else set()) | (WORLD_BAG_RECEIPT_KEYS if case in WORLD_BAG_CASES else set()) | (WORLD_THERMAL_RECEIPT_KEYS if case in (*WORLD_THERMAL_CASES, WORLD_BAG_COOKED_CASE) else set()) | {'commands', 'editEvidence', 'client'}}
+        outcome.update(effectsVerified=not case_issues, pendingRequestsVerified=not case_issues, pendingEditsVerified=not case_issues and selection['mode'] == 'toolkit' and case != SELECTED_CASE,
                        serverAuthorityVerified=not case_issues and selection['kind'] == 'mp')
         outcomes.append(dict(actor='client1', case=case, outcome=outcome))
     if not craft._ids(identities):

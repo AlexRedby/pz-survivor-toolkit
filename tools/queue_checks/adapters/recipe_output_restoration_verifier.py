@@ -12,7 +12,7 @@ def spec(case):
     if can:return can
     kind = 'dismantle' if 'dismantle' in case else 'opening'
     jar, unpack, mixed = 'jar' in case, 'unpack' in case, case == 'mixed-dismantle'
-    value = dict(kind=kind, option=not case.endswith('off'), eat=case == 'open-eat', jar=jar, mixed=mixed,
+    value = dict(kind=kind, option=not case.endswith('off'), eat=case in ('open-eat', 'open-eatsmart'), jar=jar, mixed=mixed,
                 recipe='Base.OpenJarOfFood' if jar else 'Base.UnpackBoxOfAdhesiveBandages' if unpack
                 else 'Base.DismantleR08MixedPowerBars' if mixed else 'Base.DismantlePowerBar'
                 if kind == 'dismantle' else 'Base.OpenCannedFood2',
@@ -21,6 +21,8 @@ def spec(case):
                 outputType='Base.CannedCarrots_Open' if jar else 'Base.Bandaid' if unpack
                 else 'Base.ElectricWire' if kind == 'dismantle' else 'Base.CannedSardinesOpen',
                 outputCount=24 if unpack else 1)
+    if case == 'open-eatsmart':
+        value['eatSmart'] = True
     if case in ('world-open-reachable','world-open-lost-reach','world-unpack-cancel-one'):
         value.update(world=True,lostReach=case=='world-open-lost-reach')
     if case=='world-unpack-cancel-one':value['cancelOne']=True
@@ -97,6 +99,7 @@ def seed_errors(ids):
             owned.append(ids['floorDecoyId'])
             if type(ids.get('actorOnlineID'))is not int:return ['Exact floor actor identity missing']
         if (any(type(ident) is not int for ident in owned) or len(set(owned)) != len(owned)
+                or ids.get('eatSmart', False) is not expected.get('eatSmart', False)
                 or len(ids['inputIds']) != (2 if expected['mixed'] else 1)
                 or any(ids.get(key) != value or type(ids.get(key)) is not type(value) for key, value in expected.items())
                 or base['case'] != ids['case'] or base['bagId'] != ids['bagId'] or base['worn'] is not True):
@@ -147,6 +150,8 @@ def result_errors(ids, injected, result, authority):
         tool = after[ids['toolId']]
         if any(tool.get(key) != before[ids['toolId']][key] for key in ('id', 'type', 'condition', 'favorite', 'weight')):
             errors.append('Kept native tool changed')
+        if wanted.get('eatSmart') and tool['container'] != before[ids['toolId']]['container']:
+            errors.append('Unrelated item left the original bag during EatSmart')
         tail = after[ids['tailId']]
         if (tail['pages'] != tail['totalPages'] or tail['container'] != 'root'
                 or any(tail.get(key) != before[ids['tailId']][key] for key in ('id', 'type', 'condition', 'favorite', 'weight', 'totalPages'))):
@@ -177,12 +182,53 @@ def result_errors(ids, injected, result, authority):
             errors.append('Exact native output quantity, type or destination differs')
         if wanted['jar'] and any(row['condition'] != 4 for row in lids):
             errors.append('Exact original lid condition did not survive native opening')
-        if wanted['eat'] and (len(output) != 1 or not number(output[0].get('hunger')) or abs(output[0]['hunger'] + .07) > .0001):
-            errors.append('Native half-eaten Sardines remainder differs')
+        remaining_hunger = .14 * (.63 if wanted.get('eatSmart') else .5)
+        if wanted['eat'] and (len(output) != 1 or not number(output[0].get('hunger'))
+                              or abs(output[0]['hunger'] + remaining_hunger) > .0001):
+            errors.append('Native Sardines remainder differs from the requested rounded portion')
         if len(after) != len(before) - len(ids['inputIds']) + len(new) + 1:
             errors.append('Whole operation item conservation differs')
     except (KeyError, TypeError, ValueError) as error:
         errors.append('Malformed recipe physical result: ' + str(error))
+    return errors
+
+
+def eat_smart_errors(ids, row, selection, trace, output_ids):
+    errors = []
+    menu = row['eatSmartMenu']
+    input_id = ids['inputIds'][0]
+    output_id = row.get('eatItemId')
+    editor = selection.get('options', {}).get('queue_editor_enabled', True)
+    stock = 'BulkFood.queueOne' if editor else 'ISInventoryPaneContextMenu.onEatItems'
+    expected_fraction = (1000 - 944.75) / 150
+    if (type(menu) is not dict or menu.get('entrypoint') != 'ISInventoryPaneContextMenu.createMenu'
+            or not isinstance(menu.get('source'), str)
+            or Path(menu['source'].replace('\\', '/')).name not in
+                ('ISInventoryPaneContextMenu.lua', 'ContextMenus.lua', 'ItemRetentionUI.lua')
+            or not isinstance(menu.get('callbackSource'), str)
+            or Path(menu['callbackSource'].replace('\\', '/')).name != 'ES_subMenuEat.lua'
+            or menu.get('dispatch') != 'ISContextMenu.onJoypadDown'
+            or menu.get('inputId') != input_id or menu.get('bagId') != ids['bagId']
+            or menu.get('portions') != [25, 50, 100] or menu.get('stockCallback') != stock
+            or menu.get('itemCalories') != 150 or menu.get('targetCalories') != 1000
+            or menu.get('playerCalories') != 944.75 or menu.get('percentage') != 37
+            or not number(menu.get('fraction')) or abs(menu['fraction'] - expected_fraction) > .00001):
+        errors.append('Actual EatSmartInt context goal or unique stock portions differ')
+    if (output_ids != [output_id] or row.get('eatStarts') != [dict(id=output_id, percentage=.37)]
+            or row.get('bodyInputIds') != [input_id]
+            or [action.get('type') for action in row['actions']].count('ISHandcraftAction') != 1):
+        errors.append('EatSmart did not start exactly one native meal on the newly opened item')
+    online_id = row.get('eatActorOnlineID')
+    if selection.get('kind') == 'mp':
+        if (type(online_id) is not int or online_id < 0 or 'eatRecipeData' in row
+                or row.get('eatCommands') != [dict(onlineID=online_id, id=output_id, percentage=.37)]):
+            errors.append('Exact native Host openAndEat command missing or duplicated')
+    elif (row.get('eatCommands') != [] or row.get('eatRecipeData') != dict(inputId=input_id, outputId=output_id,
+            outputType=ids['outputType'], percentage=37)):
+        errors.append('Exact native SP recipe data did not bind the consumed and opened items')
+    if (row.get('eatOutputTransfers') != [] or len(trace) != 1 or trace[0].get('id') != input_id or trace[0].get('type') != 'ISInventoryTransferAction'
+            or trace[0].get('from') != 'bag' or trace[0].get('to') != 'root'):
+        errors.append('EatSmart must use only the native bag pickup and retain the opened remainder in inventory')
     return errors
 
 
@@ -191,9 +237,12 @@ def evidence_errors(ids, injected, row, selection):
     errors = []
     try:
         duration = row.get('bodyDuration')
+        smart = ids['case'] == 'open-eatsmart'
+        producer = ('ISInventoryPaneContextMenu.createMenu/EatSmartInt' if smart else 'ISInventoryPaneContextMenu.onEatItems'
+                    if ids['eat'] else 'ISInventoryPaneContextMenu.OnNewCraft')
         opening = ids['option'] if ids['kind'] == 'opening' else not ids['option']
         if (row.get('case') != ids['case'] or row.get('recipe') != ids['recipe']
-                or row.get('producer') != ('ISInventoryPaneContextMenu.onEatItems' if ids['eat'] else 'ISInventoryPaneContextMenu.OnNewCraft')
+                or row.get('producer') != producer
                 or row.get('option') is not ids['option'] or row.get('openingOption') is not opening
                 or row.get('dismantleOption') is not (not opening) or row.get('editor') is not selection.get('options', {}).get('queue_editor_enabled', True)
                 or row.get('before') != ids['baseline'] or row.get('inputIds') != ids['inputIds']
@@ -203,15 +252,18 @@ def evidence_errors(ids, injected, row, selection):
                 or not row.get('actions') or not set(ids['inputIds']) <= set(row.get('bodyInputIds', []))):
             errors.append('Actual native producer, paid body, input selection, decoy timing or tail differs')
         if ids['eat']:
+            requested = 37 if smart else 50
             output_ids = [item['id'] for item in row['after']['outputs'] if item['type'] == ids['outputType']]
             if (row.get('eatCallback') != 'RecipeCodeOnCreate.openAndEat'
-                    or type(row.get('eatRequestedPercentage')) is not int or row['eatRequestedPercentage'] != 50
-                    or not number(row.get('eatActionPercentage')) or row['eatActionPercentage'] != 50
-                    or not number(row.get('eatActualPercentage')) or abs(row['eatActualPercentage']-.5) > .00001
+                    or type(row.get('eatRequestedPercentage')) is not int or row['eatRequestedPercentage'] != requested
+                    or not number(row.get('eatActionPercentage')) or row['eatActionPercentage'] != requested
+                    or not number(row.get('eatActualPercentage')) or abs(row['eatActualPercentage'] - requested / 100) > .00001
                     or row.get('eatProgress') is not True or output_ids != [row.get('eatItemId')]
                     or not number(row.get('eatDuration')) or row['eatDuration'] <= 1):
                 errors.append('Actual native eating did not use the exact newly opened item')
         trace = list(row['transfers'].values())
+        if smart:
+            errors.extend(eat_smart_errors(ids, row, selection, trace, output_ids))
         if not any(item.get('id') == ids['inputIds'][0] and item.get('from') == ('world' if ids.get('world') else 'floor'if ids.get('floor')else 'bag')
                    and item.get('to') == 'root' and item.get('progress') is True
                    and number(item.get('duration')) and item['duration'] > 1 for item in trace):
@@ -305,7 +357,7 @@ def evidence_errors(ids, injected, row, selection):
                     errors.append('Actual ordinary native walk did not establish lost reach')
             elif row.get('walk') not in (None,False):
                 errors.append('Reachable world source case unexpectedly walked away')
-    except (KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, TypeError, ValueError):
         errors.append('Malformed native recipe producer evidence')
     return errors
 

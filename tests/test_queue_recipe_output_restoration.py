@@ -17,7 +17,7 @@ def item(ident,kind,container='root',favorite=False,**extra):
     return dict(id=ident,type=kind,container=container,condition=10,favorite=favorite,weight=.1,**extra)
 
 
-def evidence(case,kind='sp'):
+def evidence(case,kind='sp',editor=True):
     contract=check.spec(case)
     inputs=[item(10,contract['inputType'],'world' if contract.get('world') else 'floor'if contract.get('floor')else 'bag')]
     if contract['mixed']:inputs.append(item(11,contract['inputType']))
@@ -43,7 +43,8 @@ def evidence(case,kind='sp'):
     injected=item(20,'Base.JarLid' if contract['jar'] else contract['outputType'],favorite=True)
     if contract.get('floor'):injected.update(pose=False,count=1)
     destination=('root'if contract['lostReach']else 'floor')if contract.get('floor')else ('root' if contract['lostReach'] else 'world') if contract.get('world') else ('bag' if contract['option']and not contract['eat']and not contract['mixed'] else 'root')
-    output=[item(30+n,contract['outputType'],destination,**(dict(hunger=-.07)if contract['eat']else{}))for n in range(contract['outputCount'])]
+    remaining_hunger = -.0882 if contract.get('eatSmart') else -.07
+    output=[item(30+n,contract['outputType'],destination,**(dict(hunger=remaining_hunger)if contract['eat']else{}))for n in range(contract['outputCount'])]
     if contract['jar']:output.append(dict(item(30+contract['outputCount'],'Base.JarLid',destination),condition=4))
     if contract.get('floor'):
         for value in output:value['count']=1;value['pose']=False if contract['lostReach']else dict(seed['floorPose'],extended=False,ignoreRemove=True)
@@ -59,7 +60,7 @@ def evidence(case,kind='sp'):
         result['cancelledId']=output[1]['id'];output[1]['container']='root'
     after={k:copy.deepcopy(v)for k,v in result.items()if k!='authority'}
     row=dict(case=case,status='passed',failureReason=False,recipe=seed['recipe'],producer='ISInventoryPaneContextMenu.OnNewCraft',option=seed['option'],
-             editor=True,before=copy.deepcopy(seed['baseline']),inputIds=seed['inputIds'],bodyInputIds=seed['inputIds']+[12],
+             editor=editor,before=copy.deepcopy(seed['baseline']),inputIds=seed['inputIds'],bodyInputIds=seed['inputIds']+[12],
              bodyProgress=True,bodyDuration=100,tailProgress=True,nativeDurations=True,injectProgress=.25,injected=injected,
              actions=[dict(type='ISHandcraftAction',duration=100)],transfers={'pickup':dict(id=10,**{'from':'bag','to':'root'},progress=True,duration=50)},
              after=after,authority=copy.deepcopy(result))
@@ -91,6 +92,20 @@ def evidence(case,kind='sp'):
     row['dismantleOption']=not row['openingOption']
     if contract['eat']:row.update(producer='ISInventoryPaneContextMenu.onEatItems',eatProgress=True,eatItemId=30,eatDuration=50,
                                  eatCallback='RecipeCodeOnCreate.openAndEat',eatRequestedPercentage=50,eatActionPercentage=50,eatActualPercentage=.5)
+    if contract.get('eatSmart'):
+        row.update(producer='ISInventoryPaneContextMenu.createMenu/EatSmartInt', bodyInputIds=[10],
+                   eatRequestedPercentage=37, eatActionPercentage=37, eatActualPercentage=.37,
+                   eatActorOnlineID=22, eatStarts=[dict(id=30, percentage=.37)], eatCommands=[], eatOutputTransfers=[])
+        row['transfers']['pickup']['type'] = 'ISInventoryTransferAction'
+        row['eatSmartMenu'] = dict(entrypoint='ISInventoryPaneContextMenu.createMenu', source='PZSurvivorToolkit/ItemRetentionUI.lua',
+                                   callbackSource='ES_subMenuEat.lua', inputId=10, bagId=1, portions=[25,50,100],
+                                   stockCallback='BulkFood.queueOne' if editor else 'ISInventoryPaneContextMenu.onEatItems',
+                                   playerCalories=944.75, itemCalories=150, targetCalories=1000,
+                                   fraction=(1000-944.75)/150, percentage=37, dispatch='ISContextMenu.onJoypadDown')
+        if kind == 'mp':
+            row['eatCommands'].append(dict(onlineID=22, id=30, percentage=.37))
+        else:
+            row['eatRecipeData'] = dict(inputId=10, outputId=30, outputType='Base.CannedSardinesOpen', percentage=37)
     return seed,injected,result,row
 
 
@@ -142,6 +157,50 @@ class RecipeOutputRestorationTests(unittest.TestCase):
         self.assertTrue(check.evidence_errors(seed,injected,row,dict(options={})))
         result['outputs'][0]['hunger']=-.14
         self.assertTrue(check.result_errors(seed,injected,result,True))
+
+    def test_eatsmart_menu_and_exact_native_consumption(self):
+        def duplicate_starts(row): row['eatStarts'].append(copy.deepcopy(row['eatStarts'][0]))
+        def extra_transfer(row): row['transfers']['fakeReturn'] = dict(id=30,to='bag')
+        def edit_menu(field,value): return lambda row: row['eatSmartMenu'].update({field:value})
+
+        for kind in ('sp','mp'):
+            for editor in (True,False):
+                selection = dict(kind=kind, options=dict(queue_editor_enabled=editor))
+                seed,injected,result,row = evidence('open-eatsmart',kind,editor)
+                with self.subTest(kind=kind,editor=editor):
+                    self.assertEqual(check.seed_errors(seed),[])
+                    self.assertEqual(check.result_errors(seed,injected,result,True),[])
+                    self.assertEqual(check.evidence_errors(seed,injected,row,selection),[])
+                mutations = {
+                    'direct dispatch': edit_menu('dispatch','call fixture callback'),
+                    'wrong menu': edit_menu('source','OtherItemRetentionUI.lua'),
+                    'wrong callback': edit_menu('callbackSource','WrongES_subMenuEat.lua'),
+                    'duplicate stock portion': edit_menu('portions',[25,50,50,100]),
+                    'wrong can': edit_menu('inputId',13),
+                    'wrong original bag': edit_menu('bagId',20),
+                    'changed calories': edit_menu('itemCalories',200),
+                    'unrounded action': lambda row: row.update(eatActualPercentage=(1000-944.75)/150),
+                    'wrong opened ID': lambda row: row.update(eatItemId=13),
+                    'unexpected native input': lambda row: row['bodyInputIds'].append(12),
+                    'second eat': duplicate_starts,
+                    'synthetic return': extra_transfer,
+                    'started output transfer': lambda row: row['eatOutputTransfers'].append(30),
+                    'false stock owner': edit_menu('stockCallback', 'ISInventoryPaneContextMenu.onEatItems' if editor else 'BulkFood.queueOne'),
+                }
+                if kind == 'mp':
+                    mutations['duplicate authority command'] = lambda row: row['eatCommands'].append(copy.deepcopy(row['eatCommands'][0]))
+                    mutations['wrong authority actor'] = lambda row: row['eatCommands'][0].update(onlineID=99)
+                else:
+                    mutations['wrong recipe output'] = lambda row: row['eatRecipeData'].update(outputId=13)
+                    mutations['missing recipe data'] = lambda row: row.pop('eatRecipeData')
+                for name, mutate in mutations.items():
+                    invalid = copy.deepcopy(row)
+                    mutate(invalid)
+                    with self.subTest(kind=kind,editor=editor,mutation=name):
+                        self.assertTrue(check.evidence_errors(seed,injected,invalid,selection))
+                after_two_bites = copy.deepcopy(result)
+                after_two_bites['outputs'][0]['hunger'] = -.14 * (1 - 2 * .37)
+                self.assertTrue(check.result_errors(seed,injected,after_two_bites,True))
 
     def test_swapped_or_coupled_output_settings_cannot_pass(self):
         for case in LEGACY_CASES:

@@ -36,6 +36,7 @@ class FoodAdapterTests(unittest.TestCase):
                 continue
             bag, enabled, depletion = case in food.BAG_CASES, self.selection['mode'] == 'toolkit', case == food.DEPLETION_CASE
             smart, utensil, cookable = case in food.SMART_CASES, case in food.UTENSIL_CASES, case in food.ALL_COOKABLE_CASES
+            selected = case == food.SELECTED_CASE
             replacement = case in food.ALL_REPLACEMENT_CASES
             custom_weight = case in food.CUSTOM_WEIGHT_CASES
             extra_weight = case in food.EXTRA_WEIGHT_CASES
@@ -56,6 +57,9 @@ class FoodAdapterTests(unittest.TestCase):
                         source=storage_source if bag else 'root', foodCount=1, foodTypeCount=1, deleted=False,
                         anchorId=base + 2, anchorType='Base.WaterBottle', anchorAmount=1.0,
                         anchorCount=1, anchorThirstChange=-.5, hunger=.2 if smart else .8, thirst=.8, foodTimer=0, foodLevel=0)
+            if selected:
+                prep.update(hunger=.5, foodTypeCount=2, secondId=base + 3, secondType='Base.Cereal',
+                            secondBaseHunger=-.4, secondRemaining=-.4, secondCount=1, secondSource='root')
             if thermal:
                 prep.update(cookable=True, cooked=cooked, burnt=False, rotten=False, fertilized=False,
                             heat=1, inventoryTemperature=1)
@@ -91,12 +95,15 @@ class FoodAdapterTests(unittest.TestCase):
                             forkCondition=5 if case == food.UTENSIL_MOVE_CASE else 0,
                             spoonId=base + 4, spoonType='Base.Spoon', spoonCount=1,
                             spoonSource='root' if case == food.UTENSIL_MOVE_CASE else 'bag', spoonCondition=5)
-            fraction = (.125 if cancel else .75) if utensil else (.375 if cancel else .5) if smart else 1 if depletion else .5 if bag else .25 if cancel else .75
+            fraction = (.125 if cancel else .75) if utensil else (.375 if cancel else .5) if smart else 1 if depletion else .5 if bag or selected else .25 if cancel else .75
             receipt = {key: value for key, value in prep.items() if key in food.RECEIPT_KEYS | (food.UTENSIL_RECEIPT_KEYS if utensil else set()) | (food.COOKABLE_RECEIPT_KEYS if thermal else set()) | (food.REPLACEMENT_RECEIPT_KEYS if replacement else set()) | (food.CONSUMPTION_RECEIPT_KEYS if consumption else set()) | (food.EXTRA_WEIGHT_RECEIPT_KEYS if extra_weight else set()) | (food.CAPACITY_RECEIPT_KEYS if capacity_case else set()) | (food.WORLD_RECEIPT_KEYS if world else set()) | (food.WORLD_BAG_RECEIPT_KEYS if nested else set()) | (food.WORLD_THERMAL_RECEIPT_KEYS if world and thermal else set())}
             receipt.update(remaining=prep['remaining'] - prep['baseHunger'] * fraction if smart else prep['baseHunger'] * (1 - fraction), source='deleted' if depletion else 'root' if not bag or enabled and not tight else storage_source,
                            foodCount=0 if depletion else 1, foodTypeCount=0 if depletion else 1, deleted=depletion,
                            anchorAmount=.5, anchorThirstChange=-.25, hunger=prep['hunger'] + prep['baseHunger'] * fraction * (1.3 if cooked else 1),
                            thirst=.55 - (.1 * fraction if cookable and not cooked else 0))
+            if selected:
+                receipt.update({key: prep[key] for key in food.SELECTED_RECEIPT_KEYS})
+                receipt.update(foodTypeCount=2, secondRemaining=-.2 if enabled else -.4, hunger=.1 if enabled else .3)
             if consumption:
                 receipt['foodWeight'] = .5 + .12 * (1 - fraction) if extra_weight else prep['foodWeight'] if custom_weight else .2 + .6 * (1 - fraction)
             if extra_weight:
@@ -116,6 +123,8 @@ class FoodAdapterTests(unittest.TestCase):
                              dispatchSource=prep['source'], menuDispatched=not bag, nativeDuration=464 if portion == 1 else 232,
                              progress=not (cancel and n == 0), cancelled=cancel and n == 0, pickupObserved=bag)
                         for n, portion in enumerate([.625, .125] if utensil else [.125, .375] if smart else [.25, 1] if depletion else [.5] if bag else [.5, .25])]
+            if selected:
+                commands = [commands[0], dict(commands[0], id=prep['secondId'])] if enabled else commands[:1]
             if thermal:
                 for command in commands:
                     command.update(cooked=cooked, dispatchHeat=1)
@@ -126,12 +135,20 @@ class FoodAdapterTests(unittest.TestCase):
                                    forkId=prep['forkId'] if case == food.UTENSIL_MOVE_CASE else -1, spoonId=prep['spoonId'])
             if smart:
                 for command, goal in zip(commands, (15, 5)):
-                    command.update(smartGoal=goal, dispatchHunger=prep['hunger'])
+                    command.update(smartGoal=goal, dispatchHunger=prep['hunger'],
+                                   servings='BulkFood.queueOne' if enabled else 'ISInventoryPaneContextMenu.onEatItems',
+                                   menuMethod='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp')
             edit = dict(emptyStart=True, anchorRunning=True, anchorProgress=True, anchorDuration=460,
                         contractsVerified=enabled, reordered=enabled and case in (food.MOVE_CASE, food.BAG_CASE, food.SMART_MOVE_CASE, food.UTENSIL_MOVE_CASE, food.COOKED_MOVE_CASE, food.RAW_MOVE_CASE, food.REPLACEMENT_MOVE_CASE, food.CONSUMPTION_MOVE_CASE, food.CUSTOM_WEIGHT_MOVE_CASE, food.EXTRA_WEIGHT_MOVE_CASE, food.EXTRA_BAG_CASE, food.WORLD_CASE, food.WORLD_BAG_CASE, food.WORLD_COOKED_CASE, food.WORLD_REPLACEMENT_CASE, food.WORLD_BAG_COOKED_CASE),
                         waitingCancel=cancel, moveRejected=enabled and (bag or depletion), cancelRejected=enabled and bag,
                         manualPickup=bag, untouchedBefore=True, nativeDurationsUnchanged=True,
                         order=[1] if bag else [1, 2] if depletion else [2] if cancel else [2, 1] if enabled else [1, 2])
+            if selected:
+                selected_ids = [prep['foodId'], prep['secondId']]
+                edit.update(contractsVerified=False, order=[1, 2] if enabled else [1],
+                            menuMethod='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp',
+                            standardRows=3, selectedRows=3 if enabled else 0, selectedIds=selected_ids,
+                            queuedIds=selected_ids if enabled else selected_ids[:1], smartGoal=15, smartRows=1)
             if extra_weight:
                 edit['weightBounds'] = {}
                 for name, actual in [('food', prep['foodWeight']),
@@ -601,7 +618,7 @@ end
                 self.assertEqual([], result['issues'])
                 for outcome in result['outcomes']:
                     self.assertIs(outcome['outcome']['effectsVerified'], True)
-                    self.assertIs(outcome['outcome']['pendingEditsVerified'], mode == 'toolkit')
+                    self.assertIs(outcome['outcome']['pendingEditsVerified'], mode == 'toolkit' and outcome['case'] != food.SELECTED_CASE)
                     self.assertIs(outcome['outcome']['serverAuthorityVerified'], kind == 'mp')
 
     def test_server_receipts_not_client_claims_and_ordered_fresh_identities(self):
@@ -726,6 +743,67 @@ end
                     with self.subTest(kind=kind, mode=mode, fault=fault):
                         self.assertTrue(self.verify((rows, raw))['issues'])
 
+    def test_selected_half_requires_exact_menu_targets_native_starts_and_item_effects(self):
+        for mode in ('native', 'toolkit'):
+            self.selection.update(kind='mp', mode=mode)
+            rows, raw = self.single(food.SELECTED_CASE)
+            checked = self.verify((rows, raw))
+            self.assertEqual([], checked['issues'])
+            outcome = checked['outcomes'][0]['outcome']
+            self.assertTrue(outcome['serverAuthorityVerified'])
+            self.assertFalse(outcome['pendingEditsVerified'])
+            self.assertEqual(-.2 if mode == 'toolkit' else -.4, outcome['secondRemaining'])
+            with self.subTest(mode=mode, fault='client-only authority'):
+                self.assertTrue(self.verify((rows, raw), wrong_authority=True)['issues'])
+
+            for fault in ('duplicate-prep-id', 'duplicate-command', 'wrong-order', 'wrong-first-command',
+                          'wrong-dose', 'wrong-prep-count', 'wrong-prep-base', 'wrong-second-amount',
+                          'wrong-second-source', 'wrong-second-id', 'wrong-client-id', 'wrong-food-hunger',
+                          'wrong-menu', 'extra-edit-key', 'missing-receipt-key', 'extra-receipt-key',
+                          'extra-client-key', 'extra-event-key'):
+                rows, raw = self.single(food.SELECTED_CASE)
+                row, prep, receipt = rows[1], raw[0][1], raw[1][1]
+                if fault == 'duplicate-prep-id': prep['secondId'] = prep['foodId']
+                elif fault == 'duplicate-command': row['commands'][-1:] = [row['commands'][0]] * 2
+                elif fault == 'wrong-order': row['editEvidence']['selectedIds'] = [prep['secondId'], prep['foodId']]
+                elif fault == 'wrong-first-command': row['commands'][0]['id'] = prep['secondId']
+                elif fault == 'wrong-dose': row['commands'][-1]['portion'] = .25
+                elif fault == 'wrong-prep-count': prep['foodTypeCount'] = 1
+                elif fault == 'wrong-prep-base': prep['secondBaseHunger'] = -.2
+                elif fault == 'wrong-second-amount':
+                    for endpoint in (row, row['client'], receipt):
+                        endpoint['secondRemaining'] = -.4 if mode == 'toolkit' else -.2
+                elif fault == 'wrong-second-source':
+                    for endpoint in (row, row['client'], receipt):
+                        endpoint['secondSource'] = 'bag'
+                elif fault == 'wrong-second-id':
+                    for endpoint in (row, row['client'], receipt):
+                        endpoint['secondId'] = 999
+                elif fault == 'wrong-client-id': row['client']['secondId'] = prep['foodId']
+                elif fault == 'wrong-food-hunger':
+                    for endpoint in (row, row['client'], receipt):
+                        endpoint['hunger'] = .5
+                elif fault == 'wrong-menu': row['editEvidence']['selectedRows'] = 1
+                elif fault == 'extra-edit-key': row['editEvidence']['extra'] = True
+                elif fault == 'missing-receipt-key': receipt.pop('secondCount')
+                elif fault == 'extra-receipt-key': receipt['extra'] = True
+                elif fault == 'extra-client-key': row['client']['extra'] = True
+                else: row['extra'] = True
+                with self.subTest(mode=mode, fault=fault):
+                    self.assertTrue(self.verify((rows, raw))['issues'])
+
+    def test_selected_second_id_must_not_overlap_another_case(self):
+        self.selection['cases'] = [food.MOVE_CASE, food.SELECTED_CASE]
+        rows, raw = self.evidence()
+        row, prep, receipt = rows[2], raw[2][1], raw[3][1]
+        duplicate = raw[0][1]['foodId']
+        for endpoint in (prep, receipt, row, row['client']):
+            endpoint['secondId'] = duplicate
+        row['commands'][1]['id'] = duplicate
+        for key in ('selectedIds', 'queuedIds'):
+            row['editEvidence'][key][1] = duplicate
+        self.assertEqual(['Food fixture identities overlap between cases'], self.verify((rows, raw))['issues'])
+
     def test_smart_portions_use_public_goals_and_original_food_not_remaining(self):
         for kind in ('sp', 'mp'):
             for mode in ('native', 'toolkit'):
@@ -737,7 +815,7 @@ end
                     self.assertEqual([15, 5], [c['smartGoal'] for c in rows[1]['commands']])
                     expected = -.15 if mode == 'toolkit' and case == food.SMART_CANCEL_CASE else -.1
                     self.assertAlmostEqual(expected, raw[1][1]['remaining'])
-                    for fault in ('missing-goal', 'wrong-goal', 'boolean-goal', 'string-goal',
+                    for fault in ('missing-goal', 'wrong-goal', 'boolean-goal', 'string-goal', 'shortcut', 'wrong-servings',
                                   'missing-hunger', 'boolean-hunger', 'unrelated-hunger', 'wrong-formula',
                                   'remainder-fraction', 'double-fraction', 'fake-menu', 'fake-action',
                                   'not-started', 'wrong-order', 'wrong-effect'):
@@ -745,6 +823,8 @@ end
                         command = rows[1]['commands'][1]
                         if fault == 'missing-goal': command.pop('smartGoal')
                         elif fault == 'wrong-goal': command['smartGoal'] = 15
+                        elif fault == 'shortcut': command['menuMethod'] = 'ES_subMenuEat'
+                        elif fault == 'wrong-servings': command['servings'] = 'unrelated'
                         elif fault == 'boolean-goal': command['smartGoal'] = True
                         elif fault == 'string-goal': command['smartGoal'] = '5'
                         elif fault == 'missing-hunger': command.pop('dispatchHunger')

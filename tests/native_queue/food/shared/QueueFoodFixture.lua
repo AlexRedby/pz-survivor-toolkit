@@ -17,7 +17,7 @@ function Fixture.scenario(case)
  local world=worldBag or worldCooked or worldRaw or case=='food-world-cooking-replacement-edit-pickup-return'
   or case=='food-world-edit-pickup-return'or case=='food-world-tight-capacity'
  local consumption=extraWeight or customWeight or case=='food-consumption-replacement-move-portions'or case=='food-consumption-replacement-cancel-first-portion'
- return {full=isFull(case),bag=extraBag or case=='food-bag-edit-pickup-return',world=world,worldBag=worldBag,worldCapacity=worldRaw or case=='food-world-tight-capacity'or case=='food-world-bag-tight-capacity',capacity=case=='food-extra-weight-bag-capacity',
+ return {full=isFull(case),selected=case=='food-selected-half',bag=extraBag or case=='food-bag-edit-pickup-return',world=world,worldBag=worldBag,worldCapacity=worldRaw or case=='food-world-tight-capacity'or case=='food-world-bag-tight-capacity',capacity=case=='food-extra-weight-bag-capacity',
   cancel=case=='food-root-cancel-first-portion'or case=='food-smart-cancel-first-portion'or case=='food-utensil-cancel-first-portion'
    or case=='food-cooked-cancel-first-portion'or case=='food-raw-cookable-cancel-first-portion'
    or case=='food-cooking-replacement-cancel-first-portion'or case=='food-consumption-replacement-cancel-first-portion'
@@ -59,6 +59,11 @@ function Fixture.items(player,ids,allowDeleted)
   or not food and not(allowDeleted and (Fixture.scenario(ids.case).depletion or Fixture.scenario(ids.case).full))
   or food and food:getFullType()~=foodType(ids.case) or not anchor or anchor:getFullType()~=Fixture.anchorType then return end
  local result={bag=bag,food=food,anchor=anchor,storage=storage,object=object}
+ if ids.case=='food-selected-half'then
+  local second=root:getItemById(ids.secondId)
+  if not second or second==food or second:getContainer()~=root or second:getFullType()~=Fixture.foodType then return end
+  result.second=second
+ end
  if Fixture.scenario(ids.case).worldBag then
   local nested=storage:getItemById(ids.worldBagId)
   if not instanceof(nested,'InventoryContainer')or nested:getFullType()~='Base.Bag_Schoolbag'
@@ -108,6 +113,13 @@ function Fixture.snapshot(player,ids)
   foodCount=count(root,ids.foodId),foodTypeCount=count(root,nil,foodType(ids.case)),deleted=not food,
   anchorId=ids.anchorId,anchorType=anchor:getFullType(),anchorAmount=anchor:getFluidContainer():getAmount(),anchorCount=count(root,ids.anchorId),anchorThirstChange=anchor:getFluidContainer():getProperties():getThirstChange(),
   hunger=player:getStats():get(CharacterStat.HUNGER),thirst=player:getStats():get(CharacterStat.THIRST),bagCount=count(root,ids.bagId)}
+ if state.second then
+  local second=state.second
+  if not finite(second:getBaseHunger())or not finite(second:getHungChange())then return end
+  result.secondId,result.secondType,result.secondSource=second:getID(),second:getFullType(),'root'
+  result.secondCount=count(root,second:getID())
+  result.secondBaseHunger,result.secondRemaining=second:getBaseHunger(),second:getHungChange()
+ end
  if state.storage then
   local storage,object=state.storage,state.object;local square=object:getSquare()
   result.foodCount=result.foodCount+count(storage,ids.foodId);result.foodTypeCount=result.foodTypeCount+count(storage,nil,foodType(ids.case))
@@ -192,6 +204,7 @@ function Fixture.prepare(player,case,previous)
   local old=assert(Fixture.items(player,previous.ids,true),'previous fixture identities missing')
   assert(not player:isEquipped(old.bag)and count(root,old.bag:getID())==1,'previous bag equipped/duplicated')
   local cleanup={old.anchor}
+  if old.second then cleanup[#cleanup+1]=old.second end
   if old.worldFiller then cleanup[#cleanup+1]=old.worldFiller end
   if old.filler then cleanup[#cleanup+1]=old.filler end
   if old.fork then cleanup[#cleanup+1]=old.fork;cleanup[#cleanup+1]=old.spoon end
@@ -320,7 +333,7 @@ function Fixture.prepare(player,case,previous)
   assert(food:getContainer()==root and food:getBaseHunger()==base and math.abs(food:getHungChange()-base*.75)<.00001,
    'native partial-food preparation failed')
  end
- player:getStats():set(CharacterStat.HUNGER,spec.smart and .2 or .8);player:getStats():set(CharacterStat.THIRST,.8)
+ player:getStats():set(CharacterStat.HUNGER,spec.smart and .2 or spec.selected and .5 or .8);player:getStats():set(CharacterStat.THIRST,.8)
  player:getBodyDamage():setHealthFromFoodTimer(0);player:getMoodles():Update()
  if isServer()then
   sendAddItemToContainer(root,bag);if not spec.bag and not storage then sendAddItemToContainer(root,food)end;sendAddItemToContainer(root,anchor)
@@ -328,6 +341,12 @@ function Fixture.prepare(player,case,previous)
   if spec.utensil then sendAddItemToContainer(root,spec.cancel and fork or spoon)end
  end
  local ids={case=case,bagId=bag:getID(),foodId=food:getID(),anchorId=anchor:getID()}
+ if spec.selected then
+  local second=assert(root:AddItem(Fixture.foodType))
+  assert(second~=food and second:getID()~=food:getID()and second:getHungChange()==food:getHungChange())
+  ids.secondId=second:getID()
+  if isServer()then sendAddItemToContainer(root,second)end
+ end
  if worldBag then ids.worldBagId=worldBag:getID()end
  if storage then
   local square=object:getSquare()
@@ -344,6 +363,7 @@ end
 function Fixture.resolve(player,ids)
  local result=Fixture.items(player,ids);local current=result and Fixture.snapshot(player,ids)
  if not current or current.source~=ids.source or math.abs(current.remaining-ids.remaining)>.00001
+  or result.second and math.abs(current.secondRemaining-ids.secondRemaining)>.00001
   or math.abs(current.anchorAmount-ids.anchorAmount)>.00001 then return end
  return result
 end
@@ -378,6 +398,12 @@ function Fixture.verify(state)
  local value=Fixture.snapshot(state.player,state.ids)
  if not value then return nil,'food fixture exact identity/endpoint missing'end
  if isFull(state.case)then return full().verify(state,value)end
+ if state.ids.secondId then
+  local expected=require('QueueTestSelection').mode=='toolkit'and .5 or 1
+  if value.secondCount~=1 or value.secondId~=state.ids.secondId
+   or math.abs(value.secondRemaining-state.ids.secondRemaining*expected)>.00001
+   or math.abs(value.remaining-state.ids.remaining*.5)>.00001 then return nil,'pending or incorrect selected food effect'end
+ end
  local depletion=Fixture.scenario(state.case).depletion
  if value.foodCount~=(depletion and 0 or 1)or value.bagCount~=1 or value.anchorCount~=1
   or value.foodTypeCount~=state.ids.foodTypeCount-(depletion and 1 or 0)then return nil,'food fixture identity count differs'end

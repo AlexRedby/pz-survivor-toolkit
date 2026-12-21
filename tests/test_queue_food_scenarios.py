@@ -87,6 +87,20 @@ class FoodScenarioTests(unittest.TestCase):
                     self.assertEqual('passed' if mode == 'toolkit' else 'not-applicable',
                                      self.row(recorded, action, scenario, kind, mode)['status'])
 
+    def test_selected_menu_scenario_covers_requests_and_authority_without_edits(self):
+        action = 'eat-selected'
+        self.assertEqual({'success-queued', 'server-authority'}, set(self.suite['scenario_actions'][action]['checks']))
+        for kind in ('sp', 'mp'):
+            for mode in ('native', 'toolkit'):
+                with self.subTest(kind=kind, mode=mode):
+                    cases, mods = scenarios.select(self.suite, 'success-queued', action, kind, mode)
+                    self.assertEqual([food.SELECTED_CASE], cases)
+                    self.assertEqual(sorted(food.MODS), mods)
+                    recorded = self.recorded(kind, mode)
+                    self.assertEqual('passed', self.row(recorded, action, 'success-queued', kind, mode)['status'])
+                    self.assertEqual('passed' if kind == 'mp' else 'not-applicable',
+                                     self.row(recorded, action, 'server-authority', kind, mode)['status'])
+
     def test_nested_world_bag_scenarios_are_sp_only_without_authority_claims(self):
         action = 'eat-world-bag-transfers'
         binding = self.suite['scenario_actions'][action]
@@ -195,7 +209,7 @@ class FoodScenarioTests(unittest.TestCase):
         smart = self.suite['scenario_actions']['eat-smart-portions']
         self.assertEqual({'success-queued', 'repeat-same', 'move-independent', 'cancel-waiting', 'server-authority'},
                          set(smart['checks']))
-        for phrase in ('ES_subMenuEat', '15 then 5', 'original-food', 'Native controls', 'No physical menu input'):
+        for phrase in ('ISInventoryPaneContextMenu.createMenu', 'ISContextMenu.onMouseUp', '15 then 5', 'original-food', 'Native controls', 'No physical menu input'):
             self.assertIn(phrase, smart['scope'])
         for action in ('eat-portions', 'eat-transfers'):
             self.assertFalse(set(food.SMART_CASES) & {case for binding in

@@ -73,12 +73,13 @@ local function opened(data, character)
     end
 end
 
--- In B42.22 the SP callback divides integer percentages by 100. It still
--- queues the right food. Repair that new, unstarted row before the craft yields.
+-- The native SP callback divides integer percentages by 100. EatSmart can
+-- request any rounded partial percentage. Repair only the native zero row
+-- for the new food before the opening craft yields.
 local function partialSelection(data, character)
     if not character or isClient() or isServer() then return end
     local percent = data:getEatPercentage()
-    if percent ~= 25 and percent ~= 50 then return end
+    if type(percent) ~= "number" or percent <= 0 or percent >= 100 or percent % 1 ~= 0 then return end
     if not Food.supports(data:getRecipe()) then return end
     local created = data:getAllCreatedItems()
     if created:size() ~= 1 then return end

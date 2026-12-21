@@ -66,6 +66,10 @@ Events.OnServerCommand.Add(function(module,command,args)
  table.sort(row.consumed,function(a,b)return a.id<b.id end);table.sort(row.outputs,function(a,b)return a.id<b.id end)
  evidence.serverCreated[#evidence.serverCreated+1]=row;raw('NATIVE_CREATED',{case=ids.case,receipt=row})
 end)
+local EatSmart=require 'QueueRecipeEatSmart'
+for _,case in ipairs(config.cases)do if case=='open-eatsmart'then
+ EatSmart.install(function()return phase,ids,evidence end);break
+end end
 local CanObservation=require 'QueueRecipeCanObservation'
 for _,case in ipairs(config.cases)do if case:sub(1,4)=='can-'then
  CanObservation.install(F,function()return phase,ids,state,evidence,body end,raw);break
@@ -154,8 +158,14 @@ local function produce()
    end
   end
   assert(evidence.eatCallback=='RecipeCodeOnCreate.openAndEat','native meal callback declaration differs')
-  evidence.eatRequestedPercentage=50
-  T.ActionQueueOperations.run(ISInventoryPaneContextMenu.onEatItems,{input},.5,player:getPlayerNum(),recipe,50)
+  if ids.eatSmart then
+   evidence.producer='ISInventoryPaneContextMenu.createMenu/EatSmartInt';evidence.eatStarts={};evidence.eatCommands={};evidence.eatOutputTransfers={}
+   evidence.eatActorOnlineID=player:getOnlineID()
+   EatSmart.dispatch(player,input,state.bag,pane.inventoryPane,recipe,evidence)
+  else
+   evidence.eatRequestedPercentage=50
+   T.ActionQueueOperations.run(ISInventoryPaneContextMenu.onEatItems,{input},.5,player:getPlayerNum(),recipe,50)
+  end
  else
   T.ActionQueueOperations.run(ISInventoryPaneContextMenu.OnNewCraft,input,recipe,player:getPlayerNum(),false)
  end
@@ -165,7 +175,7 @@ local function produce()
  end
  assert(body and body.craftRecipe==recipe,'native producer failed to queue exact handcraft')
  if ids.can then CanObservation.afterProduce(evidence,body,ids)end
- if ids.eat then evidence.eatActionPercentage=body.eatPercentage;assert(body.eatPercentage==50,'native meal requested wrong percentage')end
+ if ids.eat then evidence.eatActionPercentage=body.eatPercentage;assert(body.eatPercentage==evidence.eatRequestedPercentage,'native meal requested wrong percentage')end
  evidence.bodyInputIds={};for n=0,body.items:size()-1 do local item=body.items:get(n);evidence.bodyInputIds[#evidence.bodyInputIds+1]=item:getID()end
  table.sort(evidence.bodyInputIds)
  if source then
@@ -330,6 +340,7 @@ require('QueuePreflight').onTick(Events,function()
    quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
    assert(evidence.bodyProgress and evidence.tailProgress and evidence.injected and(not ids.eat or evidence.eatProgress)and(not ids.cancelOne or evidence.cancelled and evidence.cancelled.accepted),'native recipe, concurrent decoy, eat or independent tail did not progress')
    if ids.can then CanObservation.finish(evidence,body)end
+   if ids.eatSmart then EatSmart.finish(body,evidence)end
    if ids.floor then
     evidence.nativeCreatedIds={}
     if isClient()then

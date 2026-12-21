@@ -12,7 +12,7 @@ function F.spec(case)
  local jar=case:find('jar',1,true)~=nil
  local unpack=case:find('unpack',1,true)~=nil
  local mixed=case=='mixed-dismantle'
- return{kind=kind,option=case:sub(-3)~='off',eat=case=='open-eat',jar=jar,mixed=mixed,
+ return{kind=kind,option=case:sub(-3)~='off',eat=case=='open-eat' or case=='open-eatsmart',jar=jar,mixed=mixed,
   recipe=jar and'Base.OpenJarOfFood'or unpack and'Base.UnpackBoxOfAdhesiveBandages'or mixed and'Base.DismantleR08MixedPowerBars'or kind=='dismantle'and'Base.DismantlePowerBar'or'Base.OpenCannedFood2',
   inputType=jar and'Base.CannedCarrots'or unpack and'Base.AdhesiveBandageBox'or kind=='dismantle'and'Base.PowerBar'or'Base.CannedSardines',
   outputType=jar and'Base.CannedCarrots_Open'or unpack and'Base.Bandaid'or kind=='dismantle'and'Base.ElectricWire'or'Base.CannedSardinesOpen',
@@ -68,6 +68,7 @@ function F.prepare(player,case,target,proof,previous)
  local ids={case=case,recipe=spec.recipe,inputType=spec.inputType,outputType=spec.outputType,outputCount=spec.outputCount,
   option=spec.option,kind=spec.kind,eat=spec.eat,jar=spec.jar,mixed=spec.mixed,bagId=bag:getID(),inputIds={input:getID()},toolId=tool:getID(),
   decoyId=decoy:getID(),unrelatedId=unrelated:getID(),tailId=book:getID(),placement=P.target(target),placementProof=proof}
+ if case=='open-eatsmart'then ids.eatSmart=true end
  if spec.mixed then local other=assert(root:AddItem(spec.inputType));other:setFavorite(false);ids.inputIds[#ids.inputIds+1]=other:getID()end
  player:setWornItem(bag:canBeEquipped(),bag)
  player:getStats():set(CharacterStat.HUNGER,.8);player:getBodyDamage():setHealthFromFoodTimer(0);player:getMoodles():Update()
@@ -102,6 +103,7 @@ function F.verify(s)
  if not F.same(found[s.injected.id],s.injected)then return end
  local tool=found[ids.toolId];local before=s.before[ids.toolId]
  if not tool or tool.type~=before.type or tool.condition~=before.condition or tool.favorite~=before.favorite or tool.weight~=before.weight then return end
+ if ids.eatSmart and tool.container~=before.container then return end
  local tail=found[ids.tailId];if not tail or tail.pages~=tail.totalPages or tail.container~='root'then return end
  local outputs={};for _,row in ipairs(value.items)do if not s.before[row.id]and row.id~=s.injected.id then outputs[#outputs+1]=row end end
  local count,lids=0,0;local destination=ids.option and not ids.mixed and not ids.eat and'bag'or'root'
@@ -110,8 +112,8 @@ function F.verify(s)
   if row.type==ids.outputType then
    count=count+1
    if ids.eat then
-    -- Native openAndEat performs half of the newly produced full food.
-    local output=F.find(s.player,row.id);if not output or math.abs(row.hunger-output:getScriptItem():getHungerChange()/100*.5)>.0001 then return end
+    local remaining=ids.eatSmart and .63 or .5
+    local output=F.find(s.player,row.id);if not output or math.abs(row.hunger-output:getScriptItem():getHungerChange()/100*remaining)>.0001 then return end
    end
   elseif ids.jar and row.type=='Base.JarLid'then if row.condition~=4 then return end;lids=lids+1 else return end
  end

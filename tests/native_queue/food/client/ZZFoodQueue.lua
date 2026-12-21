@@ -6,6 +6,7 @@ require 'TimedActions/ISUnequipAction'
 require 'TimedActions/ISInventoryTransferAction'
 local Fixture=require 'QueueFoodFixture'
 local Full=require 'QueueFoodFullClient'
+local Menu=require 'QueueFoodMenu'
 local Checks=require 'QueueScenarioChecks'
 local Progress=require 'QueueFoodProgress'
 local Receipt=require 'QueueFoodReceipt'
@@ -75,39 +76,22 @@ local function capture(callback)
  ISTimedActionQueue.add=function(action)actions[#actions+1]=action;return add(action)end
  local ok,problem=pcall(callback);ISTimedActionQueue.add=add;assert(ok,problem);return actions
 end
-local function smartOption(player,food,goal)
- local options=assert(PZAPI.ModOptions:getOptions('EatSmart'))
- local enabled,target=options:getOption('2'),options:getOption('3')
- local oldEnabled,oldTarget=enabled:getValue(),target:getValue()
- enabled:setValue(true);target:setValue(goal)
- local menu=ISContextMenu.get(player:getPlayerNum(),0,0)
- local ok,problem=pcall(ES_subMenuEat,menu,{food},{food},player:getPlayerNum(),player)
- enabled:setValue(oldEnabled);target:setValue(oldTarget);menu:setVisible(false)
- assert(ok,problem)
- local hunger=player:getStats():get(CharacterStat.HUNGER)
- local fraction=(hunger-goal/100)/-food:getBaseHunger()
- local found
- for _,option in ipairs(menu.options)do
-  if option.ES_EatSmart and option.onSelect and not option.notAvailable and not option.param5
-   and type(option.param1)=='number'and math.abs(option.param1-fraction)<.000001 then
-   assert(not found,'ambiguous EatSmart hunger option');found=option
-  end
- end
- assert(found and found.target[1]==food and found.param2==player:getPlayerNum(),'EatSmart goal unavailable')
- return found,hunger
-end
 local function eat(portion,menu,smartGoal)
  local player=getPlayer();local food=items().food
- local option,dispatchHunger
- if smartGoal then option,dispatchHunger=smartOption(player,food,smartGoal);portion=option.param1 end
+ local option,dispatchHunger,subMenu,index
+ if smartGoal then option,dispatchHunger,subMenu,index=Menu.find(player,food,smartGoal,config.mode=='toolkit',nil,#commands>0);portion=option.param1 end
  local command={id=food:getID(),portion=portion,baseHunger=food:getBaseHunger(),dispatchRemaining=food:getHungChange(),
   dispatchSource=food:getContainer()==player:getInventory()and 'root'or spec.worldBag and 'world-bag'or spec.world and 'world'or 'bag',menuDispatched=menu,
   nativeDuration=0,progress=false,cancelled=false,pickupObserved=false}
- if smartGoal then command.smartGoal=smartGoal;command.dispatchHunger=dispatchHunger end
+ if smartGoal then
+  command.smartGoal=smartGoal;command.dispatchHunger=dispatchHunger
+  command.servings=config.mode=='toolkit' and 'BulkFood.queueOne' or 'ISInventoryPaneContextMenu.onEatItems'
+  command.menuMethod='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp'
+ end
  if spec.cookable then command.cooked,command.dispatchHeat=food:isCooked(),food:getHeat()end
  local actions=capture(function()
   if option then
-   Operations.run(option.onSelect,option.target,option.param1,option.param2,option.param3,option.param4,option.param5)
+   Menu.choose(subMenu,index)
   elseif menu then Operations.run(ISInventoryPaneContextMenu.eatItem,food,portion,player:getPlayerNum())
   else ISTimedActionQueue.add(ISEatFoodAction:new(player,food,portion))end
  end)
@@ -176,7 +160,9 @@ local function dispatch()
   end
   evidence.weightBounds=values
  end
- if spec.full then
+ if spec.selected then
+  observer=Menu.dispatch(player,current,config.mode=='toolkit',queue(),evidence)
+ elseif spec.full then
   observer=Full.dispatch(player,ids,case(),config.mode,queue(),anchor,eat,commands,observed,evidence)
  elseif spec.bag or spec.world then
   local actions=capture(function()Operations.run(ISInventoryPaneContextMenu.onGrabItems,{food},player:getPlayerNum())end)
@@ -277,7 +263,10 @@ local function finish(localReceipt)
  for _,field in ipairs({'baseHunger','remaining','anchorAmount','hunger','thirst'})do
   assert(math.abs(localReceipt[field]-receipt[field])<=((field=='hunger'or field=='thirst')and .01 or .0001),'client authority numerical mismatch: '..field)
  end
- if observer and observer.full then
+ if spec.selected then
+  assert(#commands==#evidence.queuedIds,'incomplete selected meals')
+  observer=nil
+ elseif observer and observer.full then
   Full.finish(observer,evidence);observer=nil
  elseif observer then
   local returning=observer.returning;evidence.returning.started=returning.started;evidence.returning.transactionId=returning.transactionId
@@ -340,6 +329,7 @@ require('QueuePreflight').onTick(Events,function()
    if Progress.running(current,anchor) then
     evidence.anchorProgress=true;if not evidence.anchorRunning then dispatch()end
    end
+   if spec.selected and observer then Menu.progress(player,current,observer,commands,evidence)end
    for index,value in ipairs(observed)do
     if Progress.running(current,value.pickup) then commands[index].pickupObserved=true end
     if Progress.running(current,value.eat) and not commands[index].progress then

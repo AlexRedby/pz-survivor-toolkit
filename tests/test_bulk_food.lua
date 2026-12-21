@@ -457,6 +457,7 @@ local function menu()
     function result:addSubMenu(option, child) option.subOption = child end
     return result
 end
+for _, callback in ipairs(onGameStart) do callback() end
 reset(); a, b = food(), food()
 local context, sub = menu(), menu(); local parent = context:addOption(getText('ContextMenu_Eat')); context:addSubMenu(parent, sub)
 local all = sub:addOption(getText('ContextMenu_Eat_All'), {a, b}, originalEat, 1, 0, nil, 100)

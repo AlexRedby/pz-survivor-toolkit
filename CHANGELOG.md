@@ -53,6 +53,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.212
+
+- Keep Eat Smart goals alongside standard portions in the inventory menu when the queue editor is enabled. Selected food still has its own serving commands.
+- In single-player, eat the requested percentage after opening supported cans with Eat Smart. The game used to queue a zero portion for nonstandard percentages.
+
 ### 0.2.211
 
 - When washing a batch of clothes from equipped bags with WashFix, use the remaining soap and continue without it once it runs out or disappears. Each garment uses the wash time for the soap available when it starts.

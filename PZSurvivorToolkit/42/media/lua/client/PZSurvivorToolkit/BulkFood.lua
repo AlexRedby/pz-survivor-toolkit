@@ -517,6 +517,12 @@ local function fillMenu(playerIndex, context, rows)
     end
 end
 
-Events.OnFillInventoryObjectContextMenu.Add(fillMenu)
+-- Let mods that find the native Eat callback populate their menus first.
+local menuRegistered = false
+Events.OnGameStart.Add(function()
+    if menuRegistered then return end
+    Events.OnFillInventoryObjectContextMenu.Add(fillMenu)
+    menuRegistered = true
+end)
 
 return Bulk
