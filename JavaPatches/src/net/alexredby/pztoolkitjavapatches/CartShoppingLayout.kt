@@ -1,12 +1,18 @@
 package net.alexredby.pztoolkitjavapatches
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.HexFormat
 
 /** First draw of a native SaucedCarts mesh. See CartShoppingLayoutChecks for calibration. */
 internal object CartShoppingLayout {
+    // The first heap buffer views can load NIO classes on the render thread.
+    private fun putLittleEndian(bytes: ByteArray, offset: Int, bits: Int) {
+        bytes[offset] = bits.toByte()
+        bytes[offset + 1] = (bits ushr 8).toByte()
+        bytes[offset + 2] = (bits ushr 16).toByte()
+        bytes[offset + 3] = (bits ushr 24).toByte()
+    }
+
     // The existing position-set hash ignores order, split vertices and triangulation. A draw
     // range requires the *exact* ordered xyz and indices, including the body and all duplicates.
     fun match(xyz: FloatArray, elements: IntArray): Array<IntArray>? {
@@ -29,13 +35,12 @@ internal object CartShoppingLayout {
         // Hash packed float32 positions followed by int32 indices, reusing one scratch buffer.
         val positionsSize = xyz.size * Float.SIZE_BYTES
         val indicesSize = elements.size * Int.SIZE_BYTES
-        val bytes =
-            ByteBuffer.allocate(maxOf(positionsSize, indicesSize)).order(ByteOrder.LITTLE_ENDIAN)
+        val bytes = ByteArray(maxOf(positionsSize, indicesSize))
         val digest = MessageDigest.getInstance("SHA-256")
-        bytes.asFloatBuffer().put(xyz)
-        digest.update(bytes.array(), 0, positionsSize)
-        bytes.asIntBuffer().put(elements)
-        digest.update(bytes.array(), 0, indicesSize)
+        for (i in xyz.indices) putLittleEndian(bytes, i * Float.SIZE_BYTES, xyz[i].toRawBits())
+        digest.update(bytes, 0, positionsSize)
+        for (i in elements.indices) putLittleEndian(bytes, i * Int.SIZE_BYTES, elements[i])
+        digest.update(bytes, 0, indicesSize)
         if (HexFormat.of().formatHex(digest.digest()) != expected) return null
 
         // Original [first index, count, part] from the full geometry check. The supported
