@@ -6,7 +6,7 @@ from .razor_restoration import MODS, audit_bridge
 
 SUITE = 'vehicle-tire-restoration'
 PREFIX = '[VEHICLE_TIRE_RESTORATION] '
-CASES = ['inflate-bag', 'deflate-bare', 'inflate-stop-force-off']
+CASES = ['inflate-bag', 'deflate-bare', 'inflate-stop-force-off', 'inflate-adjacent']
 
 
 def definitions():
@@ -20,6 +20,7 @@ def validate(selection):
     if (not isinstance(cases, list) or not cases or cases != [c for c in CASES if c in cases]
             or selection.get('kind') not in ('sp', 'mp') or selection.get('mode') != 'toolkit'
             or selection.get('clients') != 1 or selection.get('languages') != ['EN'] or selection.get('mods') != MODS
+            or type(selection.get('options', {}).get('queue_editor_enabled', True)) is not bool
             or selection.get('options', {}).get('world_template')
             or selection['kind'] == 'mp' and selection.get('options', {}).get('mp_host') is not True):
         raise ValueError('Vehicle tire restoration requires ordered fresh SP/menu Host cases and the selected pack without P4')

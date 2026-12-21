@@ -114,8 +114,8 @@ local function step(f)
         elseif action.Type=='ISUnequipAction' then
             action.toolkitNativeTransaction,action.toolkitNativeKind=62,action.Type
             f.acknowledge(action,'started');assert(action:complete());f.acknowledge(action,'completed')
-        elseif action==f.body then
-            action.toolkitNativeTransaction,action.toolkitNativeKind=61,action.Type
+        elseif action==f.body or action==f.nextBody then
+            action.toolkitNativeTransaction,action.toolkitNativeKind=action==f.body and 61 or 63,action.Type
             f.acknowledge(action,'started')
             if f.options.rebind then
                 -- Model canonical Host proxy replacement after Started, while
@@ -238,6 +238,97 @@ for _,choice in ipairs({'new-primary','same-pump-before-fetch'}) do
 end
 end
 end
+-- The second menu sees the pump already in the primary hand. Stock queues
+-- only a path and inflation. Early hand restoration then leaves it in the root.
+local function adjacent(client,editor,variant)
+    local f=fixture({client=client,editor=editor})
+    drive(f,f.body)
+    local first,vehicle=f.part,f.part:getVehicle()
+    local second={amount=23,tire={}}
+    for k,v in pairs(first)do if not second[k]then second[k]=v end end
+    second.getArea=function()return 'TireFrontRight'end
+    second.getId=second.getArea
+    second.getWheelIndex=function()return 1 end
+    local find=vehicle.getPartById
+    vehicle.getPartById=function(self,id)
+        if id==second:getId()then return second end
+        return find(self,id)
+    end
+    vehicle.transmitPartModData=function(_,part)assert(part==first or part==second)end
+    vehicle.setTireInflation=function(_,index,value)
+        local part=index==0 and first or second
+        assert(index==part:getWheelIndex() and value==part.amount/part.capacity)
+    end
+    assert(f.player.primary==f.pump and f.pump.container==f.inventory)
+    local rows=f.queue.queue
+    local offset=#rows
+    f.env.ISVehiclePartMenu.onInflateTire(f.player,second)
+    local approach,body=rows[offset+1],rows[offset+2]
+    assert(approach and approach.Type=='ISPathFindAction' and body and body.Type=='ISInflateTire'
+        and body.part==second and body.item==f.pump and body.psiStart==23 and body.psiTarget==30)
+    if variant=='removed' then
+        assert(table.remove(rows,offset+2)==body)
+    elseif variant=='replaced' then second.tire={}
+    elseif variant=='missing' then second.tire=nil
+    elseif variant=='pressure' then second.amount=24
+    elseif variant=='path' then approach.goal[3]=first:getArea()
+    elseif variant=='pump' then body.item=f.tool(2404,'Base.TirePump',f.inventory) end
+    f.nextBody=body
+    f.env.ISInventoryPaneContextMenu.readItem(f.book(2405,f.inventory),0)
+    local tail=rows[#rows]
+    local start=second.amount
+    drive(f,approach)
+    assert(f.queue.current==approach and first.amount==30 and second.amount==start and f.pressureWrites==1)
+    if variant and variant~='stopped' then
+        -- A pending reference still protects the pump from transfer. It
+        -- cannot retain the grip if the next use no longer matches.
+        local referenced=variant~='removed' and variant~='pump'
+        assert(f.pump.container==(referenced and f.inventory or f.source)
+            and f.player.primary==f.primary and #f.effects==(referenced and 1 or 2),
+            'an unqualified second tire changed the ordinary cleanup: '..variant)
+        if variant=='removed' then
+            drive(f)
+            assert(f.finishedActions[tail] and f.pressureWrites==1 and #f.effects==2)
+        end
+        return
+    end
+    assert(f.pump.container==f.inventory and f.player.primary==f.pump and #f.effects==1,
+        'the pump left the hand before the approach to the second tire')
+    if variant=='stopped' then
+        local e=f.env
+        approach.action.setPathfinding=function()end
+        approach.action.setAllowedWhileDraggingCorpses=function()end
+        f.start(approach)
+        e.BehaviorResult={Failed='failed',Succeeded='succeeded'}
+        f.player.pressedCancelAction=function()return false end
+        f.player.getPathFindBehavior2=function()
+            return {update=function()return e.BehaviorResult.Failed end,cancel=function()end}
+        end
+        approach:update()
+        f.stop(approach,true)
+        f.queue:tick()
+        assert(not f.queue.current and #rows==0 and not f.finishedActions[body] and not f.finishedActions[tail])
+        assert(f.pump.container==f.inventory and f.player.primary==f.pump and #f.effects==1
+            and second.amount==start and f.pressureWrites==1,'a full path reset started an unwanted return')
+        return
+    end
+    drive(f,body)
+    assert(f.queue.current==body and f.player.primary==body.item and f.pump.container==f.inventory)
+    drive(f)
+    assert(second.amount==30 and f.pressureWrites==2 and f.pump.container==f.source and #f.effects==2
+        and f.player.primary==f.primary and f.player.secondary==f.secondary and f.finishedActions[tail],
+        'the pump did not return after the second tire or independent work was lost')
+end
+
+for _,client in ipairs({false,true})do
+    for _,editor in ipairs({false,true})do
+        adjacent(client,editor)
+        adjacent(client,editor,'stopped')
+        adjacent(client,editor,'removed')
+    end
+end
+for _,variant in ipairs({'replaced','missing','pressure','path','pump'})do adjacent(true,true,variant)end
+
 -- Run/walk Stop clears the native tail and retains the prepared pump grip.
 -- Host cancellation confirmation is separate from the server's final partial
 -- pressure write; neither authorizes automatic bag or grip restoration.

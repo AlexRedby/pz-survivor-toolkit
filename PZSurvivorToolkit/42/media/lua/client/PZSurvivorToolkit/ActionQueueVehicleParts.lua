@@ -9,10 +9,7 @@ Toolkit.ActionQueueVehicleParts=Parts
 local installed
 local methods={'isValid','waitToStart','update','start','stop','perform','complete','getDuration'}
 
-local function selected(target)
-    return target.object:getVehicle()==target.vehicle
-        and target.vehicle:getPartById(target.partId)==target.object
-end
+local selected=Preparation.currentVehiclePart
 local function preparation(action,target)
     local kind=action.Type
     if kind=='ISPathFindAction' or kind=='ISQueueActionsAction' then return 'ignore' end
@@ -70,12 +67,9 @@ local function preparedInput(target,inventory)
     elseif same(input,target.input) then return input end
 end
 local function reuses(action,target,path,item,primary)
-    local goal=path and path.goal
-    return goal and primary==target.hand and same(item,target.held)
+    return primary==target.hand and same(item,target.held)
         and action.Type==target.binding.body and matchesBody(action,target)
-        and path.Type=='ISPathFindAction' and path.character==target.actor and not path.runActionsAfterFailing
-        and goal[1]=='VehicleArea' and goal[2]==target.vehicle and goal[3]==target.area
-        and Toolkit.ActionQueuePolicy.matchesNative(path)
+        and Preparation.vehicleApproach(target,path)
         and preparedInput(target,target.actor:getInventory())~=nil
 end
 local function observeStarted(action,target)

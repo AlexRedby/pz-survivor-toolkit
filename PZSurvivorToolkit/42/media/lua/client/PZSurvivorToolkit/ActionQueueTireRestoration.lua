@@ -23,9 +23,7 @@ local function preparation(action,target)
 end
 
 local function mounted(target)
-    return target.object:getVehicle()==target.vehicle
-        and target.vehicle:getPartById(target.partId)==target.object
-        and target.object:getInventoryItem()==target.tire
+    return Preparation.currentVehiclePart(target) and target.object:getInventoryItem()==target.tire
 end
 
 local function matchesBody(action,target)
@@ -41,6 +39,15 @@ end
 
 local function currentPump(target)
     return inRoot(target.actor:getInventory(),target.input)
+end
+
+-- An already held pump leaves no equip step in the next menu command.
+-- Share only the paid loan. Pressure and the tire still belong to that body.
+local function reuses(action,target,path,item,primary)
+    return primary and Preparation.heldPrimary(target)==item and matchesBody(action,target)
+        and mounted(target) and target.object:getArea()==target.area
+        and target.object:getContainerContentAmount()==target.start
+        and Preparation.vehicleApproach(target,path)
 end
 
 local function observeStarted(action,target)
@@ -69,7 +76,7 @@ function Tire.install()
     local methods={'new','isValid','start','update','stop','perform','complete','getDuration'}
     for _,key in ipairs(methods) do if not Proof.closure(class[key],'ISInflateTire.lua') then return end end
     local binding={callback=callback,class=class,body='ISInflateTire',methods=methods,
-        preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid}
+        preparation=preparation,matchesBody=matchesBody,observeStarted=observeStarted,paid=paid,reuses=reuses}
     local wrapper
     wrapper=function(actor,part,...)
         local scrap=Toolkit.ActionQueueWorldScrap
@@ -78,7 +85,7 @@ function Tire.install()
         local tire=part:getInventoryItem()
         if not tire then return callback(actor,part,...) end
         local target={actor=actor,inventory=actor:getInventory(),object=part,
-            vehicle=part:getVehicle(),partId=part:getId(),tire=tire}
+            vehicle=part:getVehicle(),partId=part:getId(),area=part:getArea(),tire=tire}
         return scrap.tire(callback,actor,target,binding,actor,part,...)
     end
     menu.onInflateTire=wrapper

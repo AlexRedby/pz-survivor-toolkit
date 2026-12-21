@@ -6,10 +6,11 @@ from .. import placement, receipts
 PREFIX = '[VEHICLE_TIRE_RESTORATION] '
 
 
-def check_case(seed, authority, evidence, kind, native_stop=None):
+def check_case(seed, authority, evidence, kind, native_stop=None, *, expected_editor=True):
     issues = []
     interrupted = seed['case'] in ('inflate-stop-force-off', 'inflate-stop-force-on')
     inflate = seed['case'] != 'deflate-bare'
+    adjacent = seed['case'] == 'inflate-adjacent'
     before, after, body, tail = seed['baseline'], evidence['after'], evidence['body'], evidence['tailStart']['snapshot']
     target = before['capacity'] if inflate else 0
     start = before['capacity'] - (6 if interrupted else 2) if inflate else 2
@@ -29,7 +30,7 @@ def check_case(seed, authority, evidence, kind, native_stop=None):
     if interrupted:
         tail_pressure_ok = tail['pressure'] == after['pressure']
     if (before['pressure'] != start or (not interrupted and after['pressure'] != target) or not tail_pressure_ok
-            or before['capacity'] <= 5 or evidence['tailStart']['nativeBodies'] != 1):
+            or before['capacity'] <= 5 or evidence['tailStart']['nativeBodies'] != (2 if adjacent else 1)):
         issues.append('Tire pressure at preparation, handover or authoritative completion differs')
     for snapshot in (before, tail, after):
         if (snapshot['vehicleId'] != seed['vehicleId'] or snapshot['script'] != 'Base.CarNormal'
@@ -48,10 +49,12 @@ def check_case(seed, authority, evidence, kind, native_stop=None):
     # Check the stock nominal duration on the queued body and observe its running instance separately.
     body_type = 'ISInflateTire' if inflate else 'ISDeflateTire'
     queued = [r for r in evidence['actions'] if r['type'] == body_type]
-    if (len(queued) != 1 or queued[0]['duration'] != (600 if interrupted else 200 if inflate else 100)
+    if (len(queued) != (2 if adjacent else 1) or queued[0]['duration'] != (600 if interrupted else 200 if inflate else 100)
             or queued[0]['owner'] != body['owner'] or queued[0]['itemId'] != body['itemId']):
         issues.append('Selected native tire body or its nominal duration differs')
-    if (not all(evidence[k] is True for k in ('editor', 'noP4', 'bodyProgress', 'tailProgress', 'independentTail'))
+    if evidence['editor'] is not (expected_editor if adjacent else True):
+        issues.append('Actual queue editor setting differs from the selected tire case')
+    if (not all(evidence[k] is True for k in ('noP4', 'bodyProgress', 'tailProgress', 'independentTail'))
             or not isfinite(body['duration']) or body['duration'] <= 1 or body['type'] != body_type
             or body['vehicleId'] != seed['vehicleId'] or body['part'] != seed['part']
             or body['psiStart'] != start or body['psiTarget'] != target):
@@ -105,6 +108,77 @@ def check_case(seed, authority, evidence, kind, native_stop=None):
             issues.append('Client stop observation differs from independent serverStop evidence')
     if not interrupted and kind == 'sp' and not any(r['phase'] == 'complete' and r['succeeded'] is True for r in evidence['boundaries']):
         issues.append('Native SP tire completion absent')
+    if adjacent:
+        issues.extend(check_adjacent(seed, evidence, kind, queued[1:]))
+    return issues
+
+
+def check_adjacent(seed, evidence, kind, queued):
+    issues = []
+    followup = evidence['followup']
+    initial = seed['baseline']
+    tire = initial['adjacent']
+    start, target = tire['pressure'], tire['capacity']
+    secondary = (False, seed['oldSecondaryId']) if kind == 'mp' else (seed['oldSecondaryId'],)
+    if (seed['adjacentPart'] != 'TireFrontRight' or tire['part'] != seed['adjacentPart']
+            or tire['tireId'] == initial['tireId'] or tire['wheelIndex'] == initial['wheelIndex']
+            or target <= 6 or start != target - 6):
+        issues.append('Wrong distinct mounted adjacent tire or initial pressure')
+    if (followup['editor'] is not evidence['editor']
+            or followup['menu'] != dict(callback='onInflateTire', enabled=True, part=tire['part'], playerNum=0)
+            or not 0 < followup['firstDelta'] < 1):
+        issues.append('The adjacent stock menu did not run during the first inflate')
+
+    approaches = followup['approaches']
+    if (len(approaches) != 1 or approaches[0]['vehicleId'] != seed['vehicleId']
+            or approaches[0]['area'] != tire['part'] or approaches[0]['firstDrained'] is not True):
+        issues.append('The adjacent vehicle approach did not run once after the first body')
+
+    pending = [followup['submitted'], *(row['snapshot'] for row in approaches)]
+    for snapshot in pending:
+        if (snapshot['primary'] != seed['pumpId'] or snapshot['secondary'] not in secondary
+                or snapshot['adjacent']['pressure'] != start
+                or next(row['container'] for row in snapshot['items'] if row['id'] == seed['pumpId']) != 'root'):
+            issues.append('Exact pump was not held from the second menu through the adjacent approach')
+
+    body = followup['body']
+    if (len(queued) != 1 or queued[0]['duration'] != 600 or queued[0]['owner'] != body['owner']
+            or queued[0]['itemId'] != seed['pumpId']
+            or body['type'] != 'ISInflateTire' or type(body['owner']) is not int or body['owner'] == evidence['tailOwner']
+            or not isfinite(body['duration']) or body['duration'] <= 1 or not 0 < body['delta'] < 1
+            or body['vehicleId'] != seed['vehicleId'] or body['part'] != tire['part'] or body['tireId'] != tire['tireId']
+            or body['psiStart'] != start or body['psiTarget'] != target or not start <= body['pressure'] <= target
+            or body['itemId'] != seed['pumpId'] or body['pumpSource'] != 'root'
+            or body['primary'] != seed['pumpId'] or body['secondary'] not in secondary):
+        issues.append('Native adjacent inflate did not progress with the same held pump and exact tire')
+
+    returns = followup['returnStarts']
+    if len(returns) != 1 or returns[0]['afterBody'] is not True:
+        issues.append('Exact pump return must start once after the adjacent inflate drains')
+    for row in returns:
+        if next(item['container'] for item in row['snapshot']['items'] if item['id'] == seed['pumpId']) != 'root':
+            issues.append('Exact pump return did not start from the player inventory')
+
+    tail = evidence['tailStart']['snapshot']
+    after = evidence['after']
+    for snapshot in (*pending, *(row['snapshot'] for row in returns), tail, after):
+        if (snapshot['vehicleId'] != seed['vehicleId'] or snapshot['bagId'] != seed['bagId'] or not snapshot['bagWorn']
+                or any(snapshot['adjacent'][key] != tire[key]
+                       for key in ('part', 'capacity', 'partCondition', 'tireId', 'tireType', 'wheelIndex'))):
+            issues.append('Exact adjacent tire or worn pump source changed')
+    if after['adjacent']['pressure'] != target:
+        issues.append('Adjacent tire did not reach exact final pressure on client and authority')
+    # Host may start the earned return or reader while the final pressure
+    # packet is still in flight. Their pump/grip checks still apply locally.
+    for snapshot in (*(row['snapshot'] for row in returns), tail):
+        pressure = snapshot['adjacent']['pressure']
+        if not (pressure == target or kind == 'mp' and body['pressure'] <= pressure < target):
+            issues.append('Adjacent tire pressure at the pump return or reader start differs')
+    if kind == 'sp':
+        completed = [row['slot'] for row in evidence['boundaries']
+                     if row['phase'] == 'complete' and row['succeeded'] is True and row['itemId'] == seed['pumpId']]
+        if completed != [1, 2]:
+            issues.append('Both native SP inflates must complete once in order')
     return issues
 
 
@@ -199,7 +273,8 @@ def verify(root, selection, catalog):
             try:
                 stops = [row for row in streams.get('NATIVE_STOP', []) if row.get('case') == case]
                 native = stops[0] if len(stops) == 1 else False if selection['kind'] == 'mp' and case.startswith('inflate-stop-') else None
-                problems = check_case(*data, selection['kind'], native)
+                problems = check_case(*data, selection['kind'], native,
+                                      expected_editor=selection.get('options', {}).get('queue_editor_enabled', True))
             except (KeyError, ValueError, TypeError, StopIteration) as error:
                 problems.append(f'Malformed native tire evidence: {error}')
         issues.extend(f'{case}: {problem}' for problem in problems)

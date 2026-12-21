@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.218
+
+- When you select another tire while holding a borrowed pump, the pump stays in hand for the next inflation and returns to its original bag after the last use.
+
 ### 0.2.217
 
 - In Host games, a small amount of milk left in a feeding bottle no longer makes a carried animal look thirsty after the server has given it enough to drink.

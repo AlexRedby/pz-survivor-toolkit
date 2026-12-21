@@ -154,6 +154,50 @@ def evidence(inflate=True, kind="sp"):
     return seed, authority, observed
 
 
+def adjacent_evidence(kind="sp", editor=True):
+    seed, authority, observed = evidence(kind=kind)
+    case = "inflate-adjacent"
+    seed.update(case=case, adjacentPart="TireFrontRight")
+    before = seed["baseline"]
+    before.update(case=case, adjacent=dict(
+        part=seed["adjacentPart"], pressure=24, capacity=30, partCondition=100,
+        tireId=20, tireType="Base.ModernTire1", wheelIndex=1,
+    ))
+    after, tail = observed["after"], observed["tailStart"]["snapshot"]
+    final_tire = dict(before["adjacent"], pressure=30)
+    for snapshot in (authority, after, tail):
+        snapshot.update(case=case, adjacent=final_tire.copy())
+    observed.update(case=case, editor=editor, boundaries=[
+        dict(slot=slot, phase="complete", succeeded=True, itemId=1)
+        for slot in (1, 2)
+    ])
+    observed["tailStart"]["nativeBodies"] = 2
+    submitted = deepcopy(before)
+    submitted.update(primary=1, pressure=29)
+    submitted["items"][0]["container"] = "root"
+    approach = deepcopy(submitted)
+    approach["pressure"] = 30
+    returning = deepcopy(approach)
+    returning["adjacent"]["pressure"] = 30
+    body = dict(observed["body"], part=seed["adjacentPart"], tireId=20, delta=.25,
+                owner=3, duration=600, psiStart=24, psiTarget=30, pressure=25)
+    pump_return = observed["actions"].pop(2)
+    observed["actions"].extend([
+        dict(type="ISInflateTire", itemId=1, owner=3, duration=600),
+        pump_return,
+    ])
+    observed["followup"] = dict(
+        editor=editor, menu=dict(observed["menu"], part=seed["adjacentPart"]), submitted=submitted,
+        firstDelta=.3, approaches=[dict(vehicleId=7, area=seed["adjacentPart"],
+                                       firstDrained=True, snapshot=approach)],
+        body=body, returnStarts=[dict(afterBody=True, snapshot=returning)],
+    )
+    if kind == "mp":
+        returning["adjacent"]["pressure"] = 28
+        tail["adjacent"]["pressure"] = 29
+    return seed, authority, observed
+
+
 def stopped_evidence(force=False, kind="sp"):
     seed, authority, observed = evidence(True, kind)
     case = "inflate-stop-force-on" if force else "inflate-stop-force-off"
@@ -220,6 +264,28 @@ class TireEvidence(unittest.TestCase):
     def test_missing_or_duplicate_return_is_rejected(self):
         self.reject(lambda s, a, e: e["actions"].pop(2))
         self.reject(lambda s, a, e: e["actions"].append(e["actions"][2]))
+
+    def test_adjacent_tire_uses_held_pump_until_both_inflates_finish(self):
+        for kind in ("sp", "mp"):
+            for editor in (True, False):
+                self.assertEqual(
+                    check_case(*adjacent_evidence(kind, editor), kind, expected_editor=editor),
+                    [],
+                )
+        self.assertTrue(check_case(*adjacent_evidence(editor=False), "sp"))
+
+    def test_adjacent_tire_rejects_early_pump_return(self):
+        rows = adjacent_evidence()
+        rows[2]["followup"]["returnStarts"][0]["afterBody"] = False
+        self.assertIn("Exact pump return must start once after the adjacent inflate drains",
+                      check_case(*rows, "sp"))
+
+    def test_adjacent_approach_rejects_a_pump_put_back_in_the_bag(self):
+        rows = adjacent_evidence()
+        approach = rows[2]["followup"]["approaches"][0]["snapshot"]
+        approach["items"][0]["container"] = "bag"
+        self.assertIn("Exact pump was not held from the second menu through the adjacent approach",
+                      check_case(*rows, "sp"))
 
     def test_exact_pump_must_return_before_tail(self):
         self.reject(

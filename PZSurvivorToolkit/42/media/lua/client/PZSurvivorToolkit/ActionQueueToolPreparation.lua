@@ -152,6 +152,20 @@ function Preparation.heldPrimary(target)
         and target.actor:getPrimaryHandItem()==item then return item end
 end
 
+function Preparation.currentVehiclePart(target)
+    return target.object:getVehicle()==target.vehicle
+        and target.vehicle:getPartById(target.partId)==target.object
+end
+
+-- Keep a borrowed tool through the exact stock path to its next use.
+function Preparation.vehicleApproach(target,path)
+    local goal=path and path.goal
+    return type(goal)=='table' and path.Type=='ISPathFindAction' and path.character==target.actor
+        and not path.runActionsAfterFailing and goal[1]=='VehicleArea'
+        and goal[2]==target.vehicle and goal[3]==target.area
+        and Toolkit.ActionQueuePolicy.matchesNative(path)
+end
+
 -- Only the original bag can supply each selected item. The second input
 -- is either held in the secondary hand or worn, never interchangeable.
 function Preparation.classifyPair(action,inventory,primary,other,slot)
