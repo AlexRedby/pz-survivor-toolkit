@@ -25,10 +25,13 @@ def _number(value):
 
 
 def _counts(case, name, final):
-    # Selected Tidy Up Meister restores the borrowed exact item after the operation.
-    return dict(actor=0 if name == 'target' and case == 'world' else 1,
-                root=0 if (name == 'target' and case in ('worn-bag', 'world') or name == 'cancelled' and case == 'worn-bag') else 1,
-                source=1 if case in ('root', 'worn', 'worn-prepared') or name == 'target' or name == 'cancelled' and case == 'worn-bag' else 0)
+    if case == 'world':
+        shelf = name == 'target' and not final
+        return dict(actor=0 if shelf else 1, root=0 if shelf else 1, source=1 if shelf else 0)
+    if case == 'worn-bag':
+        bag = name in ('target', 'cancelled')
+        return dict(actor=1, root=0 if bag else 1, source=1 if bag else 0)
+    return dict(actor=1, root=1, source=1)
 
 
 def _positive(value):
@@ -65,6 +68,52 @@ def _split_original_return(receipt, row, selection):
             or any(event.get('succeeded') is not True for event in events)):
         raise ValueError('split original return native finish callbacks differ')
     return True
+
+
+def _approach(command, container, row, selection):
+    prep = command['preparation']
+    if (prep != dict(container=container, owned=True, callbacksUntouched=True)
+            or prep['owned'] is not True or prep['callbacksUntouched'] is not True):
+        raise ValueError('source-owned container preparation identity')
+    if command.get('cancelled'):
+        if command['admitted'] is not False or command.get('resolver') or 'rootAtStart' in command:
+            raise ValueError('cancelled deferred resolver was admitted')
+        return
+    if command['admitted'] is not True:
+        raise ValueError('real deferred container resolver never admitted')
+    events = command['resolver']
+    phases = ('perform', 'complete') if selection['kind'] == 'sp' else ('perform',)
+    expected = [(phase, boundary) for phase in phases for boundary in ('begin', 'finish')]
+    if [(event['phase'], event['boundary']) for event in events] != expected:
+        raise ValueError('deferred resolver native completion boundaries')
+    position = {key: row['clientPlacement']['actual'][key] for key in ('x', 'y', 'z')}
+    native = events[0]['nativeRef']
+    for event in events:
+        if (event['succeeded'] is not (event['boundary'] == 'finish')
+                or type(native) is not str or not native or event['nativeRef'] != native
+                or event['nativeClass'] != 'LuaTimedActionNew' or event['ownedContainer'] is not True
+                or event['expansionClosed'] is not True or event['unexpectedChildren'] != []
+                or event['position'] != position or not all(_number(v) for v in event['position'].values())):
+            raise ValueError('real native resolver/no-movement/closed empty expansion')
+
+
+def _shelf(row, selection):
+    source = row['ids']['source']['world']
+    target = row['ids']['items']['target']
+    commands = row['commands']
+    if selection['mode'] == 'toolkit':
+        _approach(commands[1], source, row, selection)
+    fetch, body = commands[-3:-1]
+    pickup = fetch['pickup']
+    if (pickup != dict(source=source, destination='root', id=target['id'], type=target['type'], admitted=True)
+            or pickup['admitted'] is not True or fetch['started'] is not True):
+        raise ValueError('native shelf pickup endpoint or admission')
+    start = body['rootAtStart']
+    if (start['id'] != target['id'] or start['type'] != target['type'] or start['worn'] is not False
+            or start['counts'] != dict(actor=1, root=1, source=0) or start['weight'] != target['weight']
+            or start['native'] != {key: target[key] for key in ('bodyLocation', 'bodyLocationClass', 'nativeShoe', 'cap')}
+            or not _number(start['wetness']) or not 10 < start['wetness'] <= 100):
+        raise ValueError('native wring started without the exact garment from the shelf')
 
 
 def _prepared(row, selection):
@@ -120,27 +169,7 @@ def _prepared(row, selection):
                 raise ValueError('native reset admitted its independent tail')
             continue
         if command['type'] == 'ISQueueActionsAction':
-            if command['preparation'] != dict(container=value['sourceBag'], owned=True, callbacksUntouched=True) or command['preparation']['owned'] is not True or command['preparation']['callbacksUntouched'] is not True:
-                raise ValueError('source-owned carried-container preparation identity')
-            if command.get('cancelled'):
-                if command['admitted'] is not False or command.get('resolver') or 'rootAtStart' in command:
-                    raise ValueError('cancelled deferred resolver was admitted')
-            else:
-                if command['admitted'] is not True: raise ValueError('real deferred container resolver never admitted')
-                events = command['resolver']; phases = {}; native = None
-                for event in events:
-                    if (event['phase'] not in ('perform', 'complete') or event['boundary'] not in ('begin', 'finish')
-                        or event['succeeded'] is not (event['boundary'] == 'finish')
-                        or type(event['nativeRef']) is not str or not event['nativeRef'] or event['nativeClass'] != 'LuaTimedActionNew'
-                        or event['ownedContainer'] is not True or event['expansionClosed'] is not True or event['unexpectedChildren'] != []
-                        or type(event['position']) is not dict or set(event['position']) != {'x','y','z'}
-                        or not all(_number(value) for value in event['position'].values())
-                        or event['position'] != {key: row['clientPlacement']['actual'][key] for key in ('x','y','z')}):
-                        raise ValueError('real native resolver/no-movement/closed empty expansion')
-                    if native is not None and event['nativeRef'] != native: raise ValueError('resolver episode changed')
-                    native = event['nativeRef']; phases.setdefault(event['phase'], []).append(event['boundary'])
-                if phases.get('perform') != ['begin','finish'] or (phases.get('complete') != ['begin','finish'] if selection['kind'] == 'sp' else phases.get('complete', []) not in ([], ['begin','finish'])):
-                    raise ValueError('deferred resolver native completion boundaries')
+            _approach(command, value['sourceBag'], row, selection)
         elif command.get('cancelled'):
             if 'rootAtStart' in command: raise ValueError('cancelled garment was admitted')
         elif command['type'] == 'ISInventoryTransferAction':
@@ -153,8 +182,6 @@ def _prepared(row, selection):
                 or not _number(start['wetWeight']) or not spec['weight'] <= start['wetWeight'] <= spec['wetWeight'] + .01
                 or start['worn'] is not False or not _number(start['wetness']) or not 10 < start['wetness'] <= 100):
                 raise ValueError('real body start lacked exact root item after native fetch')
-    native_returns = selection.get('options', {}).get('wring_restoration_provider') == 'native-returns'
-    independent = native_returns and not editing
     control = row['ids'].get('returnControl')
     wanted = {ids['items'][name]['id']: ids['items'][name]['type'] for name in (('target',) if editing else ('target', 'cancelled'))}
     returns = value['returns']
@@ -169,54 +196,53 @@ def _prepared(row, selection):
         for receipt in target_returns: _refused_return(receipt,row,selection)
         returns = [receipt for receipt in returns if receipt not in target_returns]
         wanted.pop(target_id,None)
-    if not independent and not wanted:
-        if returns: raise ValueError('unrequested return observation')
-        return
-    if native_returns and len(returns)!=len(wanted): raise ValueError('native restoration requires one generated return per exact loan')
-    if wanted and not returns: raise ValueError('native return observation missing')
-    returned=set()
+    if len(returns)!=len(wanted): raise ValueError('native restoration requires one generated return per exact loan')
+    returned = set()
+    action_refs = set(refs)
+    native_refs = set()
     for receipt in returns:
-        if native_returns:
-            if receipt.get('bodySettled') is not True:
-                raise ValueError('generated return started before exact wring body settled')
+        if receipt.get('bodySettled') is not True:
+            raise ValueError('generated return started before exact wring body settled')
         if (type(receipt['actionRef']) is not str or not receipt['actionRef'] or receipt['type'] != 'ISInventoryTransferAction'
-            or receipt['from'] != 'root' or receipt['toBag'] != value['sourceBag'] or receipt['allowMissing'] is not native_returns
+            or receipt['from'] != 'root' or receipt['toBag'] != value['sourceBag'] or receipt['allowMissing'] is not True
             or not _number(receipt['duration']) or (receipt['duration'] != -1 if selection['kind'] == 'mp' else receipt['duration'] <= 0)):
-            raise ValueError('native P4 return endpoint/duration/source flags')
+            raise ValueError('native return endpoint/duration/source flags')
         members = receipt['items']
         if (type(members) is not list or not members or len({item['id'] for item in members}) != len(members)
             or any(type(item['id']) is not int or wanted.get(item['id']) != item['type'] for item in members)):
-            raise ValueError('P4 return retargeted an unearned/wrong item')
-        if independent and (len(members)!=1 or any(member['id'] in returned for member in members)):
-            raise ValueError('independent singleton return replayed or merged another loan')
+            raise ValueError('native return retargeted an unearned/wrong item')
+        if len(members) != 1 or members[0]['id'] in returned or receipt['actionRef'] in action_refs:
+            raise ValueError('singleton return replayed or merged another loan')
+        action_refs.add(receipt['actionRef'])
         returned.update(item['id'] for item in members)
         events = receipt['events']
-        if type(events) is not list or not events: raise ValueError('native P4 return callbacks missing')
+        if type(events) is not list or not events: raise ValueError('native return callbacks missing')
+        native = events[0]['nativeRef']
+        if type(native) is not str or not native or native in native_refs or any(e['nativeRef'] != native for e in events):
+            raise ValueError('native return allocation missing, changed or repeated')
+        native_refs.add(native)
         if _split_original_return(receipt, row, selection): continue
-        opened = {}; finished = False
-        for event in events:
-            key = (event['phase'], event['nativeRef'])
-            if event['phase'] not in ('perform', 'complete') or type(event['nativeRef']) is not str or not event['nativeRef']:
-                raise ValueError('native P4 return allocation/phase missing')
-            if event['boundary'] == 'begin':
-                if key in opened: raise ValueError('duplicate native return callback begin')
-                opened[key] = True
-            elif event['boundary'] == 'finish' and event.get('succeeded') is True and opened.pop(key, False):
-                finished = finished or event['phase'] == 'perform'
-            else: raise ValueError('unsuccessful/unpaired native P4 return callback')
-        if opened or not finished: raise ValueError('native P4 return perform did not finish')
-    if returned != set(wanted): raise ValueError('native P4 return omitted exact borrowed identity')
+        phases = [event['phase'] for event in events if event['boundary'] == 'begin']
+        if (phases not in (['perform'], ['perform', 'complete'])
+                or [(e['phase'], e['boundary']) for e in events] != [(p, b) for p in phases for b in ('begin', 'finish')]
+                or any(e.get('succeeded') is not True for e in events if e['boundary'] == 'finish')):
+            raise ValueError('unsuccessful, repeated or unpaired native return callbacks')
+    if returned != set(wanted): raise ValueError('native return omitted exact borrowed identity')
 
 
 def _restoration(row, selection):
-    enabled = selection.get('options', {}).get('wring_restoration_provider') == 'native-returns'
+    enabled = base_case(row['ids']['case']) == 'worn-bag'
+    if 'P4TidyUpMeister' in selection.get('mods', []):
+        raise ValueError('P4 selected for a P4-free wring fixture')
     if row['ids'].get('restoration', False) is not enabled:
         raise ValueError('restoration authority fixture option differs')
     if not enabled:
-        if 'restoration' in row: raise ValueError('unrequested restoration receipt')
+        if 'restoration' in row or 'independent' in row: raise ValueError('unrequested restoration receipt')
         return
-    spec = row['ids']['items']['target']; independent = selection['mode']=='native' and selection.get('options', {}).get('wring_restoration_provider')=='native-returns'
-    toolkit = selection['mode'] == 'toolkit' or independent
+    spec = row['ids']['items']['target']
+    independent = selection['mode'] == 'native'
+    if not independent and 'independent' in row:
+        raise ValueError('unexpected independent return receipt')
     if independent and (row.get('independent') != dict(queueEnabledAtLoad=False,queueEnabledAtStart=False,queueEnabledAtFinal=False)
                         or any(value is not False for value in row['independent'].values())):
         raise ValueError('independent restoration changed the actual editor setting')
@@ -227,30 +253,25 @@ def _restoration(row, selection):
         if point == 'final' and control and control not in ACTIVE_CONTROLS:
             state = 'completed' if independent and control=='keep' else 'active' if independent and control in ('full','unavailable') else 'waived'
             planned = sample.get('plannedTransfers') if control == 'full' else 1 if independent and control=='keep' else 0
-            if toolkit and (type(planned) is not int or planned not in (0, 1)):
+            if type(planned) is not int or planned not in (0, 1):
                 raise ValueError('controlled final planned transfer count')
         if point == 'final' and (control in ('toggle-off','toggle','cancel-toggle') and not independent or independent and control in ('cancel','cancel-toggle')):
             state, planned = False, 0
         if point == 'final' and control == 'cancel' and not independent:
             state, planned = 'waived', 0
         wanted = dict(case=row['ids']['case'], point=point, loaded=False, selected=False, itemId=spec['id'], itemType=spec['type'],
-                      state=state if toolkit else False, candidates=1 if toolkit else 0,
-                      observedPreparation=toolkit, plannedTransfers=planned if toolkit else 0)
+                      state=state, candidates=1, observedPreparation=True, plannedTransfers=planned)
         if point == 'final' and (control in ('toggle-off','toggle','cancel-toggle') and not independent or independent and control in ('cancel','cancel-toggle')):
             wanted.update(candidates=0, observedPreparation=False)
         if point == 'body':
-            if toolkit:
-                body_index, return_index, tail_index = (sample.get(k) for k in ('bodyIndex', 'returnIndex', 'tailIndex'))
-                if (not all(_positive(v) for v in (body_index, return_index, tail_index))
-                        or not body_index < return_index < tail_index or not control and len(returned) != (2 if independent else 1)):
-                    raise ValueError('generated return missing between exact body and tail')
-                wanted.update(bodyIndex=body_index, returnIndex=return_index, tailIndex=tail_index,
-                              returnRef=row['returnControl']['generatedRef'] if control else next((receipt['actionRef'] for receipt in returned if any(member['id']==spec['id'] for member in receipt['items'])),False))
-            else:
-                wanted.update(bodyIndex=sample.get('bodyIndex'), tailIndex=sample.get('tailIndex'), returnIndex=False, returnRef=False)
-                if not _positive(wanted['bodyIndex']) or not _positive(wanted['tailIndex']) or wanted['bodyIndex'] >= wanted['tailIndex']:
-                    raise ValueError('queue-off native body/tail order differs')
-        if sample != wanted: raise ValueError('P4-free provider or exact loan transitions differ')
+            body_index, return_index, tail_index = (sample.get(k) for k in ('bodyIndex', 'returnIndex', 'tailIndex'))
+            if (not all(_positive(v) for v in (body_index, return_index, tail_index))
+                    or not body_index < return_index < tail_index or not control and len(returned) != (2 if independent else 1)):
+                raise ValueError('generated return missing between exact body and tail')
+            wanted.update(bodyIndex=body_index, returnIndex=return_index, tailIndex=tail_index,
+                          returnRef=row['returnControl']['generatedRef'] if control else next((receipt['actionRef'] for receipt in returned if any(member['id']==spec['id'] for member in receipt['items'])),False))
+        if sample != wanted or any(type(sample[key]) is not type(expected) for key, expected in wanted.items()):
+            raise ValueError('P4-free provider or exact loan transitions differ')
     if row.get('restoration', {}).get('provider') != 'native-returns':
         raise ValueError('P4-free restoration provider differs')
 
@@ -992,7 +1013,7 @@ def check_case(row, selection, prepared, verified, wear_baseline=None):
             or type(selection.get('options', {})) is not dict):
             raise ValueError('fixture/selection schema')
         case = ids['case']
-        if ids.get('independentRestoration',False) is not (selection['mode']=='native' and selection.get('options',{}).get('wring_restoration_provider')=='native-returns'):
+        if ids.get('independentRestoration', False) is not (selection['mode'] == 'native' and base_case(case) == 'worn-bag'):
             raise ValueError('independent restoration expectation differs from authority')
         if ids != prepared or case not in (*CASES, *CONTROL_CASES) or ids['mode'] != selection['mode'] or row['server'] != verified:
             raise ValueError('authority or selected identity')
@@ -1102,7 +1123,8 @@ def check_case(row, selection, prepared, verified, wear_baseline=None):
         expected = [('front', 'ISWringClothing')]
         if carried:
             expected += ([('cancelled', 'ISQueueActionsAction')] if group_editing else []) + [('cancelled', 'ISInventoryTransferAction'), ('cancelled', 'ISWringClothing')]
-            if group_editing: prelude = [('target', 'ISQueueActionsAction')] + prelude
+        if (carried or case == 'world') and selection['mode'] == 'toolkit':
+            prelude = [('target', 'ISQueueActionsAction')] + prelude
         elif worn_prepared: expected += [('cancelled','ISUnequipAction'), ('cancelled','ISWringClothing')]; prelude = [('target','ISUnequipAction')]
         elif editing: expected += [('cancelled', 'ISWringClothing')]
         expected += prelude + [('target', 'ISWringClothing')]
@@ -1110,13 +1132,14 @@ def check_case(row, selection, prepared, verified, wear_baseline=None):
         expected += [('tail', 'ISWringClothing')]
         if [(c['name'], c['type']) for c in commands] != expected:
             raise ValueError('complete native producer sequence')
+        if case == 'world': _shelf(row, selection)
         starts = []
         for command in commands:
             name = command['name']; cancelled = editing and name in ('cancelled', 'repeat') or group_editing and name == 'cancelled'
             key = 'target' if name == 'repeat' else name
             # The native MP transfer wrapper waits for ItemTransactionPacket;
             # its constructor deliberately sets maxTime=-1, not a paid duration.
-            transaction_wait = command['type'] == 'ISInventoryTransferAction' and selection['kind'] == 'mp' or command['type'] == 'ISQueueActionsAction' and group_editing
+            transaction_wait = command['type'] == 'ISInventoryTransferAction' and selection['kind'] == 'mp' or command['type'] == 'ISQueueActionsAction'
             duration_valid = _number(command['duration']) and (command['duration'] == -1 if transaction_wait else command['duration'] > 0)
             if (command['producer'] != PRODUCER or command['item'] != specs[key]['id']
                 or not duration_valid

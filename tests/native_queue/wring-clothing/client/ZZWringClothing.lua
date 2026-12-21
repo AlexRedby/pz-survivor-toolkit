@@ -11,8 +11,6 @@ local Witness=require 'QueueWringWitnessDiagnostics'
 local JSON=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
 local native=config.mode=='native'
-profile.restoration=config.options and config.options.wring_restoration_provider=='native-returns'
-profile.independent=native and profile.restoration
 profile.settledBodies={}
 profile.editorAtLoad=PZSurvivorToolkit.Settings.actionQueue()
 local callbacks={};for _,name in ipairs({'isValid','update','start','stopSound','stop','perform','complete','getDuration','new'})do callbacks[name]=ISWringClothing[name]end
@@ -52,8 +50,16 @@ local function now()return getTimestampMs()end
 local since=now()
 local waitingSince=since;local waits={}
 local function case()return profile.scenario.baseCase(config.cases[index])end
+local function beginCase()
+ profile.restoration=case()=='worn-bag'
+ profile.independent=native and profile.restoration
+ profile.restorationEvidence=profile.restoration and{provider='native-returns',samples={}}or nil
+end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
-local function empty()return #queue().queue==0 and not getPlayer():hasTimedActions()end
+local function empty()
+ local live=queue()
+ return live.current==nil and #live.queue==0 and not getPlayer():hasTimedActions()
+end
 local function raw(event,value)print('[WRING_CLOTHING] '..event..' '..JSON.encode(value))end
 -- Disposable JVM observation never substitutes the native Lua stop callback.
 function wringControlsNativeStop(action,nativeAction,boundary,succeeded,details)
@@ -110,7 +116,7 @@ local function fail(e)if done then return end;done=true;diagnostic(tostring(e),t
 local function request(command)
  local args={case=config.cases[index]};if command=='Prepare'then args.placement=placement;args.clientPlacement=proof end
  if isClient()then sendClientCommand('WringClothingTest',command,args);return end
- if command=='Prepare'then authority=F.prepare(getPlayer(),args.case,config.mode,placement,proof,previous,config.options and config.options.profile_capacity,config.options and config.options.wring_restoration_provider=='native-returns',profile.independent);previous=nil;ids=authority.ids;raw('PREPARED',ids)
+ if command=='Prepare'then authority=F.prepare(getPlayer(),args.case,config.mode,placement,proof,previous,config.options and config.options.profile_capacity);previous=nil;ids=authority.ids;raw('PREPARED',ids)
  elseif command=='SourceLost'then
   local value=F.sourceLost(authority);raw('SOURCE_LOST',value);profile.controls.sourceAccepted(profile,state,value)
  elseif command=='CapacityLost'then
@@ -237,6 +243,12 @@ assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('prepared-carried
   if state then profile.controls.active.started(profile,state,queue(),action);profile.controls.intentStarted(profile,state,queue(),action)end
   local tracked=tracks[action]
   if tracked then tracked.nativeStarted=true end
+  if state and case()=='world'and action.Type=='ISInventoryTransferAction'then
+   assert(tracked and tracked.pickup and not tracked.pickup.admitted and action.item==state.items.target
+    and action.srcContainer==state.source and action.destContainer==getPlayer():getInventory(),
+    'unexpected transfer or changed shelf at wring pickup')
+   tracked.pickup.admitted=true
+  end
   if profile.restoration and tracked and tracked.name=='target' and action.Type=='ISWringClothing' then profile.sample('body') end
   if tracked and tracked.preparation then tracked.admitted=true end
   if tracked and tracked.name and ids and F.observesClothing(ids)and(tracked.type=='ISUnequipAction'or tracked.type=='ISWringClothing')then tracked.admission=F.unequipSnapshot(state,tracked.name)end
@@ -286,12 +298,18 @@ local function produce(name,item)
    for key,callback in pairs(callbacks)do assert(action[key]==callback and ISWringClothing[key]==callback,'native wring callback changed '..key)end
    record.constructorWetness=item:getWetness();record.callbacksUntouched=true
   elseif action.Type=='ISQueueActionsAction'then
-   assert(not native and case()=='worn-bag'and(name=='target'or name=='cancelled')and action.maxTime==-1
+   local allowed=case()=='worn-bag'and(name=='target'or name=='cancelled')or case()=='world'and name=='target'
+   assert(not native and allowed and action.maxTime==-1
     and PZSurvivorToolkit.ActionQueueApproach.isContainer(action,state.source,getPlayer()),'unexpected/unowned native container preparation')
    assert(Proof.closure(action.start,'ActionQueueOperations.lua')and Proof.closure(action.waitToStart,'ActionQueueOperations.lua')
     and Proof.closure(action.addActionsFunction,'ActionQueueApproach.lua'),'owned native container resolver changed')
-   record.preparation={container=ids.source.bag,owned=true,callbacksUntouched=true};record.admitted=false
+   record.preparation={container=ids.source.bag or ids.source.world,owned=true,callbacksUntouched=true};record.admitted=false
    prepCallbacks[action]={};for _,key in ipairs({'start','waitToStart','addActionsFunction','isValid','update','perform','stop','new'})do prepCallbacks[action][key]=action[key]end
+  elseif action.Type=='ISInventoryTransferAction'and case()=='world'then
+   assert(name=='target'and action.character==getPlayer()and action.item==item and item:getContainer()==state.source
+    and action.srcContainer==state.source and action.destContainer==getPlayer():getInventory()
+    and state.shelf:getContainer()==state.source,'world wring pickup actor, item or source changed')
+   record.pickup={source=ids.source.world,destination='root',id=action.item:getID(),type=action.item:getFullType()}
   elseif action.Type=='ISUnequipAction'and F.observesClothing(ids)then
    local carts=assert(PZSurvivorToolkit.ActionQueueCarts)
    assert(action.item==item and action.maxTime==50 and carts.isUnequipConstructor(ISUnequipAction.new)and carts.isNonCartUnequip(action)and carts.equipmentSafe(getPlayer()),'native/Carts unequip binding differs')
@@ -309,7 +327,7 @@ local function produce(name,item)
  local action=emitted[#emitted];assert(action and action.Type=='ISWringClothing','missing native wring action')
  if case()=='worn-bag'then profile.scenario.checkProducer(emitted,config.mode,name)
  else
-  local expected=1+((name=='target'and case()=='worn'or(case()=='worn-prepared'and(name=='target'or name=='cancelled')or ids.wearSwap and name=='target'))and 1 or 0)+(name=='target'and case()=='world'and 1 or 0)
+  local expected=1+((name=='target'and case()=='worn'or(case()=='worn-prepared'and(name=='target'or name=='cancelled')or ids.wearSwap and name=='target'))and 1 or 0)+(name=='target'and case()=='world'and(native and 1 or 2)or 0)
   assert(#emitted==expected,'native transfer/unequip producer shape differs')
  end
  if case()=='worn-bag'or F.observesClothing(ids)then
@@ -382,7 +400,7 @@ local function observe()
   if queue().current==action and action:isStarted()then
    if not row.started then
     row.started=true;row.startedAt=now()
-    if ids and ids.preparedGroups and action.Type=='ISWringClothing'then row.rootAtStart=F.snapshot(state).items[row.name]end
+    if ids and (ids.preparedGroups or case()=='world'and row.name=='target')and action.Type=='ISWringClothing'then row.rootAtStart=F.snapshot(state).items[row.name]end
    end
    if action:getJobDelta()>0 then row.progress=true end
    if row.name=='target'and action.Type=='ISWringClothing'and row.progress then profile.activeTailRow=assert(tracks[state.tailAction]);profile.controlTailRef=profile.activeTailRow.actionRef;profile.activeBodyRow=row;profile.controls.begin(profile,state,queue(),action,native,request,row.actionRef)end
@@ -396,7 +414,7 @@ require('QueuePreflight').onTick(Events,function()
   local p=getPlayer();if not isIngameState()or not p or not p:getSquare()then return end
   if not ready then
    if isClient()~=(config.kind=='mp')or isClient()and(p:getOnlineID()<0 or p:getUsername()~='client1')then return end
-   if profile.independent then assert(profile.editorAtLoad==false and PZSurvivorToolkit.Settings.actionQueue()==false,'editor was not disabled from startup')end
+   if native then assert(profile.editorAtLoad==false and PZSurvivorToolkit.Settings.actionQueue()==false,'editor was not disabled from startup')end
    PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(not native)
    assert(PZSurvivorToolkit.Settings.actionQueue()==not native and not p:isTimedActionInstant())
    local adapter=assert(PZSurvivorToolkit.ActionQueueWring,'wring adapter missing')
@@ -406,11 +424,9 @@ require('QueuePreflight').onTick(Events,function()
    for _,key in ipairs({'new','isValid','start','update','perform','complete','getDuration'})do wearCallbacks[key]=ISWearClothing[key]end
    getCore():setOptionPauseOnFocusloss(false);getCore():setOptionAutoDrink(false);p:setGodMod(true);p:setGhostMode(true);p:setAutoDrink(false)
    if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:setVisible(false)end
-   if profile.restoration then
-    assert(P4TidyUpMeister==nil and not getActivatedMods():contains('P4TidyUpMeister'),'P4 loaded or selected')
-    profile.loanModule=assert(PZSurvivorToolkit.ActionQueueSettlement);profile.loanReader=assert(profile.loanModule.operationState)
-    profile.restorationEvidence={provider='native-returns',samples={}}
-   end
+   assert(P4TidyUpMeister==nil and not getActivatedMods():contains('P4TidyUpMeister'),'P4 loaded or selected')
+   profile.loanModule=assert(PZSurvivorToolkit.ActionQueueSettlement);profile.loanReader=assert(profile.loanModule.operationState)
+   beginCase()
    profile.editorAtStart=PZSurvivorToolkit.Settings.actionQueue()
    ready=true;since=now();Witness.setup();emit({event='setup',cases=config.cases,queueEnabled=not native,nativeDurations=true,adapterInstalled=installed})
   end
@@ -541,7 +557,8 @@ require('QueuePreflight').onTick(Events,function()
     assert(queue().current==state.frontAction and tostring(state.frontAction.action)==wornEvidence.frontNative,'worn edit changed active front')
    end
    edits.untouched=before==JSON.encode(F.snapshot(state));assert(edits.untouched,'pending edits changed physical clothing state');phase='running'
-  elseif phase=='running'and profile.controls.ready(profile,state,queue(),native)and empty()then
+  elseif phase=='running'then
+   if not profile.controls.ready(profile,state,queue(),native)or not empty()then quiet=nil;return end
    if not F.verify(state)then
     if profile.restoration and not profile.drainedDiagnostic then
      profile.drainedDiagnostic=true
@@ -556,6 +573,7 @@ require('QueuePreflight').onTick(Events,function()
    end
    quiet=quiet or now();if now()-quiet>=1000 then phase='verified';request('Verify')end
   elseif phase=='verified'and receipt then
+   assert(empty(),'wring queue changed while waiting for authority')
    local client=profile.final or assert(F.verify(state))
    if F.observesClothing(ids)then
     local clothing=assert(PZSurvivorToolkit.ActionQueueClothing,'native clothing witness missing')
@@ -584,8 +602,10 @@ require('QueuePreflight').onTick(Events,function()
    end
    assert(PZSurvivorToolkit.Settings.actionQueue()==profile.scenario.finalEditor(config.mode,ids.case),'wring editor setting changed before final proof')
    profile.sample('final')
+   local idle=empty()
+   assert(idle,'wring queue no longer idle at case completion')
    local row={event='case',id=config.cases[index],status='passed',ids=ids,clientPlacement=proof,input=state.input,client=client,server=receipt,
-    commands=commands,edit=edits,queueIdle=true,settleMilliseconds=now()-quiet}
+    commands=commands,edit=edits,queueIdle=idle,settleMilliseconds=now()-quiet}
    if profile.restoration then row.restoration=profile.restorationEvidence end
    if profile.independent then row.independent={queueEnabledAtLoad=profile.editorAtLoad,queueEnabledAtStart=profile.editorAtStart,queueEnabledAtFinal=PZSurvivorToolkit.Settings.actionQueue()}end
    if ids.returnControl then row.returnControl=assert(profile.controlEvidence)end
@@ -603,7 +623,7 @@ require('QueuePreflight').onTick(Events,function()
    profile.observation,profile.controlEvidence,profile.drainedDiagnostic,profile.bodySettled,profile.pendingReturn=nil,nil,nil,nil,nil
    profile.controlBody,profile.intentAction,profile.intentCallbacks=nil,nil,nil
    profile.activeControl,profile.activeRequired,profile.controlTailRef,profile.activeBodyRow,profile.activeTailRow=nil,nil,nil,nil,nil
-   if profile.restoration then profile.restorationEvidence={provider='native-returns',samples={}}end
+   beginCase()
    profile.evidence,profile.final,profile.cleanupReceipt,profile.cleanupRequested=nil,nil,nil,nil;wearSetup,wearReceipt,wearIndex,profile.setupActions=nil,nil,nil,nil;wornEvidence,swapEvidence,swapAction,profile.swapValidator=nil,nil,nil,nil;waits={};waitingSince=now()
    tracks,commands,groups,tokens,returns,returnTracks={}, {}, {}, {}, {}, {};preparedEvidence=nil;prepCallbacks={};edits={cancelled=false,reordered=false,repeatDenied=false,untouched=true};phase='prepare';since=now()
   end

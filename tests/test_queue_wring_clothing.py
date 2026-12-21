@@ -113,7 +113,9 @@ def evidence(kind='mp', mode='toolkit', case='root'):
         plan = [('front', 'ISWringClothing')]
         if editing: plan += [('cancelled', 'ISWringClothing')]
         if case == 'worn': plan += [('target', 'ISUnequipAction')]
-        if case == 'world': plan += [('target', 'ISInventoryTransferAction')]
+        if case == 'world':
+            if mode == 'toolkit': plan += [('target', 'ISQueueActionsAction')]
+            plan += [('target', 'ISInventoryTransferAction')]
         plan += [('target', 'ISWringClothing')]
         if editing: plan += [('repeat', 'ISWringClothing')]
         plan += [('tail', 'ISWringClothing')]
@@ -132,6 +134,23 @@ def evidence(kind='mp', mode='toolkit', case='root'):
                client=copy.deepcopy(final), server=copy.deepcopy(final), status='passed', queueIdle=True,
                settleMilliseconds=1000, commands=commands,
                edit=dict(cancelled=editing or carried and mode == 'toolkit', reordered=editing or carried and mode == 'toolkit', repeatDenied=editing, untouched=True))
+    def approach(command, container):
+        command.update(duration=-1, started=False, progress=False, admitted=not command.get('cancelled', False),
+            preparation=dict(container=container, owned=True, callbacksUntouched=True))
+        command.pop('startedAt', None)
+        if not command.get('cancelled'):
+            command['resolver'] = [dict(boundary=boundary, phase=phase, succeeded=boundary == 'finish',
+                nativeRef='native-resolver-episode', nativeClass='LuaTimedActionNew', ownedContainer=True,
+                position={key: row['clientPlacement']['actual'][key] for key in ('x','y','z')}, unexpectedChildren=[], expansionClosed=True)
+                for phase in (('perform','complete') if kind == 'sp' else ('perform',)) for boundary in ('begin','finish')]
+
+    if case == 'world':
+        if mode == 'toolkit': approach(commands[1], copy.deepcopy(source['world']))
+        target = specs['target']
+        commands[-3]['pickup'] = dict(source=copy.deepcopy(source['world']), destination='root',
+                                     id=target['id'], type=target['type'], admitted=True)
+        commands[-2]['rootAtStart'] = copy.deepcopy(row['input']['items']['target'])
+        commands[-2]['rootAtStart']['counts'] = dict(actor=1, root=1, source=0)
     if native_wear:
         row.update(authorityBaseline=snapshot(False), wearSetup=dict(type='ISWearClothing', producer='native ISWearClothing constructor',
             item=specs['target']['id'] if case == 'worn' else source['bag'], duration=50, started=True, progress=True, startedAt=10))
@@ -147,14 +166,7 @@ def evidence(kind='mp', mode='toolkit', case='root'):
                 start = copy.deepcopy(row['input']['items'][command['name']]);start['counts'] = dict(actor=1, root=1, source=0)
                 command['rootAtStart'] = start
             elif command['type'] == 'ISQueueActionsAction':
-                command.update(duration=-1, started=False, progress=False, admitted=not command.get('cancelled', False),
-                    preparation=dict(container=source['bag'], owned=True, callbacksUntouched=True))
-                command.pop('startedAt', None)
-                if not command.get('cancelled'):
-                    command['resolver'] = [dict(boundary=boundary, phase=phase, succeeded=boundary == 'finish',
-                        nativeRef='native-resolver-episode', nativeClass='LuaTimedActionNew', ownedContainer=True,
-                        position={key: row['clientPlacement']['actual'][key] for key in ('x','y','z')}, unexpectedChildren=[], expansionClosed=True)
-                        for phase in (('perform','complete') if kind == 'sp' else ('perform',)) for boundary in ('begin','finish')]
+                approach(command, source['bag'])
         refs = [command['actionRef'] for command in commands]
         cancel_indexes = list(range(1, count + 1)); target_indexes = list(range(count + 1, count * 2 + 1)); tail_index = len(commands) - 1
         def group(name, indexes):
@@ -174,11 +186,25 @@ def evidence(kind='mp', mode='toolkit', case='root'):
             moves = [dict(selected=refs[target_indexes[-2]], after=True, accepted=True,
                           order=[refs[0], refs[tail_index]] + [refs[index] for index in target_indexes], bounds=dict(first=3, last=count + 2)),
                      dict(selected=refs[target_indexes[-1]], after=False, accepted=True, order=retained, bounds=dict(first=2, last=count + 1))]
-        members = [dict(id=specs[name]['id'], type=specs[name]['type']) for name in (('target',) if editing_group else ('target', 'cancelled'))]
-        members.sort(key=lambda item: item['id'])
-        returns = [dict(actionRef='native-return', type='ISInventoryTransferAction', **{'from': 'root'}, toBag=source['bag'], duration=-1 if kind == 'mp' else 50,
-            allowMissing=False, items=members, events=[dict(boundary='begin', phase='perform', nativeRef='native-return-episode'),
-                                                     dict(boundary='finish', phase='perform', succeeded=True, nativeRef='native-return-episode')])]
+        ids['restoration'] = True
+        if mode == 'native':
+            ids['independentRestoration'] = True
+            row['independent'] = dict(queueEnabledAtLoad=False, queueEnabledAtStart=False, queueEnabledAtFinal=False)
+        row['ids'] = copy.deepcopy(ids)
+        returns = []
+        for name in (('target',) if editing_group else ('cancelled', 'target')):
+            ref = 'native-return' if name == 'target' else 'cancelled-return'
+            returns.append(dict(actionRef=ref, type='ISInventoryTransferAction', **{'from': 'root'}, toBag=source['bag'],
+                                duration=-1 if kind == 'mp' else 50, allowMissing=True, bodySettled=True,
+                                items=[dict(id=specs[name]['id'], type=specs[name]['type'])],
+                                events=[dict(boundary='begin', phase='perform', nativeRef=ref + '-episode'),
+                                        dict(boundary='finish', phase='perform', succeeded=True, nativeRef=ref + '-episode')]))
+        samples = [dict(case=case, point=point, loaded=False, selected=False, itemId=specs['target']['id'],
+                        itemType=specs['target']['type'], state=state, candidates=1,
+                        observedPreparation=True, plannedTransfers=planned)
+                   for point, state, planned in (('queued', 'prepare', 0), ('body', 'active', 0), ('final', 'completed', 1))]
+        samples[1].update(bodyIndex=1, returnIndex=2, tailIndex=3, returnRef='native-return')
+        row['restoration'] = dict(provider='native-returns', samples=samples)
         row['prepared'] = dict(sourceBag=source['bag'], front=refs[0], frontNative='native-front-episode', initialOrder=refs,
             cancelled=discarded, target=kept, moves=moves, finalOrder=retained if editing_group else refs, returns=returns,
             before=copy.deepcopy(row['input']), after=copy.deepcopy(row['input']))
@@ -321,7 +347,7 @@ def capacity_profile_evidence(kind='mp',mode='toolkit'):
 
 
 class WringClothingRestorationProfileTests(unittest.TestCase):
-    def test_native_returns_skips_only_p4_with_current_selected_layer(self):
+    def test_current_selected_layer_and_p4_exclusion(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for layer, content in [('common', b'common producer'), ('42.21', b'old producer'),
@@ -330,18 +356,15 @@ class WringClothingRestorationProfileTests(unittest.TestCase):
                 source.parent.mkdir(parents=True)
                 source.write_bytes(content)
             expected = zlib.crc32(b'current producer')
-            pins = {'Selected': ('Producer.lua', expected), 'P4TidyUpMeister': ('P4RestoreAction.lua', 0)}
-            with patch.object(a, 'SELECTED_CRC', pins):
-                self.assertEqual({'Selected': expected}, a.audit_selected({'Selected': root}, (42, 22), 'native-returns'))
-                with self.assertRaisesRegex(ValueError, 'producer/restore audit requires review'):
-                    a.audit_selected({'Selected': root}, (42, 21), 'native-returns')
-                with patch.object(a, 'MODS', ['Selected']):
-                    self.assertEqual({'Selected': expected}, a.audit_selected({'Selected': root}, (42, 22)))
-                    with self.assertRaisesRegex(ValueError, 'missing: Selected'):
-                        a.audit_selected({}, (42, 22))
-                with patch.object(a, 'MODS', ['Selected', 'P4TidyUpMeister']):
-                    with self.assertRaisesRegex(ValueError, 'missing: P4TidyUpMeister'):
-                        a.audit_selected({'Selected': root}, (42, 22))
+            with patch.object(a, 'SELECTED_CRC', {'Selected': ('Producer.lua', expected)}):
+                self.assertEqual({'Selected': expected}, a.audit_selected({'Selected': root}, (42, 22)))
+                with self.assertRaisesRegex(ValueError, 'producer audit requires review'):
+                    a.audit_selected({'Selected': root}, (42, 21))
+                with self.assertRaisesRegex(ValueError, 'missing: Selected'):
+                    a.audit_selected({}, (42, 22))
+        with patch.object(a, 'MODS', ['Selected', 'P4TidyUpMeister']):
+            with self.assertRaisesRegex(ValueError, 'P4-free selected pack'):
+                a.validate(dict(self.selection(), mods=a.MODS, options={}))
 
     def selection(self, mode='toolkit'):
         return dict(kind='sp', mode=mode, mods=[mod for mod in a.MODS if mod != 'P4TidyUpMeister'],
@@ -350,30 +373,7 @@ class WringClothingRestorationProfileTests(unittest.TestCase):
 
     def sample(self, mode):
         result = list(evidence('sp', mode, 'worn-bag')); row, selection, ids, final = result
-        selection.update(self.selection(mode)); spec = ids['items']['target']; enabled = mode == 'toolkit'
-        ids['restoration'] = True; row['ids']['restoration'] = True
-        samples = [dict(case='worn-bag', point=point, loaded=False, selected=False, itemId=spec['id'], itemType=spec['type'],
-                        state=state if enabled else False, candidates=1 if enabled else 0,
-                        observedPreparation=enabled, plannedTransfers=planned if enabled else 0)
-                   for point, state, planned in (('queued', 'prepare', 0), ('body', 'active', 0), ('final', 'completed', 1))]
-        samples[1].update(bodyIndex=1, returnIndex=2 if enabled else False, tailIndex=3 if enabled else 2,
-                          returnRef='native-return' if enabled else False)
-        row['restoration'] = dict(provider='native-returns', samples=samples)
-        for receipt in row['prepared']['returns']:
-            receipt.update(bodySettled=True,allowMissing=True)
-        if not enabled:
-            ids['independentRestoration']=row['ids']['independentRestoration']=True
-            row['independent']=dict(queueEnabledAtLoad=False,queueEnabledAtStart=False,queueEnabledAtFinal=False)
-            template=row['prepared']['returns'][0]
-            row['prepared']['returns']=[]
-            for name in ('cancelled','target'):
-                receipt=copy.deepcopy(template)
-                receipt.update(actionRef='native-return' if name=='target' else 'cancelled-return',items=[dict(id=ids['items'][name]['id'],type=ids['items'][name]['type'])])
-                for event in receipt['events']:event['nativeRef']=receipt['actionRef']+'-episode'
-                row['prepared']['returns'].append(receipt)
-            for sample,(state,planned) in zip(samples,(('prepare',0),('active',0),('completed',1))):
-                sample.update(state=state,candidates=1,observedPreparation=True,plannedTransfers=planned)
-            samples[1].update(returnIndex=2,tailIndex=3,returnRef='native-return')
+        selection.update(self.selection(mode))
         return result
 
     def test_profile_requires_exact_mods_and_case(self):
@@ -742,7 +742,13 @@ rootItems[2]=first;assert(not pcall(C.cleanupProof,state),'cleanup overlooked ex
                 ending=dict(suite='wring-clothing',event='complete',cases=['worn-bag'],performed=1,failed=0,skipped=0)
                 authority=[a.PREFIX+'PREPARED '+json.dumps(ids),a.PREFIX+'WEAR_BASELINE '+json.dumps(row['authorityBaseline']),a.PREFIX+'VERIFIED '+json.dumps(verified),a.PREFIX+'PROFILE_CLEANED '+json.dumps(row['capacityProfile']['cleanupServer'])]
                 client=['[QUEUE_CHECK] '+json.dumps(setup),a.PREFIX+'CLIENT_PLACEMENT '+json.dumps(dict(case='worn-bag',proof=row['clientPlacement'])),a.PREFIX+'CAPACITY_PROFILE '+json.dumps(row['capacityProfile']['measurement'])]
-                if kind=='sp':client+=authority
+                if kind == 'sp':
+                    measurement = client.pop()
+                    client.extend([*authority[:2], measurement])
+                samples = [a.PREFIX + 'RESTORATION ' + json.dumps(sample) for sample in row['restoration']['samples']]
+                client.extend(samples[:2])
+                if kind == 'sp': client.extend(authority[2:])
+                client.append(samples[-1])
                 client+=['[QUEUE_CHECK] '+json.dumps(row),'[QUEUE_CHECK] '+json.dumps(ending),a.PREFIX+'COMPLETE '+json.dumps(dict(cases=['worn-bag']))]
                 with tempfile.TemporaryDirectory()as temporary:
                     root=Path(temporary);path=root/('client1-launch.log'if kind=='sp'else'server-launch.log')
@@ -877,10 +883,10 @@ command('WringClothingTest','ProfileCleanup',actor,{case='worn-bag'});tick();ass
         disabled[0]['commands'][1]['type'] = 'ISQueueActionsAction'
         self.assertTrue(a.check_case(*disabled), 'disabled controls cannot adopt owned deferred preparation')
 
-    def test_native_p4_return_requires_exact_earned_item_endpoint_episode_and_success(self):
+    def test_selected_return_requires_exact_earned_item_endpoint_episode_and_success(self):
         for mode in ('native', 'toolkit'):
             self.assertEqual([], a.check_case(*evidence(case='worn-bag', mode=mode)))
-        for change in ('missing-return', 'wrong-id', 'cancelled-return', 'wrong-bag', 'missing-native', 'failed', 'missing-finish', 'wrong-duration'):
+        for change in ('missing-return', 'wrong-id', 'cancelled-return', 'wrong-bag', 'missing-native', 'failed', 'missing-finish', 'wrong-duration', 'old-provider', 'unsettled', 'no-loan', 'replayed', 'callback-replay'):
             result = evidence(case='worn-bag'); receipt = result[0]['prepared']['returns'][0]
             if change == 'missing-return': result[0]['prepared']['returns'] = []
             if change == 'wrong-id': receipt['items'][0]['id'] = 999
@@ -890,6 +896,11 @@ command('WringClothingTest','ProfileCleanup',actor,{case='worn-bag'});tick();ass
             if change == 'failed': receipt['events'][1]['succeeded'] = False
             if change == 'missing-finish': receipt['events'].pop()
             if change == 'wrong-duration': receipt['duration'] = 50
+            if change == 'old-provider': receipt['allowMissing'] = False
+            if change == 'unsettled': receipt['bodySettled'] = False
+            if change == 'no-loan': result[0].pop('restoration')
+            if change == 'replayed': result[0]['prepared']['returns'].append(copy.deepcopy(receipt))
+            if change == 'callback-replay': receipt['events'] *= 2
             self.assertTrue(a.check_case(*result), change)
 
     def test_centered_placement_rejects_tile_edges_and_unproven_centering(self):
@@ -931,9 +942,30 @@ command('WringClothingTest','ProfileCleanup',actor,{case='worn-bag'});tick();ass
         self.assertTrue(a.check_case(*result))
         result = evidence(case='world'); result[2]['source']['world']['x'] += 1; result[0]['ids'] = copy.deepcopy(result[2])
         self.assertTrue(a.check_case(*result))
-        for case in ('worn-bag', 'world'):
-            result = evidence(case=case); result[0]['client']['items']['target']['counts']['root'] = 1
-            self.assertTrue(a.check_case(*result))
+        result = evidence(case='worn-bag'); result[0]['client']['items']['target']['counts']['root'] = 1
+        self.assertTrue(a.check_case(*result))
+
+    def test_world_wring_requires_real_shelf_fetch_and_retains_the_exact_item_in_root(self):
+        for kind in ('sp', 'mp'):
+            for mode in ('native', 'toolkit'):
+                result = evidence(kind, mode, 'world')
+                self.assertEqual([], a.check_case(*result))
+                for change in (lambda row: row['commands'][-3]['pickup']['source'].update(index=2),
+                               lambda row: row['commands'][-3]['pickup'].update(admitted=False),
+                               lambda row: row['commands'][-3]['pickup'].update(id=999),
+                               lambda row: row['commands'][-2]['rootAtStart']['counts'].update(root=0),
+                               lambda row: row['client']['items']['target'].update(counts=dict(actor=0, root=0, source=1))):
+                    wrong = copy.deepcopy(result)
+                    change(wrong[0])
+                    self.assertTrue(a.check_case(*wrong))
+                if mode == 'toolkit':
+                    for change in (lambda prep: prep['resolver'][0].update(ownedContainer=False),
+                                   lambda prep: prep['resolver'][0].update(unexpectedChildren=['ISWalkToTimedAction']),
+                                   lambda prep: prep['preparation']['container'].update(index=2),
+                                   lambda prep: prep['resolver'].pop()):
+                        wrong = copy.deepcopy(result)
+                        change(wrong[0]['commands'][1])
+                        self.assertTrue(a.check_case(*wrong))
 
     def test_native_preludes_durations_and_pending_only_edits(self):
         for case in ('worn', 'worn-bag', 'world'):
@@ -1270,7 +1302,9 @@ assert(summary.nativeSame and summary.itemSame and summary.canonicalRoot and sum
         for case in cases:
             row, _, ids, verified = evidence(case=case)
             row.update(suite='wring-clothing', event='case', id=case, actor='client1', kind='mp', mode='toolkit')
-            client += [a.PREFIX + 'CLIENT_PLACEMENT ' + json.dumps(dict(case=case, proof=row['clientPlacement'])), '[QUEUE_CHECK] ' + json.dumps(row)]
+            client.append(a.PREFIX + 'CLIENT_PLACEMENT ' + json.dumps(dict(case=case, proof=row['clientPlacement'])))
+            client.extend(a.PREFIX + 'RESTORATION ' + json.dumps(sample) for sample in row.get('restoration', {}).get('samples', []))
+            client.append('[QUEUE_CHECK] ' + json.dumps(row))
             server.append(a.PREFIX + 'PREPARED ' + json.dumps(ids))
             if ids.get('nativeWearSetup'): server.append(a.PREFIX + 'WEAR_BASELINE ' + json.dumps(row['authorityBaseline']))
             server.append(a.PREFIX + 'VERIFIED ' + json.dumps(verified))
@@ -1531,7 +1565,7 @@ values[#values+1]=target;target.owner=root
 assert(not F.verify(state),'body root state incorrectly credited a future return')
 assert(F.snapshot(state).items.target.counts.root==1 and state.items.cancelled.owner==source and state.items.cancelled.wet==99)
 table.remove(values);contents[#contents+1]=target;target.owner=source
-assert(F.verify(state),'exact native/P4 return source was not accepted')
+assert(F.verify(state),'exact native return source was not accepted')
 ids.mode='native';assert(not F.verify(state),'disabled control omitted its uncancelled body effect')
 state.items.cancelled.wet=10;assert(F.verify(state))
 contents[#contents+1]=target;assert(not pcall(F.snapshot,state),'duplicate returned identity accepted')

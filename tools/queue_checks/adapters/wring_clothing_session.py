@@ -10,6 +10,8 @@ MARKERS = ('CLIENT_PLACEMENT', 'PREPARED', 'WEAR_BASELINE', 'CAPACITY_LOST',
            'RESTORATION', 'COMPLETE')
 AUTHORITY_MARKERS = ('PREPARED', 'WEAR_BASELINE', 'CAPACITY_LOST', 'SOURCE_LOST',
                      'VERIFIED', 'PROFILE_CLEANED')
+SERVER_ONLY = set(AUTHORITY_MARKERS) - {'CAPACITY_LOST', 'SOURCE_LOST'}
+FAILURE = re.compile(r'\[QUEUE_TEST\] FAIL wring-clothing\b|' + re.escape(PREFIX) + r'FAILED_STATE\b')
 
 
 def _events(text):
@@ -150,10 +152,24 @@ def verify_streams(text, authority_text, selection, check_case):
             passed += 1
         elif row.get('status') not in ('failed', 'skipped') or row is not rows[-1][1]:
             raise ValueError('passed case follows missing/failed case evidence')
-    errors = [at for at, value in events if value['event'] == 'error']
-    if errors and any(at >= errors[0] for at, row in rows if row.get('status') == 'passed'):
+    failures = [at for at, value in events if value['event'] == 'error']
+    if failure := FAILURE.search(text):
+        failures.append(failure.start())
+    if failures and passed and rows[passed - 1][0] >= min(failures):
         raise ValueError('completed case follows a fixture error')
-    client, authority = _markers(text), _markers(authority_text)
+    client = _markers(text)
+    authority = client
+    server_failure = None
+    if selection['kind'] == 'mp':
+        authority = _markers(authority_text)
+        # Interventions are echoed by the client. Only the server can verify their effects.
+        if (any(name in SERVER_ONLY for _, name, _ in client)
+                or any(name not in AUTHORITY_MARKERS for _, name, _ in authority)
+                or _events(authority_text)):
+            raise ValueError('wring receipt on the wrong peer')
+        server_failure = FAILURE.search(authority_text)
+        if server_failure and any(at >= server_failure.start() for at, _, _ in authority):
+            raise ValueError('authority receipt follows a server failure')
     if any(at <= setups[0][0] for at, name, _ in client if name != 'COMPLETE'):
         raise ValueError('client case evidence precedes setup')
     maximum = min(passed, len(cases) - 1)
@@ -172,6 +188,10 @@ def verify_streams(text, authority_text, selection, check_case):
     if selection.get('options', {}).get('profile_capacity', False) is True and not profiles:
         raise ValueError('capacity profiling requires selected worn-bag')
     _one_per_case(client, 'CAPACITY_PROFILE', profiles)
+    if selection['kind'] == 'sp' and profiles:
+        sequence = [name for _, name, value in client if value.get('case') == 'worn-bag'
+                    and name in ('WEAR_BASELINE', 'CAPACITY_PROFILE', 'VERIFIED')]
+        _prefix(sequence, ['WEAR_BASELINE', 'CAPACITY_PROFILE', 'VERIFIED'], 'profile measurement order')
     for marker, special in (('CAPACITY_LOST', 'worn-bag-full'), ('SOURCE_LOST', 'worn-bag-unavailable')):
         _one_per_case(client, marker, [case for case in cases if case == special])
     for case in cases:
@@ -194,7 +214,7 @@ def verify_streams(text, authority_text, selection, check_case):
     complete = bool(ends and raw_ends)
     if not complete: issues.append('Missing completion marker; wring session remains failed')
     if passed != len(cases): issues.append('Uncompleted wring cases remain unverified')
-    if any(value['event'] == 'error' for _, value in events):
+    if failures or server_failure:
         issues.append('Wring fixture error event')
     outcomes, eligible, boundaries = [], [], []
     for index, case in enumerate(cases):

@@ -34,7 +34,6 @@ NATIVE_CRC = {
 }
 PROFILE_CRC = {'media/scripts/generated/items/normal.txt': 1430747057, 'media/scripts/generated/items/container.txt': 2017404819}
 SELECTED_CRC = {'CleanUI': ('ISInventoryPaneContextMenu.lua', 1623304680),
-                'P4TidyUpMeister': ('P4TidyUpMeister.lua', 945150908),
                 'SaucedCarts': ('ContainerRestrictions.lua', 442705836)}
 
 
@@ -48,7 +47,7 @@ def definitions():
             checks={'success-queued': checks, 'server-authority': checks, 'cancel-waiting': {case:value for case,value in edits.items() if case!='wear-swap'},
                     'move-independent': edits, 'move-dependent': {'root': edits['root']}},
             toolkit_only=['cancel-waiting', 'move-independent', 'move-dependent'],
-            scope='Grouped full selected pack fresh SP/menu Host controls. Native inventory context-menu producer with root, worn, worn-bag and adjacent furniture clothing; real durations, untouched callbacks, exact identities/source counts and authoritative wetness caps with bounded passive drying. Current B42 ItemBodyLocation userdata fails the native legacy string comparison even for shoes, so real socks and shoes both cap at10; prepared and final receipts prove the exact native predicate, class and location. Borrowed items must return to their exact original source. Worn clothing stays unequipped. Host worn and worn-bag setup uses a real own-client native wear before a strict server canonical-identity baseline; Default SP setup is unchanged; optional capacity profiling uses a genuine native bag Wear baseline in SP as well. Independent front and tail wrings on other clothes. Queue-on root pending cancellation and independent moves; same ordinary-clothing dependency denial. Carried worn-bag uses genuine Operations.run producer groups: enabled source-owned deferred container prep/fetch/wring (disabled native fetch/wring), source-bound no-position-effect lease, real resolver with no unexpected walking children, pending full-group cancellation and fetch/body-selected whole-group move/restore, exact source->root descriptors and exact item return. UI Clothing.getWeight wet interpolation is observed separately from native capacity. Source-bound nonincrease traversal preserves the current native getUnequippedWeight bound and external/native admission, with no drying credit. Selectable worn-prepared uses genuine native wear of distinct cotton scarf/leather gloves before a canonical authority baseline, then Operations.run native unequip/wring groups with pending whole-group cancellation and unequip/body-selected moves. Executed items stay unworn; cancelled clothing stays worn, with exact unchanged other slots/hands, native capacity weights and server clothing-update transitions. Selectable wear-swap natively replaces fixture-owned heavier BurlapWrap gloves with light leather gloves, preserves a scarf in another slot, proves positive native load delta and exact displaced/root/incoming/worn identities, then source-owned freshness refusal or child-selected retained Unequip/Wring moves, exact saved terminal Ack at the canonical permission boundary during the real front, and final canonical physical outcome/freshness. This case has no cancellation claim; that remains worn-prepared. Optional profile_capacity on worn-bag adds exact native Nails instances and coarse idle wall-clock samples of legacy versus numeric-zero qualified capacity on the real Java-backed player inventory. No performance threshold, FPS claim or inventory-size extrapolation. Historical worn/world groups retain execution-only scope. Opt-in P4-free carried Keep and authority capacity-loss cases preserve the native body and independent tail, with explicit blocked-debt Keep after refusal. Opt-in detached-source controls retain an authority-owned unavailable bag and exact contents, wait for canonical client removal and keep the exact blocked debt. Later explicit-item controls use the native primary-hand producer while wringing runs, preserve the body/tail and retire only the debt tied to its authenticated effect. These controls require native-returns. Active carried cancellation proves an exact paid pickup and genuine native stop, preserves wetness and the root item, and admits no automatic transfer. Editor cancellation retains the independent tail, including across disable; native Stop All discards it. Native stop controls reset the queue and intentionally do not complete the tail. A separate editor off/on case closes the original optional producer without reviving it. Unqualified active edits, recovery, magazine moves and physical input remain outside this bank.')},
+            scope='Grouped full selected pack fresh SP/menu Host controls. Native inventory context-menu producer with root, worn, worn-bag and adjacent furniture clothing; real durations, untouched callbacks, exact identities/source counts and authoritative wetness caps with bounded passive drying. Current B42 ItemBodyLocation userdata fails the native legacy string comparison even for shoes, so real socks and shoes both cap at10; prepared and final receipts prove the exact native predicate, class and location. The carried garment returns to its original bag after use. An adjacent shelf grants no loan. Its garment stays in the main inventory. Worn clothing stays unequipped. Host worn and worn-bag setup uses a real own-client native wear before a strict server canonical-identity baseline; Default SP setup is unchanged; optional capacity profiling uses a genuine native bag Wear baseline in SP as well. Independent front and tail wrings on other clothes. Queue-on root pending cancellation and independent moves; same ordinary-clothing dependency denial. Carried worn-bag uses genuine Operations.run producer groups: enabled source-owned deferred container prep/fetch/wring (disabled native fetch/wring), source-bound no-position-effect lease, real resolver with no unexpected walking children, pending full-group cancellation and fetch/body-selected whole-group move/restore, exact source->root descriptors and exact item return. UI Clothing.getWeight wet interpolation is observed separately from native capacity. Source-bound nonincrease traversal preserves the current native getUnequippedWeight bound and external/native admission, with no drying credit. Selectable worn-prepared uses genuine native wear of distinct cotton scarf/leather gloves before a canonical authority baseline, then Operations.run native unequip/wring groups with pending whole-group cancellation and unequip/body-selected moves. Executed items stay unworn; cancelled clothing stays worn, with exact unchanged other slots/hands, native capacity weights and server clothing-update transitions. Selectable wear-swap natively replaces fixture-owned heavier BurlapWrap gloves with light leather gloves, preserves a scarf in another slot, proves positive native load delta and exact displaced/root/incoming/worn identities, then source-owned freshness refusal or child-selected retained Unequip/Wring moves, exact saved terminal Ack at the canonical permission boundary during the real front, and final canonical physical outcome/freshness. This case has no cancellation claim; that remains worn-prepared. Optional profile_capacity on worn-bag adds exact native Nails instances and coarse idle wall-clock samples of legacy versus numeric-zero qualified capacity on the real Java-backed player inventory. No performance threshold, FPS claim or inventory-size extrapolation. Worn and world groups retain execution-only scope. The world pickup requires the original adjacent shelf and a closed in-place approach when the editor is enabled. Opt-in P4-free carried Keep and authority capacity-loss cases preserve the native body and independent tail, with explicit blocked-debt Keep after refusal. Opt-in detached-source controls retain an authority-owned unavailable bag and exact contents, wait for canonical client removal and keep the exact blocked debt. Later explicit-item controls use the native primary-hand producer while wringing runs, preserve the body/tail and retire only the debt tied to its authenticated effect. These controls require native-returns. Active carried cancellation proves an exact paid pickup and genuine native stop, preserves wetness and the root item, and admits no automatic transfer. Editor cancellation retains the independent tail, including across disable; native Stop All discards it. Native stop controls reset the queue and intentionally do not complete the tail. A separate editor off/on case closes the original optional producer without reviving it. Unqualified active edits, recovery, magazine moves and physical input remain outside this bank.')},
         cases=[dict(id=case, producer='fixture', capability='effect', kinds=['sp', 'mp'], modes=['native', 'toolkit'], languages=['EN']) for case in (*CASES, *CONTROL_CASES)])}
 
 
@@ -61,13 +60,14 @@ def validate(selection):
         raise ValueError('native-returns requires carried wring cases')
     if provider != 'native-returns' and isinstance(chosen, list) and any(case in CONTROL_CASES for case in chosen):
         raise ValueError('return controls require native-returns')
-    mods = MODS if provider == 'selected' else [mod for mod in MODS if mod != 'P4TidyUpMeister']
+    if 'P4TidyUpMeister' in MODS:
+        raise ValueError('Wring requires the P4-free selected pack')
     profile = selection.get('options', {}).get('profile_capacity', False)
     if type(profile) is not bool or profile and (type(chosen) is not list or 'worn-bag' not in chosen or any(case in CONTROL_CASES for case in chosen)):
         raise ValueError('Capacity profiling requires profile_capacity boolean and selected worn-bag')
     if (type(chosen) is not list or not chosen or chosen != [case for case in (*CASES, *CONTROL_CASES) if case in chosen] or selection.get('kind') not in ('sp', 'mp')
         or selection.get('mode') not in ('native', 'toolkit') or selection.get('languages') != ['EN']
-        or type(selection.get('clients')) is not int or selection['clients'] != 1 or selection.get('mods') != mods
+        or type(selection.get('clients')) is not int or selection['clients'] != 1 or selection.get('mods') != MODS
         or selection.get('options', {}).get('world_template')
         or selection['kind'] == 'mp' and selection.get('options', {}).get('mp_host') is not True):
         raise ValueError('Wring clothing requires ordered grouped cases, fresh full-selected-pack SP/menu Host and one EN client')
@@ -91,16 +91,14 @@ def audit_native(game, profile=False):
     return result
 
 
-def audit_selected(locations, version=None, provider='selected'):
+def audit_selected(locations, version=None):
     result = {}
     for identifier, (name, expected) in SELECTED_CRC.items():
-        if identifier == 'P4TidyUpMeister' and (provider == 'native-returns' or identifier not in MODS):
-            continue
         if identifier not in locations:
             raise ValueError('Wring selected producer missing: ' + identifier)
         selected = [path for path in lua_sources(Path(locations[identifier]), version) if path.name == name]
         if len(selected) != 1 or zlib.crc32(selected[0].read_bytes()) != expected:
-            raise ValueError('Wring selected producer/restore audit requires review: ' + identifier)
+            raise ValueError('Wring selected producer audit requires review: ' + identifier)
         result[identifier] = expected
     return result
 
@@ -123,14 +121,14 @@ def _stop_probe(project, output, game, jdk):
 
 
 def mode_mod_options(selection):
-    if selection['mode'] == 'native' and selection.get('options', {}).get('wring_restoration_provider') == 'native-returns':
+    if selection['mode'] == 'native':
         return 'tickbox|PZSurvivorToolkit|ActionQueue|false\n'
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     audit = audit_native(game, selection.get('options', {}).get('profile_capacity', False))
-    audit.update(audit_selected(locations, game_version(game), selection.get('options', {}).get('wring_restoration_provider', 'selected')))
+    audit.update(audit_selected(locations, game_version(game)))
     root = Path(project) / 'tests/native_queue'
     probe = _stop_probe(project, output, game, jdk) if any(case in ('worn-bag-cancel', 'worn-bag-cancel-toggle') for case in selection['cases']) else None
     if probe:

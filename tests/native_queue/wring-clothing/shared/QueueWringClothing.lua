@@ -13,8 +13,7 @@ function F.readyWetness(ids,name,wetness)
  end
  return wetness>80
 end
--- Native transfer can start before later P4 returns merge into its queueList.
--- Refresh the observed existing-item membership at each real callback boundary.
+-- Track the whole native queueList so later additions cannot hide a merged return.
 function F.returnMembers(action,rows)
  local seen={};for _,row in ipairs(rows)do seen[row.id]=row.type end
  for _,group in ipairs(action.queueList or {})do for _,item in ipairs(group.items or {})do
@@ -165,7 +164,7 @@ function F.assertPreparedSlots(player,items,catalog)
   end
  end
 end
-function F.prepare(player,case,mode,placement,proof,previous,profile,restoration,independent)
+function F.prepare(player,case,mode,placement,proof,previous,profile)
  local scenario=require 'QueueWringScenario';local selectedCase=case;case=scenario.baseCase(case)
  assert(profile==nil or type(profile)=='boolean','invalid capacity profile selection')
  profile=profile==true and case=='worn-bag'
@@ -184,8 +183,8 @@ function F.prepare(player,case,mode,placement,proof,previous,profile,restoration
   shelf:setCanPassThrough(true);shelf:setIsContainer(true);shelf:setName('Wring fixture');square:AddSpecialObject(shelf)
   source=assert(shelf:getContainer());source:setType('shelf');source:setCapacity(100);source:setExplored(true)
  end
- local ids={case=selectedCase,mode=mode,restoration=restoration==true,origin=placement,placementProof=proof,items={},source={kind=case,bag=bag and bag:getID()or false,world=shelf and identity(shelf)or false}}
- if independent then ids.independentRestoration=true end
+ local ids={case=selectedCase,mode=mode,restoration=case=='worn-bag',origin=placement,placementProof=proof,items={},source={kind=case,bag=bag and bag:getID()or false,world=shelf and identity(shelf)or false}}
+ if ids.restoration and mode=='native'then ids.independentRestoration=true end
  ids.returnControl=scenario.control(selectedCase)
  if case=='wear-swap'then ids.wearSwap=true;ids.nativeWearSetup=true;ids.initialEquipment=F.equipment(player)end
  local state={player=player,ids=ids,source=source,bag=bag,shelf=shelf,items={}}
@@ -303,12 +302,13 @@ function F.verify(s)
  local value=F.snapshot(s)
  for _,name in ipairs(F.namesFor(s.ids))do
   local item=value.items[name];local cap=s.ids.items[name].cap
-  local restored=(name=='target'or s.ids.source.kind=='worn-bag'and name=='cancelled')and(s.ids.source.kind=='worn-bag'or s.ids.source.kind=='world')
-  if s.ids.restoration and s.ids.mode=='native'and not s.ids.independentRestoration then restored=false end
+  -- Wringing borrows from a carried bag only. The game leaves clothing
+  -- fetched from an adjacent shelf in the player's main inventory.
+  local restored=s.ids.source.kind=='worn-bag'and(name=='target'or name=='cancelled')
   local stopped=s.ids.returnControl=='cancel'or s.ids.returnControl=='cancel-toggle'
   if s.ids.returnControl and name=='target'then restored=not stopped and s.ids.independentRestoration and(s.ids.returnControl=='keep'or s.ids.returnControl=='toggle'or s.ids.returnControl=='toggle-off')end
   local expectedRoot=restored and 0 or 1
-  local expectedActor=restored and s.ids.source.kind=='world'and 0 or 1
+  local expectedActor=1
   if s.detachedSource and name=='cancelled'and(s.ids.mode=='toolkit'or s.ids.independentRestoration)then expectedActor=0 end
   local expectedSource=(s.ids.source.kind=='root'or s.ids.source.kind=='worn'or s.ids.source.kind=='worn-prepared'or restored)and 1 or 0
   local expectedWorn=s.ids.wornPrepared and name=='cancelled'and s.ids.mode=='toolkit'or false

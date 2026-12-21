@@ -359,7 +359,7 @@ class WringStopProbeStagingTests(unittest.TestCase):
                      patch.object(a, 'audit_selected', return_value={}) as audit_selected, \
                      patch.object(a, '_stop_probe', return_value=jar) as compile_probe:
                     a.stage(project, root / 'output', Path('game'), Path('jdk'), selection, {}, runtime)
-                audit_selected.assert_called_once_with({}, (42, 22), 'selected')
+                audit_selected.assert_called_once_with({}, (42, 22))
                 enabled = case in ('worn-bag-cancel', 'worn-bag-cancel-toggle')
                 self.assertEqual(enabled, compile_probe.called)
                 self.assertEqual(['WringStopProbe'] if enabled else [], runtime['fixture'].get('mods', []))

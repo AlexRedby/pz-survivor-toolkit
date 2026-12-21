@@ -27,7 +27,7 @@ def case_capture(result):
     row, selection, ids, verified = copy.deepcopy(result)
     if ids.get('returnControl') == 'unavailable':
         return unavailable_capture(result)
-    if 'restoration' in row:
+    if ids.get('returnControl'):
         return capture(result)
     case = ids['case']; kind = selection['kind']; mode = selection['mode']
     row.update(suite='wring-clothing', event='case', id=case, actor='client1', kind=kind, mode=mode)
@@ -39,8 +39,13 @@ def case_capture(result):
         authority.append(raw('PROFILE_CLEANED', row['capacityProfile']['cleanupServer']))
     client = [raw('CLIENT_PLACEMENT', dict(case=case, proof=row['clientPlacement']))]
     if 'capacityProfile' in row:
-        client.append(raw('CAPACITY_PROFILE', row['capacityProfile']['measurement']))
+        measurement = raw('CAPACITY_PROFILE', row['capacityProfile']['measurement'])
+        if kind == 'sp':
+            authority.insert(2, measurement)  # After the wear baseline, before Verify.
+        else:
+            client.append(measurement)
     if kind == 'sp': client += authority
+    client.extend(raw('RESTORATION', sample) for sample in row.get('restoration', {}).get('samples', []))
     client.append(event(row))
     return selection, client, authority
 
@@ -302,6 +307,43 @@ class WringCompletedPrefixTests(unittest.TestCase):
                 value = payload(stream[index], marker); value['itemId'] = -1
                 stream[index] = raw(marker, value)
                 self.assert_closed(run_capture(changed))
+
+    def test_terminal_failure_before_a_pass_rejects_the_capture_on_either_peer(self):
+        for kind, stream, marker in (
+                ('sp', 1, raw('FAILED_STATE', dict(phase='verified'))),
+                ('mp', 1, '[QUEUE_TEST] FAIL wring-clothing late work'),
+                ('mp', 2, '[QUEUE_TEST] FAIL wring-clothing server disposal failed')):
+            with self.subTest(kind=kind, marker=marker):
+                captured = ordinary_bank(kind, completion=True)
+                lines = captured[stream]
+                position = next(i for i, line in enumerate(lines) if 'CLIENT_PLACEMENT ' in line or 'PREPARED ' in line)
+                lines.insert(position + 1, marker)
+                self.assert_closed(run_capture(captured))
+
+    def test_failed_suffix_keeps_finished_case_without_overriding_failure(self):
+        captured = ordinary_bank('mp', suffix='prepared')
+        captured[1].insert(-1, raw('FAILED_STATE', dict(phase='prepared')))
+        captured[1].insert(-1, '[QUEUE_TEST] FAIL wring-clothing preparation failed')
+        captured[2].append('[QUEUE_TEST] FAIL wring-clothing server setup failed')
+        self.assert_prefix(run_capture(captured), ['worn-bag-keep'], captured[0]['cases'])
+
+    def test_host_authority_and_client_markers_cannot_switch_streams(self):
+        for source, target, marker in ((2, 1, 'VERIFIED'), (1, 2, 'RESTORATION'), (1, 2, 'COMPLETE')):
+            with self.subTest(marker=marker):
+                captured = ordinary_bank('mp', completion=True)
+                value = next(line for line in captured[source] if line.startswith(a.PREFIX + marker + ' '))
+                captured[target].insert(2, value)
+                self.assert_closed(run_capture(captured))
+
+    def test_sp_measurement_must_follow_wear_and_precede_verification(self):
+        for boundary in ('PREPARED', 'PROFILE_CLEANED'):
+            with self.subTest(boundary=boundary):
+                captured = bank([fixtures.capacity_profile_evidence('sp', 'toolkit')], completion=True)
+                client = captured[1]
+                profile = next(line for line in client if line.startswith(a.PREFIX + 'CAPACITY_PROFILE '))
+                client.remove(profile)
+                client.insert(next(i for i, line in enumerate(client) if line.startswith(a.PREFIX + boundary + ' ')), profile)
+                self.assert_closed(run_capture(captured))
 
     def test_profile_prefix_requires_authority_cleanup_after_verified(self):
         for kind in ('sp', 'mp'):
