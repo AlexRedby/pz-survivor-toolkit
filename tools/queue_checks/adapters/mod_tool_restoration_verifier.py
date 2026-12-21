@@ -568,6 +568,9 @@ def verify(root, selection, catalog):
         seeds = receipts.records(server, PREFIX, 'PREPARED'); results = receipts.records(server, PREFIX, 'AUTHORITY'); evidence = receipts.records(owner, PREFIX, 'EVIDENCE')
         for rows in (seeds, results, evidence):
             if [row.get('case') for row in rows] != selection['cases']: errors.append('Native bank cases missing, duplicated or reordered')
+        expected_moves = [row['picked'] for row in evidence if row.get('case') == 'animal-feed-carried-bag-lost']
+        if receipts.records(server, PREFIX, 'MEAL_MOVED') != expected_moves:
+            errors.append('Missing or inconsistent authority snapshot before moving the accepted meal')
         if selection['cases'] == ['animal-feed-carried-reload']:
             from .mod_tool_restoration import carried_seed
             _, saved = carried_seed(selection)

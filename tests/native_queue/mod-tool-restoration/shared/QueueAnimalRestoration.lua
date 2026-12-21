@@ -94,7 +94,7 @@ function F.seedTarget(p,ids)
                 'fixture cannot guarantee native shearing interruption')
         end
     end
-    a:getStats():set(CharacterStat.THIRST,1)
+    a:getStats():set(CharacterStat.THIRST,ids.initialThirst or 1)
     a:getStats():set(CharacterStat.HUNGER,ids.initialHunger or 1)
     ids.targetId=a:getAnimalID();ids.online=a:getOnlineID()
     seededAnimals[ids.targetId]=a

@@ -1,7 +1,10 @@
 -- Use the game's pickup so Host registers the embedded animal before feeding.
 local Animals=require 'QueueAnimalRestoration'
+local Supplies=require 'QueueCarriedFeedSupplies'
 local preflight=require 'QueuePreflight'
 local F={seed='animal-feed-carried-seed',reload='animal-feed-carried-reload'}
+F.lost='animal-feed-carried-bag-lost'
+local bagFeed,repeatBag='animal-feed-carried-bag','animal-feed-carried-bag-repeat'
 
 function F.holder(player,ids)
     local holder=player:getPrimaryHandItem()
@@ -15,12 +18,34 @@ end
 function F.snapshot(state)
     local p,ids=state.player,state.ids
     local holder,animal=F.holder(p,ids)
+    if Supplies.isCase(ids.case) then return Supplies.snapshot(p:getInventory(),ids,holder,animal) end
     local food=p:getInventory():getItemById(ids.toolId)
     local fedThreshold=ids.initialHunger and .01 or .99
     local row={case=ids.case,carrier=holder and holder:getID() or false,
         animal=animal and animal:getAnimalID() or false,
         fed=animal and animal:getStats():get(CharacterStat.HUNGER)<fedThreshold or false,
         tool=food and food:getID() or false,food=food and food:getHungerChange() or false}
+    if ids.bagId then
+        local root=p:getInventory()
+        local bag=assert(root:getItemById(ids.bagId))
+        assert(bag:getContainer()==root and bag:getFullType()=='Base.Bag_Schoolbag')
+        local source=bag:getItemContainer()
+        row.bag=bag:getID()
+        row.worn=p:isEquipped(bag)
+        row.contents=source:getItems():size()
+        row.inBag=food and food:getContainer()==source and food:getFullType()=='Base.Carrots'
+            and source:getItemById(ids.toolId)==food or false
+        if ids.case==F.lost or ids.case==repeatBag then row.husbandry=p:getXp():getXP(Perks.Husbandry) end
+        if ids.case==F.lost then
+            row.inRoot=food and food:getContainer()==root and root:getItemWithID(ids.toolId)==food
+                and food:getFullType()=='Base.Carrots' or false
+            row.hunger=animal and animal:getStats():get(CharacterStat.HUNGER) or false
+        end
+        if animal and not ids.initialHunger then
+            -- The entire .08 carrot paid at hunger 1 with hen boost 9.
+            row.fed=math.abs(animal:getStats():get(CharacterStat.HUNGER)-.28)<.01
+        end
+    end
     if ids.case==F.seed or ids.case==F.reload then
         row.online=animal and animal:getOnlineID() or false
         row.registered=animal and getAnimal(row.online)==animal or false
@@ -41,13 +66,24 @@ function F.prepare(p,case,at,proof)
         return state
     end
     assert(not p:getPrimaryHandItem() and not p:getSecondaryHandItem())
-    local food=assert(p:getInventory():AddItem('Base.Carrots'))
-    if isServer() then sendAddItemToContainer(p:getInventory(),food) end
-    local ids={case=case,host=isServer(),placement=at,placementProof=proof,toolId=food:getID()}
-    if case=='animal-feed-carried-repeat' then
-        -- A fresh carrot provides .08 and the hen's hunger boost is 9.
-        -- Seed only before pickup. Never refill hunger between the two feeds.
-        ids.initialHunger=.36
+    local root=p:getInventory()
+    local ids={case=case,host=isServer(),placement=at,placementProof=proof}
+    if Supplies.isCase(case) then
+        Supplies.seed(p,ids)
+    else
+        local bag
+        if case==bagFeed or case==repeatBag or case==F.lost then bag=assert(root:AddItem('Base.Bag_Schoolbag')) end
+        local source=bag and bag:getItemContainer() or root
+        local food=assert(source:AddItem('Base.Carrots'))
+        if isServer() then sendAddItemToContainer(root,bag or food) end
+        ids.toolId=food:getID()
+        if bag then ids.bagId=bag:getID() end
+        if case=='animal-feed-carried-repeat' or case==repeatBag then
+            -- At .54 hunger the hen eats .06 of a fresh .08 carrot.
+            -- Replaying just the .02 remainder would leave her hungry.
+            -- Seed only before pickup. Never refill hunger between the two feeds.
+            ids.initialHunger=case==repeatBag and .54 or .36
+        end
     end
     Animals.seedTarget(p,ids)
     local state={player=p,ids=ids}
@@ -57,7 +93,7 @@ function F.prepare(p,case,at,proof)
         -- The owner also snapshots it while the second action is pending.
         state.observeDebit=function()
             local current=F.snapshot(state)
-            if current.carrier and current.food and current.food>ids.baseline.food then
+            if F.firstPaid(ids,current) then
                 state.first=current
                 preflight.removeTick(Events,state.observeDebit)
                 state.observeDebit=nil
@@ -66,6 +102,12 @@ function F.prepare(p,case,at,proof)
         preflight.onTick(Events,state.observeDebit)
     end
     return state
+end
+
+function F.firstPaid(ids,row)
+    if Supplies.isCase(ids.case) then return Supplies.firstPaid(ids,row) end
+    return row.carrier and row.food and row.food>ids.baseline.food and row.fed
+        and (ids.case~=repeatBag or row.husbandry>ids.baseline.husbandry)
 end
 
 function F.resolve(p,ids)
@@ -81,10 +123,32 @@ function F.resolve(p,ids)
         return state
     end
     local animal=Animals.target(ids)
+    local root=p:getInventory()
+    if ids.bagId and not root:getItemById(ids.bagId) then return end
+    if ids.nextId and not Supplies.ready(root,ids) then return end
     if animal and animal:isExistInTheWorld() and animal:getSquare() and animal:getAttachmentWorldPos('head')
-        and p:getInventory():getItemById(ids.toolId) then
+        and root:getItemById(ids.toolId) then
         return {player=p,ids=ids}
     end
+end
+
+-- Move only on authority after a real start. The client never edits its
+-- own copy on Host. An unchecked completion would consume the moved carrot.
+function F.moveMeal(state)
+    assert(not isClient() and state.ids.case==F.lost and not state.moved)
+    local p,ids=state.player,state.ids
+    local before=F.snapshot(state)
+    assert(before.carrier and before.hunger==1 and before.inBag and before.worn
+        and before.food==ids.baseline.food and before.tool==ids.toolId)
+    local root=p:getInventory()
+    local source=assert(root:getItemWithID(ids.bagId)):getInventory()
+    local food=assert(source:getItemWithID(ids.toolId))
+    source:DoRemoveItem(food)
+    if isServer() then sendRemoveItemFromContainer(source,food) end
+    assert(root:AddItem(food)==food and root:getItemWithID(ids.toolId)==food)
+    if isServer() then sendAddItemToContainer(root,food) end
+    state.moved=true
+    print('[MOD_TOOL_RESTORATION] MEAL_MOVED '..require('QueueHealthEvents').encode(before))
 end
 
 function F.verify(state)

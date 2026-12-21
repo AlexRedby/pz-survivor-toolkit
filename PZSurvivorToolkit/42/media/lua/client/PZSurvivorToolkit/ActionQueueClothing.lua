@@ -632,9 +632,9 @@ installObserver=function()
   {lifecycle.finish,423,'ActionQueueLifecycle.lua','finish'},
   {lifecycle.flush,484,'ActionQueueLifecycle.lua','flush'},
   {lifecycle.reset,461,'ActionQueueLifecycle.lua','reset'},
-  {acks.capture,353,'ActionQueueAcknowledgements.lua','ack-capture'},
-  {acks.observe,395,'ActionQueueAcknowledgements.lua','ack-observe'},
-  {acks.reset,339,'ActionQueueAcknowledgements.lua','ack-reset'}}
+  {acks.capture,361,'ActionQueueAcknowledgements.lua','ack-capture'},
+  {acks.observe,403,'ActionQueueAcknowledgements.lua','ack-observe'},
+  {acks.reset,347,'ActionQueueAcknowledgements.lua','ack-reset'}}
  for _,role in ipairs(roles)do
   if kind(role[1])~='function'or not Proof.closure(role[1],role[3])then bootstrapFailure=bootstrapFailure or 'bootstrap:role:'..role[4];return false end
   local ok,line=protectedCall(firstLine,role[1])
@@ -644,7 +644,7 @@ installObserver=function()
   witnessSourceTrusted=Proof.closure(registerObserver,'ActionQueueLifecycle.lua')
    and Proof.closure(captureAck,'ActionQueueAcknowledgements.lua')and Proof.closure(observeAck,'ActionQueueAcknowledgements.lua')
    and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua',3071504795,'PZSurvivorToolkit',true)
-   and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua',3284420208,'PZSurvivorToolkit',true)
+   and Proof.matches('media/lua/client/PZSurvivorToolkit/ActionQueueAcknowledgements.lua',1009503900,'PZSurvivorToolkit',true)
  end
  if not witnessSourceTrusted then bootstrapFailure=bootstrapFailure or 'bootstrap:source';return false end
  if not witnessBindings()then bootstrapFailure=bootstrapFailure or 'bootstrap:bindings';return false end

@@ -121,6 +121,7 @@ object AnimalChecks {
             "matching ID with missing registry entry",
         )
         rejected("duplicate matching-ID reply", previous = 73.0)
+        CarriedMealChecks.checkFeed(player, carried)
         registry.remove(carried)
     }
 

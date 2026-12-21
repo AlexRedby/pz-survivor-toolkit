@@ -228,6 +228,9 @@ local function receipt(action, queue, args)
         operationsInvalid = rawget(queue, 'toolkitOperationsInvalid')}
     local record = {queue = queue, native = captured.native, generation = captured.generation,
         token = args.token, transaction = args.transaction, kind = args.kind, state = 'started'}
+    if args.kind == 'ISFeedAnimalFromHand' and args.carriedMeal then
+        captured.finishMeal = require('PZSurvivorToolkit/CarriedAnimalStats').capture(action, args.carriedMeal)
+    end
     record[receiptMarker] = function(candidate) if candidate == record then return captured end end
     local state = editorEpisode(queue)
     local member = state and state.members[action]
@@ -297,6 +300,11 @@ local function receive(module, command, args)
                 if captured and captured.online == args.player then
                     if captured.state == 'started' then
                         captured.state, record.state = args.state, args.state
+                        if captured.finishMeal then
+                            local finish = captured.finishMeal
+                            captured.finishMeal = nil
+                            if args.state == 'completed' then finish(args.carriedMeal) end
+                        end
                         local field = outcomeFields[args.kind]
                         local value = field and args[field]
                         if args.state == 'completed' and (value == 'completed' or value == 'unfinished' or value == 'unavailable') then

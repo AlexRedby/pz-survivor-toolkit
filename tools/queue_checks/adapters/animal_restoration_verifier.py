@@ -2,7 +2,7 @@
 from collections import Counter
 import math
 
-from .mod_tool_restoration import SEED, RELOAD
+from .mod_tool_restoration import CARRIED_GRAIN, CARRIED_MILK, CARRIED_REMAINDER, CARRIED_SUPPLIES, SEED, RELOAD
 from .mod_tool_restoration_verifier import close, loan_transfer_errors, transfer_seen
 
 
@@ -16,8 +16,21 @@ PROFILES = {
 }
 
 
+CARRIED_FEED = 'animal-feed-carried'
 REPEAT = 'animal-feed-carried-repeat'
-CARRIED = ('animal-feed-carried', REPEAT, SEED, RELOAD)
+BAG_FEED = 'animal-feed-carried-bag'
+BAG_REPEAT = 'animal-feed-carried-bag-repeat'
+REPEATS = (REPEAT, BAG_REPEAT)
+BAG_LOST = 'animal-feed-carried-bag-lost'
+BAGS = (BAG_FEED, BAG_REPEAT, BAG_LOST)
+PICKUPS = (CARRIED_FEED, REPEAT, *BAGS)
+CARRIED = (*PICKUPS, SEED, RELOAD)
+
+
+def bag_state(ids, row, *, worn, retained):
+    return (type(row.get('bag')) is int and row['bag'] == ids['bagId']
+            and row.get('worn') is worn and row.get('inBag') is retained
+            and type(row.get('contents')) is int and row['contents'] == int(retained))
 
 
 def held_input(ids, row):
@@ -30,8 +43,115 @@ def held_input(ids, row):
             and row['carrot'] is True and row['fed'] is False and close(row['food'], -.08))
 
 
+def exact_int(value, expected):
+    return type(value) is int and value == expected
+
+
+def supply_seed_errors(ids, row):
+    grain, bottle = ids['grainId'], ids['bottleId']
+    case = ids['case']
+    uses = {CARRIED_GRAIN: 1, CARRIED_MILK: 10, CARRIED_REMAINDER: 7}[case]
+    grain_first = case != CARRIED_MILK
+    tool, next_tool = (grain, bottle) if grain_first else (bottle, grain)
+    if (any(type(item) is not int or item <= 0 for item in (grain, bottle)) or grain == bottle
+            or not exact_int(ids['toolId'], tool) or not exact_int(ids['nextId'], next_tool)
+            or type(ids['targetId']) is not int or ids['targetId'] < 0
+            or not close(ids.get('initialHunger'), .56) or not close(ids.get('initialThirst'), .56)
+            or row['case'] != ids['case']
+            or any(row[key] is not False for key in ('carrier', 'animal', 'hunger', 'thirst'))
+            or not exact_int(row['grain'], grain) or not exact_int(row['bottle'], bottle)
+            or not exact_int(row['uses'], uses)
+            or not close(row['milk'], 1 if case == CARRIED_GRAIN else .01) or row['pure'] is not True
+            or not exact_int(row['empty'], 0) or not exact_int(row['outputs'], 0)):
+        return ['Initial grain, milk, empty sack count or carried animal differs']
+    return []
+
+
+def supply_identity(ids, row, carrier):
+    return (row.get('case') == ids['case']
+            and type(carrier) is int and carrier > 0 and carrier not in (ids['grainId'], ids['bottleId'])
+            and exact_int(row.get('carrier'), carrier)
+            and exact_int(row.get('animal'), ids['targetId'])
+            and exact_int(row.get('bottle'), ids['bottleId']))
+
+
+def supply_result_errors(ids, row, authority):
+    first = row.get('first')
+    if row.get('authority') is not authority or not isinstance(first, dict):
+        return ['Missing live first feed expense on this side']
+    carrier = row.get('carrier')
+    if any(not supply_identity(ids, snapshot, carrier) for snapshot in (first, row)):
+        return ['Carried animal, holder or original bottle changed']
+
+    errors = []
+    case = ids['case']
+    if (not close(first['hunger'], 0 if case == CARRIED_REMAINDER else .36)
+            or not close(first['thirst'], .36 if case == CARRIED_MILK else .56)):
+        errors.append('First feed hunger or thirst differs')
+    if not close(row['hunger'], 0) or not close(row['thirst'], 0 if case == CARRIED_GRAIN else .36):
+        errors.append('Final hunger or thirst differs')
+
+    if case == CARRIED_REMAINDER:
+        if any(not exact_int(s['grain'], ids['grainId']) or not exact_int(s['uses'], 1)
+               or not exact_int(s['empty'], 0) or not exact_int(s['outputs'], 0) for s in (first, row)):
+            errors.append('The original grain bag must retain one use without an empty sack')
+        if (not close(first['milk'], .01) or first['pure'] is not True
+                or not close(row['milk'], 0) or row['pure'] is not False):
+            errors.append('The first feed spent milk or the second feed did not empty the original bottle')
+    elif case == CARRIED_GRAIN:
+        # The second feed takes three sips with a random native dose of .2/9 to .5/9 per sip.
+        milk = row['milk']
+        if (not close(first['milk'], 1) or first['pure'] is not True or row['pure'] is not True
+                or type(milk) not in (int, float) or not 1 - .5/3 - .0001 <= milk <= 1 - .2/3 + .0001):
+            errors.append('The first feed spent milk or the second milk dose differs')
+        empty = first['empty']
+        if (type(empty) is not int or empty <= 0 or empty in (ids['grainId'], ids['bottleId'], carrier)
+                or any(s['grain'] is not False or not exact_int(s['uses'], 0)
+                       or not exact_int(s['outputs'], 1) or not exact_int(s['empty'], empty)
+                       for s in (first, row))):
+            errors.append('The spent grain bag did not produce and retain one exact empty sack')
+    else:
+        if (not exact_int(first['uses'], 10) or not exact_int(row['uses'], 6)
+                or any(not exact_int(s['grain'], ids['grainId']) for s in (first, row))):
+            errors.append('The original grain bag did not retain the exact four-use debit')
+        if any(not close(s['milk'], 0) or s['pure'] is not False
+               or not exact_int(s['empty'], 0) or not exact_int(s['outputs'], 0) for s in (first, row)):
+            errors.append('Bottle is not empty or an unexpected empty sack appeared')
+    return errors
+
+
+def supply_evidence_errors(row, ids, selection):
+    editor = selection.get('options', {}).get('queue_editor_enabled', True)
+    denial = 'edit_unknown' if editor else None
+    picked, after = row['picked'], row['after']
+    first = after.get('first')
+    if (row['case'] != ids['case'] or row['before'] != ids['baseline']
+            or not supply_identity(ids, picked, after.get('carrier'))
+            or picked != dict(ids['baseline'], carrier=picked['carrier'], animal=ids['targetId'], hunger=.56, thirst=.56)
+            or row.get('pickupStarted') is not True
+            or row['producer'] != 'onFeedAnimalFood' or row['bodyType'] != 'ISFeedAnimalFromHand'
+            or row['menu'] != 'ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp'
+            or not exact_int(row['usedAnimal'], ids['targetId'])
+            or not exact_int(row['usedTool'], ids['toolId']) or not exact_int(row['usedSecond'], ids['nextId'])
+            or row['bodyProgress'] is not True or not math.isfinite(row['bodyDuration']) or row['bodyDuration'] <= 1
+            or row.get('betweenProgress') is not True or row.get('tailProgress') is not True
+            or row['tailQueued'] is not True or row['finished'] != [1, 2]
+            or ids['host'] and row.get('terminals') != ['completed', 'completed']
+            or row['editor'] is not editor or row.get('denial') != denial or row.get('nextDenial') != denial
+            or row['diagnostics']['transfers'] or row['diagnostics']['blocked']):
+        return ['Native menu selection, original food, independent walks, completion or editor protection differs']
+    walk, feed = 'ISWalkToTimedAction', 'ISFeedAnimalFromHand'
+    if [action['type'] for action in row['actions']] != [walk, feed, walk, feed, walk]:
+        return ['Feed actions did not retain their separate native walks']
+    if not isinstance(first, dict) or row.get('second') != first:
+        return ['The first paid effect was not still visible when the second feed progressed']
+    return []
+
+
 def seed_errors(ids):
     case, row = ids['case'], ids['baseline']
+    if case in CARRIED_SUPPLIES:
+        return supply_seed_errors(ids, row)
     if case in CARRIED:
         if case == RELOAD:
             if held_input(ids, row) and row['carrier'] == ids['carrierId']:
@@ -39,8 +159,21 @@ def seed_errors(ids):
             return ['Restored Host animal route, grip, hunger or carrot differs']
         if case == SEED and (not row['carrot'] or not close(row['food'], -.08)):
             return ['Missing direct seed carrot']
-        if case == REPEAT and (not close(ids.get('initialHunger'), .36) or not close(row['food'], -.08)):
-            return ['Expected fresh carrot and partial hen hunger']
+        if case == BAG_REPEAT and not close(row.get('husbandry'), 0):
+            return ['The repeated bag meal needs an untrained player']
+        if case == BAG_LOST and (row.get('inRoot') is not False or row.get('hunger') is not False
+                or not close(row.get('husbandry'), 0)):
+            return ['The lost-meal control needs a fresh untrained player and a carrot in the bag']
+        if case in BAGS and (type(ids.get('bagId')) is not int or ids['bagId'] <= 0
+                or ids['bagId'] == ids['toolId'] or not bag_state(ids, row, worn=False, retained=True)):
+            return ['The selected fresh carrot must start in the original unequipped bag']
+        if case in PICKUPS and (not close(row['food'], -.08)
+                or type(row['tool']) is not int or type(ids['toolId']) is not int or ids['toolId'] <= 0
+                or type(ids['targetId']) is not int or ids['targetId'] < 0):
+            return ['Expected the exact fresh carrot and seeded hen']
+        if (case in (CARRIED_FEED, BAG_FEED) and 'initialHunger' in ids
+                or case in REPEATS and not close(ids.get('initialHunger'), .54 if case == BAG_REPEAT else .36)):
+            return ['Unexpected initial hen hunger for carried feed']
         if (row['case'] == case and row['tool'] == ids['toolId'] and row['food'] < 0
                 and row['carrier'] is False and row['animal'] is False and row['fed'] is False):
             return []
@@ -125,37 +258,69 @@ def expects_tail(ids):
 
 def repeat_result_errors(ids, row):
     first = row.get('first')
-    if (not isinstance(first, dict) or first.get('case') != REPEAT or first.get('fed') is not True
-            or first.get('carrier') != row['carrier'] or first.get('animal') != ids['targetId']
-            or first.get('tool') != ids['toolId'] or row['tool'] != ids['toolId']):
+    if (not isinstance(first, dict) or first.get('case') != ids['case'] or first.get('fed') is not True
+            or type(first.get('carrier')) is not int or first['carrier'] != row['carrier']
+            or type(first.get('animal')) is not int or first['animal'] != ids['targetId']
+            or type(first.get('tool')) is not int or first['tool'] != ids['toolId']
+            or type(row['tool']) is not int or row['tool'] != ids['toolId']):
         return ['Missing exact retained carrot or held hen after the first feed']
-    # Stock hen hungerBoost is 9. Natural hunger can tick while walking, so
-    # allow a small extra debit, never a refill or a second full portion.
+    if ids['case'] == BAG_REPEAT and not bag_state(ids, first, worn=True, retained=True):
+        return ['The remaining carrot left the worn bag after the first portion']
+    # B42.23.0 AnimalData.eatItem spends hunger / hungerBoost when the food
+    # exceeds that amount. A .54 deficit leaves only .02 of the .08 bag carrot.
+    # Natural hunger ticks can account for a small further debit.
     expected = ids['baseline']['food'] + ids['initialHunger'] / 9
     amount = first.get('food')
     if (type(amount) not in (int, float) or not expected - .001 <= amount <= expected + .001
             or type(row['food']) not in (int, float) or not amount <= row['food'] <= amount + .001):
         return ['Unexpected first portion or repeat feed debit']
+    if ids['case'] == BAG_REPEAT:
+        paid, final = first.get('husbandry'), row.get('husbandry')
+        if (type(paid) not in (int, float) or not paid > ids['baseline']['husbandry']
+                or type(final) not in (int, float) or not final >= paid
+                or (row['food'] == amount) != (final == paid)):
+            return ['Husbandry experience must match actual carrot consumption']
     return []
 
 
 def result_errors(ids, row, *, authority):
-    if ids['case'] in CARRIED:
-        if ids['case'] == SEED:
+    case = ids['case']
+    if case in CARRIED_SUPPLIES:
+        return supply_result_errors(ids, row, authority)
+    if case in CARRIED:
+        if case == SEED:
             if row['authority'] is authority and held_input(ids, row) and row['food'] == ids['baseline']['food']:
                 return []
             return ['The Host seed needs the picked-up hen and untouched carrot']
-        if ids['case'] == RELOAD:
+        if case == RELOAD:
             if (row['carrier'] != ids['carrierId'] or row['online'] != ids['baseline']['online']
                     or row['registered'] is not True or row['carrot'] is not False
                     or row['tool'] is not False or row['food'] is not False):
                 return ['Reload must consume the whole carrot with the same registered hen']
-        spent = (row['tool'] is False and row['food'] is False or row['tool'] == ids['toolId']
-                 and type(row['food']) in (int, float) and ids['baseline']['food'] < row['food'] < 0)
-        if (row['authority'] is authority and row['case'] == ids['case'] and row['fed'] is True
-                and type(row['carrier']) is int and row['animal'] == ids['targetId'] and spent):
-            return repeat_result_errors(ids, row) if ids['case'] == REPEAT else []
-        return ['Missing exact carried animal, hunger change or food debit']
+        if case == BAG_LOST:
+            if (row['authority'] is authority and row['case'] == case and row.get('inRoot') is True
+                    and bag_state(ids, row, worn=True, retained=False) and type(row['carrier']) is int
+                    and row['carrier'] not in (ids['toolId'], ids['bagId'])
+                    and row['carrier'] > 0 and type(row['animal']) is int and row['animal'] == ids['targetId']
+                    and type(row['tool']) is int and row['tool'] == ids['toolId'] and row['food'] == ids['baseline']['food']
+                    and row.get('fed') is False and close(row.get('hunger'), 1)
+                    and close(row.get('husbandry'), ids['baseline']['husbandry'])):
+                return []
+            return ['The moved meal was spent, the hen was fed or the player earned XP']
+        if (row['authority'] is not authority or row['case'] != case or row['fed'] is not True
+                or type(row['carrier']) is not int or row['animal'] != ids['targetId']):
+            return ['Missing exact carried animal or hunger change']
+        if case in PICKUPS and (type(row['animal']) is not int
+                or row['carrier'] <= 0 or row['carrier'] == ids['toolId']):
+            return ['Invalid carried animal or holder identity']
+        if case in BAGS and not bag_state(ids, row, worn=True, retained=case == BAG_REPEAT):
+            return ['Carried meal bag or exact contents changed']
+        if case in REPEATS:
+            return repeat_result_errors(ids, row)
+        # A hen with hunger 1 eats the entire .08 carrot: .08 <= 1 / 9.
+        if row['tool'] is False and row['food'] is False:
+            return []
+        return ['Expected the whole selected carrot to be consumed']
     errors = settled(ids, row, authority=authority)
     if row['authority'] is not authority or expects_tail(ids) and not close(row['tailAmount'], 0):
         errors.append('Physical authority or independent drink completion differs')
@@ -164,6 +329,8 @@ def result_errors(ids, row, *, authority):
 
 def evidence_errors(row, ids, selection):
     case = ids['case']
+    if case in CARRIED_SUPPLIES:
+        return supply_evidence_errors(row, ids, selection)
     if case in CARRIED:
         if case == SEED:
             if (row['editor'] is selection.get('options', {}).get('queue_editor_enabled', True)
@@ -176,17 +343,38 @@ def evidence_errors(row, ids, selection):
         if case == RELOAD and (picked != ids['baseline'] or row.get('pickupStarted')
                                or row.get('terminals') != ['completed']):
             return ['Expected a native feed on the restored animal without a new pickup']
+        if case in PICKUPS and (not isinstance(picked, dict) or picked.get('case') != case
+                or type(picked.get('carrier')) is not int or picked['carrier'] <= 0
+                or picked['carrier'] == ids['toolId']
+                or any(type(picked.get(key)) is not int for key in ('animal', 'tool'))
+                or any(type(row.get(key)) is not int for key in ('usedAnimal', 'usedTool'))):
+            return ['Invalid pickup, animal or selected food identity']
         editor = selection.get('options', {}).get('queue_editor_enabled', True)
-        if case == REPEAT:
+        denial = 'edit_unknown' if case in BAGS else 'edit_carried_feed'
+        if case in BAGS:
+            if case == BAG_LOST and (type(row.get('movedAt')) not in (int, float)
+                    or not 0 < row['movedAt'] < .8 or not close(picked.get('hunger'), 1)
+                    or picked.get('inRoot') is not False or not close(picked.get('husbandry'), ids['baseline']['husbandry'])):
+                return ['Missing live, unpaid meal before authority changed its source']
+            if case == BAG_REPEAT and not close(picked.get('husbandry'), ids['baseline']['husbandry']):
+                return ['Carried feed advanced before the player selected the meal']
+            count = 2 if case == BAG_REPEAT else 1
+            if (not bag_state(ids, picked, worn=True, retained=True)
+                    or row.get('menu') != 'ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp'
+                    or row.get('tailProgress') is not True or row.get('finished') != list(range(1, count + 1))
+                    or ids['host'] and row.get('terminals') != ['completed'] * count):
+                return ['Missing exact bag selection, meal completion or independent walk']
+        if case in REPEATS:
             first = row['after'].get('first')
             if (not isinstance(first, dict) or row.get('second') != first
                     or row.get('nextDenial') != row.get('denial')
                     or row.get('finished') != [1, 2]
                     or ids['host'] and row.get('terminals') != ['completed', 'completed']):
                 return ['Repeat feed identity, protection or native completion differs']
-        if (row['producer'] == 'onFeedAnimalFood' and row['bodyType'] == 'ISFeedAnimalFromHand'
+        body_type = 'PZSurvivorToolkitFeedFromBag' if case in BAGS else 'ISFeedAnimalFromHand'
+        if (row['producer'] == 'onFeedAnimalFood' and row['bodyType'] == body_type
                 and row['before'] == ids['baseline'] and row['editor'] is editor
-                and row.get('denial') == ('edit_carried_feed' if editor else None)
+                and row.get('denial') == (denial if editor else None)
                 and row['bodyProgress'] and row['bodyDuration'] > 1 and not row['diagnostics']['transfers']
                 and picked['carrier'] == row['after']['carrier'] and picked['fed'] is False
                 and picked['animal'] == row['usedAnimal'] == ids['targetId']

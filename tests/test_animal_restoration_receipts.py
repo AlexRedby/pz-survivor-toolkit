@@ -1,11 +1,14 @@
 """Host visual wool may lag; authoritative payment and exact identities may not."""
 import copy
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from queue_checks.adapters import animal_restoration_verifier as animal
+from queue_checks.adapters import mod_tool_restoration as adapter
 from queue_checks.adapters import mod_tool_restoration_verifier as common
 
 
@@ -45,27 +48,121 @@ def fixture(case='animal-shear'):
     return ids, result, evidence
 
 
+
+def supply_fixture(case, *, host, editor):
+    grain_first = case != adapter.CARRIED_MILK
+    grain, bottle, carrier, target = 7, 9, 31, 27
+    first_tool, second_tool = (grain, bottle) if grain_first else (bottle, grain)
+    uses = {adapter.CARRIED_GRAIN: 1, adapter.CARRIED_MILK: 10, adapter.CARRIED_REMAINDER: 7}[case]
+    before = dict(case=case, carrier=False, animal=False, grain=grain, bottle=bottle,
+                  uses=uses, milk=1 if case == adapter.CARRIED_GRAIN else .01,
+                  pure=True, empty=0, outputs=0, hunger=False, thirst=False)
+    ids = dict(case=case, host=host, grainId=grain, bottleId=bottle, toolId=first_tool, nextId=second_tool,
+               targetId=target, initialHunger=.56, initialThirst=.56, baseline=before)
+    picked = dict(before, carrier=carrier, animal=target, hunger=.56, thirst=.56)
+    if case == adapter.CARRIED_GRAIN:
+        first = dict(picked, grain=False, uses=0, outputs=1, empty=41, hunger=.36)
+        final = dict(first, hunger=0, thirst=0, milk=.864)
+    elif case == adapter.CARRIED_MILK:
+        first = dict(picked, milk=0, pure=False, hunger=.36, thirst=.36)
+        final = dict(first, hunger=0, uses=6)
+    else:
+        first = dict(picked, uses=1, hunger=0)
+        final = dict(first, milk=0, pure=False, thirst=.36)
+    after = dict(final, first=first)
+    authority = dict(final, first=copy.deepcopy(first), authority=True)
+    walk, feed = 'ISWalkToTimedAction', 'ISFeedAnimalFromHand'
+    row = dict(case=case, before=before, picked=picked, after=after, second=copy.deepcopy(first), authority=authority,
+               producer='onFeedAnimalFood', bodyType=feed, bodyDuration=150,
+               menu='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp',
+               pickupStarted=True, bodyProgress=True, betweenProgress=True, tailProgress=True, tailQueued=True,
+               usedAnimal=target, usedTool=first_tool, usedSecond=second_tool, editor=editor,
+               denial='edit_unknown' if editor else None, nextDenial='edit_unknown' if editor else None,
+               diagnostics=dict(transfers=[], blocked=[]), actions=[dict(type=t) for t in (walk, feed, walk, feed, walk)],
+               finished=[1, 2], terminals=['completed', 'completed'] if host else None)
+    return ids, row
+
+
 class AnimalRestorationReceipts(unittest.TestCase):
-    def test_carried_feed_requires_both_exact_hands_animal_and_actual_food_debit(self):
-        case = 'animal-feed-carried'
-        before = dict(case=case, carrier=False, animal=False, fed=False, tool=7, food=-.2)
+    def test_carried_bag_keeps_the_selected_food_and_both_hands(self):
+        for case in animal.BAGS:
+            repeat = case == animal.BAG_REPEAT
+            before = dict(case=case, carrier=False, animal=False, fed=False, tool=7, food=-.08,
+                          bag=23, contents=1, inBag=True, worn=False)
+            ids = dict(case=case, baseline=before, toolId=7, targetId=27, bagId=23, host=True)
+            picked = dict(before, carrier=31, animal=27, worn=True)
+            after = dict(picked, fed=True, food=False, tool=False, contents=0, inBag=False)
+            evidence = dict(producer='onFeedAnimalFood', bodyType='PZSurvivorToolkitFeedFromBag', bodyDuration=150,
+                            menu='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp',
+                            before=before, picked=picked, bodyProgress=True, tailProgress=True,
+                            usedAnimal=27, usedTool=7, editor=True, diagnostics=dict(transfers=[]),
+                            denial='edit_unknown', finished=[1], terminals=['completed'])
+            if case == animal.BAG_LOST:
+                before.update(inRoot=False, hunger=False, husbandry=0)
+                picked.update(inRoot=False, hunger=1, husbandry=0)
+                evidence.update(movedAt=.1)
+                after = dict(picked, inRoot=True, contents=0, inBag=False)
+            if repeat:
+                ids['initialHunger'] = .54
+                before.update(husbandry=0)
+                picked.update(husbandry=0)
+                first = dict(picked, fed=True, food=-.02, husbandry=1)
+                after = dict(first, first=first)
+                evidence.update(second=first, nextDenial='edit_unknown', finished=[1, 2],
+                                terminals=['completed', 'completed'])
+            evidence['after'] = after
+            self.assertEqual([], animal.seed_errors(ids))
+            self.assertTrue(animal.seed_errors(dict(ids, baseline=dict(before, inBag=False))))
+            self.assertEqual([], animal.evidence_errors(evidence, ids, {}))
+            for change in (dict(bodyType='ISFeedAnimalFromHand'), dict(menu='onFeedAnimalFood'),
+                           dict(picked=dict(picked, bag=25)),
+                           dict(picked=dict(picked, worn=False)), dict(tailProgress=False),
+                           dict(diagnostics=dict(transfers=[dict(itemId=7)])), dict(terminals=[])):
+                self.assertTrue(animal.evidence_errors(dict(evidence, **change), ids, {}), change)
+            for authority in (False, True):
+                result = dict(after, authority=authority)
+                self.assertEqual([], animal.result_errors(ids, result, authority=authority))
+                for change in (dict(bag=27), dict(contents=not repeat), dict(contents=2),
+                               dict(inBag=not repeat), dict(worn=False), dict(tool=10)):
+                    self.assertTrue(animal.result_errors(ids, dict(result, **change), authority=authority), change)
+                if case == animal.BAG_LOST:
+                    for change in (dict(inRoot=False), dict(hunger=.28), dict(husbandry=1), dict(food=False, tool=False)):
+                        self.assertTrue(animal.result_errors(ids, dict(result, **change), authority=authority), change)
+                    for delta in (0, 1, True):
+                        self.assertTrue(animal.evidence_errors(dict(evidence, movedAt=delta), ids, {}))
+                if repeat:
+                    for change in (dict(husbandry=2), dict(husbandry=0), dict(food=-.0199), dict(fed=False)):
+                        self.assertTrue(animal.result_errors(ids, dict(result, **change), authority=authority), change)
+                    self.assertFalse(animal.result_errors(ids, dict(result, food=-.0199, husbandry=2), authority=authority))
+                    bad = dict(result, first=dict(first, inBag=False))
+                    self.assertTrue(animal.result_errors(ids, bad, authority=authority))
+
+    def test_carried_feed_requires_the_entire_exact_fresh_carrot(self):
+        case = animal.CARRIED_FEED
+        before = dict(case=case, carrier=False, animal=False, fed=False, tool=7, food=-.07999999821186066)
         ids = dict(case=case, baseline=before, toolId=7, targetId=27)
         picked = dict(before, carrier=31, animal=27)
-        after = dict(picked, fed=True, food=-.1)
+        after = dict(picked, fed=True, tool=False, food=False)
         evidence = dict(case=case, before=before, picked=picked, after=after, producer='onFeedAnimalFood',
                         bodyType='ISFeedAnimalFromHand', bodyProgress=True, bodyDuration=150,
                         usedAnimal=27, usedTool=7, editor=True, denial='edit_carried_feed',
                         diagnostics=dict(transfers=[]))
         self.assertEqual([], animal.seed_errors(ids))
         self.assertEqual([], animal.evidence_errors(evidence, ids, {}))
-        for result in (after, dict(after, tool=False, food=False)):
-            self.assertEqual([], animal.result_errors(ids, dict(result, authority=True), authority=True))
-        for change in (dict(fed=False), dict(animal=28), dict(carrier=False), dict(food=-.2),
-                       dict(food=False), dict(tool=8), dict(tool=False)):
-            result = dict(after, authority=True, **change)
-            self.assertTrue(animal.result_errors(ids, result, authority=True), change)
-        for change in (dict(usedAnimal=28), dict(usedTool=8), dict(denial='edit_animal_care'),
-                       dict(picked=dict(picked, carrier=32)), dict(picked=dict(picked, food=-.1))):
+        for change in (dict(food=-.04), dict(food=-.2), dict(tool=7.0)):
+            self.assertTrue(animal.seed_errors(dict(ids, baseline=dict(before, **change))), change)
+        self.assertTrue(animal.seed_errors(dict(ids, initialHunger=.36)))
+        for authority in (False, True):
+            result = dict(after, authority=authority)
+            self.assertEqual([], animal.result_errors(ids, result, authority=authority))
+            for change in (dict(tool=7, food=-.04), dict(tool=7, food=-.001), dict(tool=7, food=before['food']),
+                           dict(tool=-1, food=False), dict(tool=0, food=0), dict(tool=8), dict(food=0),
+                           dict(fed=False), dict(animal=28), dict(animal=27.0),
+                           dict(carrier=False), dict(carrier=-31), dict(carrier=7)):
+                self.assertTrue(animal.result_errors(ids, dict(result, **change), authority=authority), change)
+        for change in (dict(usedAnimal=28), dict(usedTool=8), dict(denial='edit_animal_care'), dict(picked=False),
+                       dict(usedTool=7.0), dict(picked=dict(picked, animal=27.0)),
+                       dict(picked=dict(picked, carrier=32)), dict(picked=dict(picked, food=-.04))):
             self.assertTrue(animal.evidence_errors(dict(evidence, **change), ids, {}), change)
 
     def test_saved_grip_and_native_feed_must_survive_host_reload(self):
@@ -108,8 +205,10 @@ class AnimalRestorationReceipts(unittest.TestCase):
         for authority in (False, True):
             result = dict(after, authority=authority)
             self.assertEqual([], animal.result_errors(ids, result, authority=authority))
+            self.assertEqual([], animal.result_errors(ids, dict(result, food=-.0398), authority=authority))
             for change in (dict(first=None), dict(first=dict(first, carrier=32)), dict(first=dict(first, food=-.08)),
                            dict(first=dict(first, tool=8)), dict(first=dict(first, fed=False)),
+                           dict(first=dict(first, tool=7.0)), dict(tool=7.0), dict(tool=8),
                            dict(food=-.05), dict(food=-.02), dict(food=False, tool=False)):
                 self.assertTrue(animal.result_errors(ids, dict(result, **change), authority=authority), change)
         for change in (dict(second=dict(first, tool=8)), dict(nextDenial='edit_unknown'),
@@ -118,6 +217,85 @@ class AnimalRestorationReceipts(unittest.TestCase):
         offline = dict(evidence, editor=False, denial=None, nextDenial=None, terminals=None)
         self.assertEqual([], animal.evidence_errors(offline, dict(ids, host=False),
                                                    dict(options=dict(queue_editor_enabled=False))))
+
+    def test_supply_feeds_are_isolated_and_require_both_real_walks(self):
+        for case in adapter.CARRIED_SUPPLIES:
+            for host, editor in ((True, True), (False, False)):
+                with self.subTest(case=case, host=host):
+                    options = dict(queue_editor_enabled=editor)
+                    if host:
+                        options['mp_host'] = True
+                    selection = dict(cases=[case], kind='mp' if host else 'sp', mode='toolkit', clients=1,
+                                     languages=['EN'], mods=adapter.MODS, options=options)
+                    adapter.validate(selection)
+                    with self.assertRaises(ValueError):
+                        adapter.validate(dict(selection, cases=[case, animal.CARRIED_FEED]))
+                    ids, row = supply_fixture(case, host=host, editor=editor)
+                    self.assertEqual([], animal.seed_errors(ids))
+                    self.assertTrue(animal.seed_errors(dict(ids, toolId=ids['nextId'])))
+                    self.assertTrue(animal.seed_errors(dict(ids, baseline=dict(ids['baseline'], outputs=1))))
+                    if case == adapter.CARRIED_REMAINDER:
+                        for change in (dict(uses=6), dict(milk=1), dict(pure=False)):
+                            self.assertTrue(animal.seed_errors(dict(ids, baseline=dict(ids['baseline'], **change))))
+                    self.assertEqual([], animal.evidence_errors(row, ids, selection))
+                    for change in (dict(betweenProgress=False), dict(tailProgress=False), dict(actions=row['actions'][1:]),
+                                   dict(nextDenial='edit_carried_feed'), dict(usedSecond=row['usedTool']),
+                                   dict(finished=[2, 1]), dict(second=dict(row['second'], thirst=.99))):
+                        self.assertTrue(animal.evidence_errors(dict(row, **change), ids, selection), change)
+
+    def test_supply_receipts_keep_the_original_inputs_and_first_debit_on_both_sides(self):
+        for case in adapter.CARRIED_SUPPLIES:
+            ids, row = supply_fixture(case, host=True, editor=True)
+            after = row['after']
+            first_changes = ()
+            if case == adapter.CARRIED_GRAIN:
+                final_changes = (dict(empty=42), dict(outputs=2), dict(grain=ids['grainId']),
+                                 dict(pure=False), dict(milk=1))
+            elif case == adapter.CARRIED_MILK:
+                final_changes = (dict(outputs=1), dict(grain=42), dict(uses=7), dict(uses=5), dict(milk=.01))
+            else:
+                first_changes = (dict(uses=2), dict(grain=42), dict(milk=0, pure=False), dict(thirst=.36))
+                final_changes = (dict(grain=42), dict(uses=0), dict(uses=2), dict(empty=41, outputs=1),
+                                 dict(milk=.01), dict(pure=True), dict(thirst=.56))
+            for authority in (False, True):
+                result = dict(after, authority=authority)
+                self.assertEqual([], animal.result_errors(ids, result, authority=authority))
+                bad_first = [dict(first=dict(after['first'], **change)) for change in first_changes]
+                for change in (*final_changes, *bad_first, dict(bottle=55), dict(first=None),
+                               dict(first=dict(after['first'], hunger=.56)), dict(hunger=.36)):
+                    self.assertTrue(animal.result_errors(ids, dict(result, **change), authority=authority),
+                                    (case, authority, change))
+
+    def test_supply_report_rejects_stale_owner_stats_even_when_authority_and_final_match(self):
+        for case in adapter.CARRIED_SUPPLIES:
+            ids, row = supply_fixture(case, host=True, editor=True)
+            selection = dict(cases=[case], kind='mp')
+            with tempfile.TemporaryDirectory() as directory:
+                def write(role, records):
+                    path = Path(directory) / (role + '-launch.log')
+                    path.write_text(''.join(common.PREFIX + name + ' ' + json.dumps(value) + '\n'
+                                            for name, value in records))
+
+                write('server', [('PREPARED', ids), ('AUTHORITY', row['authority'])])
+                complete = ('COMPLETE', dict(cases=[case]))
+                write('client1', [('EVIDENCE', row), complete])
+                self.assertEqual([], common.verify(directory, selection, {})['issues'])
+
+                stale = copy.deepcopy(row)
+                stale['after']['first'].update(hunger=.56, thirst=.56)
+                stale['second'] = copy.deepcopy(stale['after']['first'])
+                write('client1', [('EVIDENCE', stale), complete])
+                issues = common.verify(directory, selection, {})['issues']
+                self.assertIn(f'{case}: First feed hunger or thirst differs', issues)
+                self.assertIn(f'{case}: Owner and authority physical receipts differ', issues)
+
+                if case == adapter.CARRIED_REMAINDER:
+                    server = dict(row['authority'], thirst=.56)
+                    write('server', [('PREPARED', ids), ('AUTHORITY', server)])
+                    write('client1', [('EVIDENCE', dict(row, authority=server)), complete])
+                    issues = common.verify(directory, selection, {})['issues']
+                    self.assertIn(f'{case}: Final hunger or thirst differs', issues)
+                    self.assertIn(f'{case}: Owner and authority physical receipts differ', issues)
 
     def test_require_menu_hold_untouched_by_preview_and_local_stop_release(self):
         for key in ('before', 'queued', 'afterPreview', 'active', 'settled'):

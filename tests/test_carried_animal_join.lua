@@ -17,7 +17,9 @@ local function run(change)
     local now, calls, requests, replies = 100, 0, 0, 0
     local function loadSide(server)
         local env = setmetatable({Events={}, isServer=constant(server), isClient=constant(not server),
-            instanceof=function(obj,kind) return kind=='AnimalInventoryItem' and obj.getAnimal~=nil end,
+            instanceof=function(obj,kind)
+                return obj and (kind=='AnimalInventoryItem' and obj.getAnimal~=nil or kind=='IsoAnimal' and obj.getAnimalID~=nil)
+            end,
             getPlayerByOnlineID=function(id) if id==5 then return owner end end,
             getAnimal=function(id) if server and id==93 then return live end end,
             getMaxActivePlayers=constant(1), getSpecificPlayer=constant(player),
@@ -27,6 +29,10 @@ local function run(change)
         end
         env.Events.OnTick = {Add=function(handler) env.poll=handler end,
             Remove=function(handler) assert(env.poll==handler);env.poll=nil end}
+        env.require = function(name)
+            assert(name=='PZSurvivorToolkit/CarriedAnimal')
+            return setfenv(assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/'..name..'.lua')),env)()
+        end
         setfenv(assert(loadfile(file)),env)()
         return env
     end

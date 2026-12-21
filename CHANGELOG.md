@@ -53,6 +53,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.215
+
+- Feeding an animal held in both hands now uses the fruit or vegetable you chose from a worn bag. If that food disappears while the meal is queued or the animal is already full, the meal is skipped and the rest of the queue continues.
+- In Host games, the carried animal’s owner now sees the paid portion of food or grain and the correct hunger and thirst when a feed bag or bottle runs out.
+
 ### 0.2.214
 
 - WashFix’s top-level Wash All now uses the remaining soap for clothing and spare bags from worn bags, even when there isn’t enough for the entire batch. Later items use the longer wash once the soap runs out.
@@ -2649,6 +2654,12 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.61
+
+- In Host games, use a detached copy of the selected food or grain for the original feeding message. Replaying only the remainder could leave the owner’s animal hungry after the server had fed it.
+- Include the carried animal’s hunger and thirst in the owner’s existing feeding confirmation when the last feed or milk runs out.
+- Prepare the Lua notification class during a cold Host start and update the exact Toolkit 0.2.215 queue policy check.
 
 ### 0.2.60
 

@@ -47,6 +47,11 @@ Events.OnClientCommand.Add(function(module,command,player,args)
  if module~='ModToolRestorationTest'then return end
  local ok,reason=pcall(function()
   if command=='CompostObserved'then Compost.observe(player,args);return end
+  if command=='MoveAcceptedMeal'then
+   assert(state and state.player==player and args.case==state.ids.case and not pending)
+   require('QueueCarriedFeed').moveMeal(state)
+   return
+  end
   if command=='RemoveRepairStorage'then
    assert(state and state.player==player and state.ids.case=='repair-world-removed'
     and args.case==state.ids.case and not pending and not state.removedRepairStorage,'unexpected repair crate removal')

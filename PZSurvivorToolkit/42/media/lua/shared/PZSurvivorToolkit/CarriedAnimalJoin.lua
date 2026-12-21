@@ -2,16 +2,7 @@
 -- its live ID. The owner does not receive a replacement item via Equip.
 local module = 'PZSurvivorToolkitCarriedAnimal'
 
-local function held(player)
-    if not player or player:isDead() then return end
-    local holder = player:getPrimaryHandItem()
-    if not holder or holder ~= player:getSecondaryHandItem() or not instanceof(holder, 'AnimalInventoryItem')
-        or holder:getContainer() ~= player:getInventory()
-        or player:getInventory():getItemWithID(holder:getID()) ~= holder then return end
-    local animal = holder:getAnimal()
-    if not animal or animal:isDead() or animal:isExistInTheWorld() or animal:getVehicle() then return end
-    return holder, animal
-end
+local held = require 'PZSurvivorToolkit/CarriedAnimal'
 
 local function matches(args, player, holder, animal)
     return holder and args.player == player:getOnlineID() and args.holder == holder:getID()

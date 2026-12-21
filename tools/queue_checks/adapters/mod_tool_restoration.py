@@ -34,12 +34,18 @@ CASES[chamber_index:chamber_index] = ['firearm-reload-chamber', 'firearm-return-
 SEED = 'animal-feed-carried-seed'
 RELOAD = 'animal-feed-carried-reload'
 REPEAT_CASE = 'animal-feed-carried-repeat'
+CARRIED_GRAIN = 'animal-feed-carried-grain'
+CARRIED_MILK = 'animal-feed-carried-milk'
+CARRIED_REMAINDER = 'animal-feed-carried-remainder'
+CARRIED_SUPPLIES = (CARRIED_GRAIN, CARRIED_MILK, CARRIED_REMAINDER)
+CARRIED_ONLY = (REPEAT_CASE, 'animal-feed-carried-bag', 'animal-feed-carried-bag-repeat',
+                'animal-feed-carried-bag-lost', *CARRIED_SUPPLIES)
 PEER_CASE = 'animal-care-peers'
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
         dict(id=case, kinds=['sp', 'mp'], languages=['EN'], modes=['toolkit'],
-             producer='fixture', capability='effect') for case in CASES + [REPEAT_CASE]] + [
+             producer='fixture', capability='effect') for case in [*CASES, *CARRIED_ONLY]] + [
         dict(id=case, kinds=['mp'], languages=['EN'], modes=['toolkit'],
              producer='fixture', capability='effect') for case in (SEED, RELOAD, *REFUSAL_CASES)] + [
         dict(id=PEER_CASE, kinds=['mp'], clients=2, languages=['EN', 'RU'], modes=['toolkit'],
@@ -51,7 +57,7 @@ def validate(selection):
     peers = cases == [PEER_CASE]
     persistence = cases in ([SEED], [RELOAD])
     ordered = CASES if selection.get('kind') != 'mp' else [*CASES, *REFUSAL_CASES]
-    if (type(cases) is not list or not cases or (not peers and not persistence and cases != [REPEAT_CASE]
+    if (type(cases) is not list or not cases or (not peers and not persistence and not (len(cases) == 1 and cases[0] in CARRIED_ONLY)
             and cases != [case for case in ordered if case in cases])
             or selection.get('kind') not in (('mp',) if peers or persistence else ('sp', 'mp')) or selection.get('mode') != 'toolkit'
             or selection.get('clients') != (2 if peers else 1) or type(selection.get('clients')) is not int

@@ -264,9 +264,9 @@ for _,client in ipairs({false,true})do
     end
 end
 -- Feeding a carried animal appends only the feed body. The animal item is
--- in both hands and the food must already be in the main inventory.
-local function carriedFixture(client,change)
-    local f=fixture('feed',client,{held=true})
+-- in both hands. Only a direct solid meal gets a supported queue contract.
+local function carriedFixture(client,change,editor)
+    local f=fixture('feed',client,{held=true,editor=editor})
     local p,env=f.player,f.env
     local held=f.toolFactory(3405,'Base.Animal',f.inventory)
     held.class='AnimalInventoryItem'
@@ -282,7 +282,8 @@ local function carriedFixture(client,change)
     local n=#f.queue.queue
     env.AnimalContextMenu.onFeedAnimalFood(p,a,f.tool)
     local body=f.queue.queue[n+1]
-    assert(#f.queue.queue==n+1 and body.Type=='ISFeedAnimalFromHand' and not body.action)
+    assert(#f.queue.queue==n+1 and not body.action)
+    assert(body.Type==(f.wornMeal and 'PZSurvivorToolkitFeedFromBag' or 'ISFeedAnimalFromHand'),body.Type)
     return f,held,a,body
 end
 for _,client in ipairs({false,true})do
@@ -322,6 +323,127 @@ for _,client in ipairs({false,true})do
     assert(later~=body and policy.inspect(later).items[held:getID()] and not api.cancelOperation(q,body))
     f.tool.food=-.1
     assert(not policy.inspect(later) and not policy.inspect(body))
+    -- Only the solid food actually selected in a still worn bag can use
+    -- this route. Equipping the food would release the animal.
+    local function fromBag(b,held,animal)
+        local source=b.source
+        local bag=source:getContainingItem()
+        b.wornMeal=true
+        bag.equipped=true
+        b.player.isEquippedClothing=function(_,item)return item==bag and bag.equipped end
+        animal.getBehavior=function()return {setBlockMovement=function(_,value)b.blocked=value end}end
+        b.tool.container=source
+        b.tool.getFoodType=function()return 'Vegetables'end
+        b.tool.isRotten=function(self)return self.rotten==true end
+        b.tool.isSpice=function()return false end
+        b.tool.isAnimalFeed=function()return false end
+        animal.getEatTypePossibleFromHand=function()
+            b.dietLookups=(b.dietLookups or 0)+1
+            return b.list({'Vegetables'})
+        end
+    end
+    for _,editor in ipairs({true,false})do
+        local b,carrier,hen,feed=carriedFixture(client,fromBag,editor)
+        local pack=b.source:getContainingItem()
+        assert(not b.inventory:contains(b.tool) and feed:isValid(),'worn carrot rejected by the carried meal')
+        assert(feed.food==b.tool and feed.animal==hen and not b.env.PZSurvivorToolkit.ActionQueuePolicy.inspect(feed))
+        if editor then
+            local api=b.env.PZSurvivorToolkit.ActionQueue
+            local verdict=b.env.PZSurvivorToolkit.ActionQueuePolicy.previewCancel(b.queue,feed,false)
+            assert(not verdict.allowed and verdict.reason=='edit_unknown',tostring(verdict.reason))
+            assert(not api.cancel(b.queue,feed) and not api.move(b.queue,feed,b.body,false))
+        end
+        for _=1,20 do assert(feed:isValid()) end
+        assert(b.dietLookups==1,'recreated the hand-feeding menu diet during validation')
+        local env=b.env
+        local nativeClient,nativeServer=env.isClient,env.isServer
+        -- Host recreates the body from the serialized arguments. Its own
+        -- acceptance must be checked again when the native timer expires.
+        local function authority(original)
+            local action=env.PZSurvivorToolkitFeedFromBag:new(b.player,original.holderID,
+                original.animalID,original.bagID,original.foodID,original.foodType)
+            action.netAction={}
+            action:serverStart()
+            return action
+        end
+        env.isClient=function()return false end
+        env.isServer=function()return client end
+        local function reject(object,field,value)
+            local action=authority(feed)
+            assert(action.food==b.tool and action.animal==hen)
+            if client then assert(action.accepted==action.netAction) end
+            local old=object[field];object[field]=value
+            assert(action:complete() and not b.feedings,'stale bag feed paid '..field)
+            object[field]=old
+            assert(action:complete() and not b.feedings,'skipped meal was replayed')
+        end
+        reject(pack,'equipped',false);reject(pack,'container',nil);reject(b.player,'secondary',nil)
+        reject(carrier,'animal',b.animal);reject(hen,'dead',true);reject(hen,'id',78)
+        reject(b.tool,'container',nil);reject(b.tool,'food',0);reject(b.tool,'rotten',true)
+        reject(b.tool,'container',b.inventory);reject(b.tool,'id',8437);reject(pack,'id',8458)
+        reject(b.tool,'getFoodType',function()return 'Meat'end)
+        reject(b.tool,'getFluidContainer',function()return {}end)
+        reject(b.tool,'isAnimalFeed',function()return true end)
+        reject(b.animal,'hunger',0)
+        reject(env.ISFeedAnimalFromHand,'complete',function()error('changed completion')end)
+        if client then
+            local wrong=authority(feed)
+            wrong.netAction={}
+            assert(wrong:complete() and not b.feedings)
+            wrong=authority(feed)
+            wrong.accepted=nil
+            assert(wrong:complete() and not b.feedings)
+        end
+        -- Transferring this same item before the timer begins preserves the
+        -- stock main-inventory route, including the fresh-food requirement.
+        local function moveBeforeBegin(spoiled)
+            local pending=authority(feed)
+            local begin=env.ISBaseTimedAction.begin
+            env.ISBaseTimedAction.begin=function(action)assert(action==pending)end
+            b.tool.container=b.inventory;b.tool.rotten=spoiled
+            pending:begin()
+            env.ISBaseTimedAction.begin=begin
+            assert(pending.bagID==0 and pending:getDuration()==(spoiled and 1 or 150))
+            if client then pending=authority(pending)end
+            assert(pending:complete() and pending:complete())
+            b.tool.container=b.source;b.tool.rotten=nil
+        end
+        moveBeforeBegin(true);assert(not b.feedings)
+        moveBeforeBegin(false);assert(b.feedings==1)
+        -- The menu was built while the hen was hungry. A paid portion can make
+        -- another queued choice invalid even though the same carrot remains.
+        local full=authority(feed)
+        assert(hen:getStats():get(env.CharacterStat.HUNGER)==0 and full:complete() and b.feedings==1,'full hen received an extra meal')
+        b.animal.hunger=.2
+        local before=authority(feed)
+        b.tool.food=-.07
+        assert(before:complete() and before:complete() and b.feedings==2,'same partial carrot failed or replayed')
+        env.isClient,env.isServer=nativeClient,nativeServer
+        assert(b.player.primary==carrier and b.player.secondary==carrier and b.tool.container==b.source)
+        -- A late change to a foreign class cannot acquire an already running
+        -- meal's sound or movement block.
+        b.animal.hunger=.2
+        local oldDuration=env.ISFeedAnimalFromHand.getDuration
+        env.ISFeedAnimalFromHand.getDuration=function()error('unreviewed duration')end
+        local invalid=env.PZSurvivorToolkitFeedFromBag:new(b.player,feed.holderID,
+            feed.animalID,feed.bagID,feed.foodID,feed.foodType)
+        assert(not invalid.food and invalid:getDuration()==1)
+        env.ISFeedAnimalFromHand.getDuration=oldDuration
+        local stopped
+        b.player.playSound=function()return 37 end
+        b.player.getEmitter=function()return {isPlaying=function(_,id)return id==37 end,
+            stopOrTriggerSound=function(_,id)stopped=id end}end
+        local originalStop,originalSound,base=env.ISFeedAnimalFromHand.stop,
+            env.ISFeedAnimalFromHand.stopSound,env.ISBaseTimedAction.stop
+        env.ISBaseTimedAction.stop=function(action)assert(action==feed)end
+        feed:start()
+        assert(b.blocked and feed.sound==37)
+        env.ISFeedAnimalFromHand.stop=function()error('unreviewed stop')end
+        env.ISFeedAnimalFromHand.stopSound=function()error('unreviewed sound cleanup')end
+        feed:stop()
+        assert(stopped==37 and b.blocked==false and b.feedings==2)
+        env.ISFeedAnimalFromHand.stop,env.ISFeedAnimalFromHand.stopSound,env.ISBaseTimedAction.stop=originalStop,originalSound,base
+    end
     -- A later transfer cannot retroactively authenticate a bag selection.
     local bag,_,_,pending=carriedFixture(client,function(b)b.tool.container=b.source end)
     assert(not pending:isValid())

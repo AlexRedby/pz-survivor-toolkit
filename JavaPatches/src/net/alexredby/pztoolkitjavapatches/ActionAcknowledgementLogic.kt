@@ -126,6 +126,15 @@ internal object ActionAcknowledgementLogic {
         args.rawset("state", state)
         if (detail != null) args.rawset(detail.first, detail.second)
         if (extinguishPaid != null) args.rawset("extinguishPaid", extinguishPaid)
+        if (action is NetTimedAction && action.type == CarriedMealReceipt.KIND) {
+            // An unsupported meal must not interrupt delivery of the action receipt.
+            val meal = try {
+                CarriedMealReceipt.snapshot(action, owner.getPlayer(), state)
+            } catch (_: RuntimeException) {
+                null
+            }
+            if (meal != null) args.rawset("carriedMeal", meal)
+        }
         args.rawset("kind", if (action is BuildAction) "build" else (action as NetTimedAction).type)
         try {
             val writer = connection.startPacket()

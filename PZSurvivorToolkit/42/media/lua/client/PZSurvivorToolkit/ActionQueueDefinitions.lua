@@ -499,6 +499,9 @@ local native = {
     ISWakeOtherPlayer = {key = "UI_PZSurvivorToolkit_queue_native_ISWakeOtherPlayer", family = "leisure", targets = {"otherPlayer"}},
     ISWriteSomething = {key = "UI_PZSurvivorToolkit_queue_native_ISWriteSomething", family = "leisure", targets = {"item"}},
 }
+Definitions.register("toolkit.carried-meal", {
+    types = {"PZSurvivorToolkitFeedFromBag"}, presentation = native.ISFeedAnimalFromHand,
+})
 for kind, presentation in pairs(native) do
     Definitions.register("native." .. kind, {types = kind == "ISCampingInfoAction" and {kind, "IsCampfireInfoAction"} or {kind}, presentation = presentation})
 end

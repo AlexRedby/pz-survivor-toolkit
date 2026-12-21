@@ -1,5 +1,6 @@
 -- Expose each producer's private classifier without replacing the selection rules.
-local root = ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/'
+local lua = ProjectRoot..'/PZSurvivorToolkit/42/media/lua/'
+local root = lua..'client/PZSurvivorToolkit/'
 local client = false
 local env = setmetatable({
     PZSurvivorToolkit = {ActionQueueOperations = {isCommand = function(a) return a.owned end}},
@@ -8,6 +9,9 @@ local env = setmetatable({
 local tools = setfenv(assert(loadfile(root..'ActionQueueToolPreparation.lua')), env)()
 env.require = function(name)
     if name == 'PZSurvivorToolkit/ActionQueueToolPreparation' then return tools end
+    if name == 'PZSurvivorToolkit/CarriedAnimal' then
+        return setfenv(assert(loadfile(lua..'shared/'..name..'.lua')), env)()
+    end
     assert(name == 'PZSurvivorToolkit/SourceProof')
     return {}
 end

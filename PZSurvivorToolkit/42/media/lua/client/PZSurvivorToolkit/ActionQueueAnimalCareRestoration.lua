@@ -2,6 +2,7 @@
 -- yield and stress response. Only earned tool/container preparation is returned.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local held=require 'PZSurvivorToolkit/CarriedAnimal'
 local Preparation=require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local reference,root=Preparation.reference,Preparation.root
 local classify,matches=Preparation.classify,Preparation.matches
@@ -206,16 +207,11 @@ local function waterBoundary(binding)
     end
     return function()class.start,class.update,class.forceStop,class.stop,class.perform=start,update,forceStop,stop,perform end
 end
--- Inventory-menu feeding has no approach and does not equip the food.
--- The actual target is the animal inside the item held in both hands.
--- Capture only direct, solid food. No amount is reserved by the menu.
+-- Only a meal selected in the main inventory has a queue contract.
 local function carriedMeal(target)
     local actor,animal,food=target.actor,target.object,target.input.item
-    local holder=actor:getPrimaryHandItem()
-    if not holder or holder~=actor:getSecondaryHandItem() or not instanceof(holder,'AnimalInventoryItem')
-        or holder:getContainer()~=target.inventory or target.inventory:getItemById(holder:getID())~=holder
-        or holder:getAnimal()~=animal
-        or not instanceof(animal,'IsoAnimal') or animal:isDead() or animal:isExistInTheWorld() or animal:getVehicle()
+    local holder,carried=held(actor)
+    if not holder or carried~=animal or actor:getInventory()~=target.inventory
         or not instanceof(food,'Food') or food:getContainer()~=target.inventory or food:getFluidContainer()
         or root(target)~=food then return end
     local amount=food:getHungerChange()
@@ -232,8 +228,14 @@ end
 
 local function dispatch(binding,actor,object,item,square,radius,...)
     local scrap=Toolkit.ActionQueueWorldScrap
-    if not scrap or not scrap.animalCare or not actor or not object or not item or not binding.current()
-        or not Toolkit.Settings.automaticRestoration(actor) then return binding.callback(...) end
+    if not actor or not object or not item or not binding.current() then return binding.callback(...) end
+    if binding.effect=='feed' and item:getContainer()~=actor:getInventory() and not object:isExistInTheWorld() then
+        local feed=require('PZSurvivorToolkit/CarriedAnimalFeed').selected(actor,object,item,binding)
+        if feed then ISTimedActionQueue.add(feed);return end
+    end
+    if not scrap or not scrap.animalCare or not Toolkit.Settings.automaticRestoration(actor) then
+        return binding.callback(...)
+    end
     local target={actor=actor,inventory=actor:getInventory(),object=object,square=square,radius=radius,
         input=reference(item),effect=binding.effect,profile=binding.profile}
     if binding.effect=='feed' and Toolkit.Settings.actionQueue() then

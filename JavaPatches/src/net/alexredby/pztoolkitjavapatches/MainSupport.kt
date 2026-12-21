@@ -410,6 +410,7 @@ internal object MainSupport {
         MannequinZoneData.prepare()
         BarricadedDoorPaths.prepare()
         VehicleInventoryOrdering.prepare()
+        CarriedFoodPayload.prepare()
         val itemBatches = ItemBatchAdmission.install(ItemBatchAdmission.SUPPORTED)
         val itemClock = ItemTransactionClock.install(ItemTransactionClock.SUPPORTED)
         val hostLoader = HostLoader.install()
