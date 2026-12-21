@@ -2,9 +2,9 @@ package net.alexredby.pztoolkitjavapatches
 
 import java.nio.file.Files
 import java.nio.file.Path
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import se.krka.kahlua.luaj.compiler.LuaCompiler
 import se.krka.kahlua.vm.KahluaTable
-import sun.misc.Unsafe
 import zombie.Lua.LuaManager
 import zombie.characters.IsoPlayer
 import zombie.core.NetTimedAction
@@ -20,8 +20,6 @@ import zombie.network.fields.character.ConnectionPlayer
 
 internal object HutchCleaningOutcomeChecks {
     fun run(player: IsoPlayer, connection: ActionAcknowledgementChecks.Connection) {
-        val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
-        fun <T> bare(type: Class<T>): T = type.cast(unsafe.allocateInstance(type))
         val hutch = bare(IsoHutch::class.java)
         val water = bare(InventoryItem::class.java)
         val mop = bare(InventoryItem::class.java)

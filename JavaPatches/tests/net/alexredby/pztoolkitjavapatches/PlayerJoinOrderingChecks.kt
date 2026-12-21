@@ -2,7 +2,7 @@ package net.alexredby.pztoolkitjavapatches
 
 import java.nio.ByteBuffer
 import me.zed_0xff.zombie_buddy.PatchEngine
-import sun.misc.Unsafe
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import zombie.characters.IsoPlayer
 import zombie.characters.NetworkPlayerAI
 import zombie.core.network.ByteBufferReader
@@ -49,12 +49,10 @@ object PlayerJoinOrderingChecks {
         zombie.ZomboidFileSystem.instance.setCacheDir(System.getProperty("pz.test.cache"))
         Main.main(emptyArray())
         check(PlayerJoinOrdering.SUPPORTED)
-        val unsafe = NativeFixtureAccess.field(Unsafe::class.java, "theUnsafe").get(null) as Unsafe
-        fun <T> bare(type: Class<T>): T = type.cast(unsafe.allocateInstance(type))
         val injury = PacketType.PlayerInjuries
         val connected = PacketType.ConnectedPlayer
         fun connection() = socketFreeConnection(
-            unsafe, Connection::class.java, injury to PlayerInjuriesPacket(),
+            Connection::class.java, injury to PlayerInjuriesPacket(),
         ).also { it.frames = mutableListOf() }
         fun actor(id: Short) = bare(Actor::class.java).also {
             it.onlineId = id

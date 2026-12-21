@@ -2,11 +2,11 @@ package net.alexredby.pztoolkitjavapatches
 
 import java.nio.file.Files
 import java.nio.file.Path
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import se.krka.kahlua.luaj.compiler.LuaCompiler
 import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.KahluaTable
 import se.krka.kahlua.vm.KahluaUtil
-import sun.misc.Unsafe
 import zombie.Lua.LuaManager
 import zombie.characters.IsoPlayer
 import zombie.characters.animals.IsoAnimal
@@ -29,8 +29,6 @@ internal object LureOutcomeChecks {
     }
 
     fun run(player: IsoPlayer, connection: ActionAcknowledgementChecks.Connection) {
-        val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
-        fun <T> bare(type: Class<T>): T = type.cast(unsafe.allocateInstance(type))
         val cow = bare(Cow::class.java)
         val bait = bare(Food::class.java)
         val inventory = bare(ItemContainer::class.java)

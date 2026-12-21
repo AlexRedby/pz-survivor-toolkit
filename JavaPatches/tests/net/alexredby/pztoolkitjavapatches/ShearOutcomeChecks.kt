@@ -2,9 +2,9 @@ package net.alexredby.pztoolkitjavapatches
 
 import java.nio.file.Files
 import java.nio.file.Path
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import se.krka.kahlua.luaj.compiler.LuaCompiler
 import se.krka.kahlua.vm.LuaClosure
-import sun.misc.Unsafe
 import zombie.Lua.LuaManager
 import zombie.characters.IsoPlayer
 import zombie.characters.animals.IsoAnimal
@@ -18,7 +18,6 @@ import zombie.network.fields.character.ConnectionPlayer
 internal object ShearOutcomeChecks {
     fun run(player: IsoPlayer, other: IsoPlayer, connection: ActionAcknowledgementChecks.Connection) {
         check(ShearActionOutcomes.supported)
-        val unsafe=Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible=true }.get(null) as Unsafe
         val source=Files.readString(Path.of("media/lua/shared/TimedActions/Animals/ISShearAnimal.lua"))
         val thread=LuaManager.thread;val env=LuaManager.env
         env.rawset("setmetatable",LuaManager.platform.newEnvironment().rawget("setmetatable"))
@@ -30,10 +29,10 @@ internal object ShearOutcomeChecks {
             "{getData=function()return{getWoolQuantity=function()return 3 end}end},{getType=function()return 'SheepShears' end})",
             "native-shear-constructor-fixture",env)
         val original=(env.rawget("ISShearAnimal") as se.krka.kahlua.vm.KahluaTable).rawget("animEvent") as LuaClosure
-        val animal=unsafe.allocateInstance(IsoAnimal::class.java) as IsoAnimal
-        val data=unsafe.allocateInstance(AnimalData::class.java) as AnimalData
+        val animal=bare(IsoAnimal::class.java)
+        val data=bare(AnimalData::class.java)
         NativeFixtureAccess.set(animal,"data",data)
-        val tool=unsafe.allocateInstance(InventoryItem::class.java) as InventoryItem
+        val tool=bare(InventoryItem::class.java)
         fun action(owner: IsoPlayer=player): NetTimedAction = NetTimedAction().apply {
             type="ISShearAnimal"
             NativeFixtureAccess.set(this,"id",47.toByte())

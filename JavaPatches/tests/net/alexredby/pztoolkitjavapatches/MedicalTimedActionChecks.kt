@@ -1,5 +1,6 @@
 package net.alexredby.pztoolkitjavapatches
 
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import zombie.core.*
 
 import java.lang.reflect.Field
@@ -17,7 +18,6 @@ import net.alexredby.pztoolkitjavapatches.Main
 import net.alexredby.pztoolkitjavapatches.MedicalTimedActions
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.vm.JavaFunction
-import sun.misc.Unsafe
 import zombie.GameTime
 import zombie.Lua.LuaManager
 import zombie.characters.BodyDamage.BodyDamage
@@ -270,9 +270,6 @@ object MedicalTimedActionChecks {
     @JvmStatic
     @Suppress("UNCHECKED_CAST")
     fun main(args: Array<String>) {
-        val unsafeField =
-            Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }
-        val unsafe = unsafeField.get(null) as Unsafe
         GameTime.setInstance(GameTime())
         LuaManager.platform = J2SEPlatform()
         LuaManager.env = LuaManager.platform.newTable()
@@ -280,19 +277,19 @@ object MedicalTimedActionChecks {
         LuaManager.thread.debugOwnerThread = Thread.currentThread()
         LuaManager.caller =
             se.krka.kahlua.integration.LuaCaller(se.krka.kahlua.converter.KahluaConverterManager())
-        val doctor = unsafe.allocateInstance(Patient::class.java) as Patient
+        val doctor = bare(Patient::class.java)
         doctor.onlineId = 19
-        patient = unsafe.allocateInstance(Patient::class.java) as Patient
+        patient = bare(Patient::class.java)
         patient.onlineId = 20
         field(zombie.iso.IsoObject::class.java, "ecsComponentMap").set(doctor, HashMap<Any, Any>())
         field(zombie.iso.IsoObject::class.java, "ecsComponentMap").set(patient, HashMap<Any, Any>())
-        patient.testDamage = unsafe.allocateInstance(BodyDamage::class.java) as BodyDamage
-        body = unsafe.allocateInstance(BodyPart::class.java) as BodyPart
+        patient.testDamage = bare(BodyDamage::class.java)
+        body = bare(BodyPart::class.java)
         field(BodyDamage::class.java, "bodyParts").set(patient.testDamage, ArrayList(listOf(body)))
         GameServer.server = true
         GameClient.client = false
         GameServer.IDToPlayerMap.put(19.toShort(), doctor)
-        incomingConnection = socketFreeConnection(unsafe, Connection::class.java)
+        incomingConnection = socketFreeConnection(Connection::class.java)
         incomingConnection.players = arrayOf(doctor, null, null, null)
         incomingConnection.bytes = ByteBuffer.allocate(1024)
         LuaManager.env.rawset("ISBaseTimedAction", LuaManager.platform.newTable())
@@ -357,7 +354,7 @@ object MedicalTimedActionChecks {
         existing.testArgs = oldArgs
         val actions = field(ActionManager::class.java, "actions").get(null) as Queue<Any>
         actions.add(existing)
-        val connection = socketFreeConnection(unsafe, Connection::class.java)
+        val connection = socketFreeConnection(Connection::class.java)
         connection.bytes = ByteBuffer.allocate(1024)
         stale.processServer(PacketTypes.PacketType.NetTimedAction, connection)
         require(acknowledgements == 1 && constructors == 0, "native Reject acknowledgement lost")

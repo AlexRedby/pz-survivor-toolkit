@@ -1,5 +1,6 @@
 package net.alexredby.pztoolkitjavapatches
 
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import zombie.core.*
 
 import java.lang.reflect.Field
@@ -12,7 +13,6 @@ import net.alexredby.pztoolkitjavapatches.ActionAcknowledgements
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.luaj.compiler.LuaCompiler
 import se.krka.kahlua.vm.KahluaTable
-import sun.misc.Unsafe
 import zombie.GameTime
 import zombie.Lua.LuaManager
 import zombie.characters.CharacterTimedActions.LuaTimedActionNew
@@ -29,7 +29,6 @@ import zombie.network.PacketTypes
 import zombie.network.TableNetworkUtils
 
 object ActionAcknowledgementChecks {
-    private lateinit var unsafe: Unsafe
     private const val ID: Byte = -126
 
     class Player : IsoPlayer(null) {
@@ -121,7 +120,7 @@ object ActionAcknowledgementChecks {
         type.getDeclaredField(name).apply { isAccessible = true }
 
     private fun connection(): Connection {
-        val result = socketFreeConnection(unsafe, Connection::class.java)
+        val result = socketFreeConnection(Connection::class.java)
         result.bytes = ByteBuffer.allocate(8192)
         result.messages = ArrayList()
         result.order = ArrayList()
@@ -129,7 +128,7 @@ object ActionAcknowledgementChecks {
     }
 
     private fun player(id: Short, address: Long): IsoPlayer {
-        val result = unsafe.allocateInstance(Player::class.java) as IsoPlayer
+        val result: IsoPlayer = bare(Player::class.java)
         result.onlineId = id
         require(
             Accessor.trySet(result, "ecsComponentMap", HashMap<Any, Any>()),
@@ -175,7 +174,7 @@ object ActionAcknowledgementChecks {
         custom: Boolean,
         type: String,
     ): LuaTimedActionNew {
-        val action = unsafe.allocateInstance(LuaTimedActionNew::class.java) as LuaTimedActionNew
+        val action = bare(LuaTimedActionNew::class.java)
         val table =
             LuaManager.thread.call(
                 LuaCompiler.loadstring(
@@ -244,7 +243,6 @@ object ActionAcknowledgementChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        unsafe = field(Unsafe::class.java, "theUnsafe").get(null) as Unsafe
         GameTime.setInstance(GameTime())
         LuaManager.platform = J2SEPlatform()
         LuaManager.env = LuaManager.platform.newTable()
@@ -253,18 +251,18 @@ object ActionAcknowledgementChecks {
         LuaManager.thread.debugOwnerThread = Thread.currentThread()
         LuaManager.caller =
             se.krka.kahlua.integration.LuaCaller(se.krka.kahlua.converter.KahluaConverterManager())
-        IsoWorld.instance.currentCell = unsafe.allocateInstance(IsoCell::class.java) as IsoCell
+        IsoWorld.instance.currentCell = bare(IsoCell::class.java)
         require(
             Accessor.trySet(
                 zombie.network.ServerMap.instance,
                 "grid",
-                unsafe.allocateInstance(zombie.iso.IsoMetaGrid::class.java),
+                bare(zombie.iso.IsoMetaGrid::class.java),
             ),
             "fixture grid",
         )
         val first = connection()
         val second = connection()
-        val engine = unsafe.allocateInstance(UdpEngine::class.java) as UdpEngine
+        val engine = bare(UdpEngine::class.java)
         field(UdpEngine::class.java, "connectionMap")
             .set(engine, HashMap(mapOf(1L to first, 2L to second)))
         GameServer.udpEngine = engine

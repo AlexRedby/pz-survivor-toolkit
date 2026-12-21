@@ -1,12 +1,12 @@
 package net.alexredby.pztoolkitjavapatches
 
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import zombie.radio.devices.*
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import me.zed_0xff.zombie_buddy.PatchEngine
 import net.alexredby.pztoolkitjavapatches.RadioInventoryState
-import sun.misc.Unsafe
 import zombie.characters.AttachedItems.AttachedItems
 import zombie.characters.AttachedItems.AttachedLocationGroup
 import zombie.characters.IsoGameCharacter
@@ -48,7 +48,6 @@ object RadioInventoryStateChecks {
 
     }
 
-    private lateinit var unsafe: Unsafe
     private lateinit var player: IsoPlayer
     private lateinit var root: ItemContainer
     private lateinit var radio: Radio
@@ -65,7 +64,7 @@ object RadioInventoryStateChecks {
     }
 
     private fun connection(): Connection =
-        socketFreeConnection(unsafe, Connection::class.java).apply {
+        socketFreeConnection(Connection::class.java).apply {
             packets = ArrayList()
             set(this, UdpConnection::class.java, "fullyConnected", true)
             set(this, UdpConnection::class.java, "players", arrayOfNulls<IsoPlayer>(4))
@@ -73,7 +72,7 @@ object RadioInventoryStateChecks {
 
     // B42.23 checks hotbar and back slots even when seeding an unheld radio's raw state.
     private fun fixturePlayer(): IsoPlayer {
-        val actor = unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer
+        val actor = bare(IsoPlayer::class.java)
         set(actor, IsoGameCharacter::class.java, "attachedItems", AttachedItems(AttachedLocationGroup("radio")))
         val locations = BodyLocationGroup("radio").apply {
             getOrCreateLocation(zombie.scripting.objects.ItemBodyLocation.BACK)
@@ -170,15 +169,12 @@ object RadioInventoryStateChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        unsafe =
-            Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
-                as Unsafe
         player = fixturePlayer()
         player.onlineId = 17
         player.playerIndex = 2
         root = ItemContainer().apply { parent = player }
         set(player, IsoGameCharacter::class.java, "inventory", root)
-        radio = unsafe.allocateInstance(Radio::class.java) as Radio
+        radio = bare(Radio::class.java)
         radio.id = 1234567
         radio.container = root
         root.items.add(radio)
@@ -187,7 +183,7 @@ object RadioInventoryStateChecks {
         origin = connection()
         peer = connection()
         origin.players[2] = player
-        val engine = unsafe.allocateInstance(UdpEngine::class.java) as UdpEngine
+        val engine = bare(UdpEngine::class.java)
         set(engine, UdpEngine::class.java, "connectionMap", hashMapOf(42L to origin))
         set(engine, UdpEngine::class.java, "connections", arrayListOf(origin, peer))
         GameServer.udpEngine = engine
@@ -242,7 +238,7 @@ object RadioInventoryStateChecks {
         radio.container = root
         root.items.clear()
         declined(off, "absent root item accepted")
-        val other = unsafe.allocateInstance(InventoryItem::class.java) as InventoryItem
+        val other = bare(InventoryItem::class.java)
         other.id = radio.id
         root.items.add(other)
         declined(off, "non-radio item accepted")

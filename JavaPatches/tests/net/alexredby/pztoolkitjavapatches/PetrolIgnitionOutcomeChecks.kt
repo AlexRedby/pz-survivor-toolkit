@@ -2,9 +2,9 @@ package net.alexredby.pztoolkitjavapatches
 
 import java.nio.file.Files
 import java.nio.file.Path
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import se.krka.kahlua.luaj.compiler.LuaCompiler
 import se.krka.kahlua.vm.KahluaTable
-import sun.misc.Unsafe
 import zombie.Lua.LuaManager
 import zombie.characters.IsoPlayer
 import zombie.core.NetTimedAction
@@ -36,8 +36,6 @@ internal object PetrolIgnitionOutcomeChecks {
     }
     fun run(player: IsoPlayer, other: IsoPlayer, connection: ActionAcknowledgementChecks.Connection) {
         check(PetrolIgnitionOutcomes.supported)
-        val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
-        fun <T> bare(type: Class<T>): T = type.cast(unsafe.allocateInstance(type))
         val env = LuaManager.env
         fun lua(code: String): Any? = LuaManager.thread.call(LuaCompiler.loadstring(code, "petrol-outcome-fixture", env), emptyArray<Any?>())
         val base = "local require=function()end;local ISBaseTimedAction={derive=function()return {}end};"

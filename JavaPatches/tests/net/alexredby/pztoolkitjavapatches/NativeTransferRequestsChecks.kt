@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 import net.alexredby.native_transfer_request_fixture.NativeTransferSenderStub
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import se.krka.kahlua.converter.KahluaConverterManager
 import se.krka.kahlua.integration.expose.LuaJavaInvoker
 import se.krka.kahlua.j2se.KahluaTableImpl
@@ -12,7 +13,6 @@ import se.krka.kahlua.luaj.compiler.LuaCompiler
 import se.krka.kahlua.vm.ChunkOrigin
 import se.krka.kahlua.vm.KahluaThread
 import se.krka.kahlua.vm.LuaClosure
-import sun.misc.Unsafe
 import zombie.GameTime
 import zombie.Lua.KahluaNumberConverter
 import zombie.Lua.LuaManager
@@ -331,7 +331,6 @@ object NativeTransferRequestsChecks {
     }
 
     private fun nativeHandleChecks(
-        unsafe: Unsafe,
         actor: IsoPlayer,
         source: ItemContainer,
         measure: Boolean,
@@ -350,7 +349,7 @@ object NativeTransferRequestsChecks {
                 "ActionQueueTransferRequests",
             ) as KahluaTableImpl
         val savedObserver = owner.rawget("observe")
-        val secondActor = unsafe.allocateInstance(Player::class.java) as Player
+        val secondActor = bare(Player::class.java)
         field(zombie.iso.IsoObject::class.java, "ecsComponentMap")
             .set(actor, java.util.HashMap<Any, Any>())
         field(zombie.iso.IsoObject::class.java, "ecsComponentMap")
@@ -366,7 +365,7 @@ object NativeTransferRequestsChecks {
         val destination = ItemContainer("crate", null, secondActor)
         val item = LuaManager.env.rawget("FirstItem") as InventoryItem
         fun connection(): Connection =
-            socketFreeConnection(unsafe, Connection::class.java).apply {
+            socketFreeConnection(Connection::class.java).apply {
                 bytes = ByteBuffer.allocate(4096)
                 GameClient.connection = this
                 nativeQueue.clear()
@@ -927,7 +926,7 @@ object NativeTransferRequestsChecks {
     }
 
     /** Accepted execution fixture with real native effects; no admission or delivery qualification. */
-    private fun nativeServerPhysicalChecks(unsafe: Unsafe) {
+    private fun nativeServerPhysicalChecks() {
         fun field(type: Class<*>, name: String) =
             type.getDeclaredField(name).apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")
@@ -969,14 +968,14 @@ object NativeTransferRequestsChecks {
         val removeType = PacketTypes.PacketType.RemoveInventoryItemFromContainer
         val removeHandler = field(PacketTypes.PacketType::class.java, "handler").get(removeType) as Class<*>
         val wire = socketFreeConnection(
-            unsafe, ServerConnection::class.java,
+            ServerConnection::class.java,
             removeType to (removeHandler.getDeclaredConstructor().newInstance() as zombie.network.packets.INetworkPacket),
         )
         field(ServerConnection::class.java, "bytes").set(wire, ByteBuffer.allocate(4096))
         field(ServerConnection::class.java, "packetTypes").set(wire, ArrayList<Short>())
         field(ServerConnection::class.java, "terminal").set(wire, ArrayList<Transaction.TransactionState>())
         fun player(id: Short): IsoPlayer {
-            val value = unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer
+            val value = bare(IsoPlayer::class.java)
             value.onlineId = id
             value.cheats = zombie.characters.PlayerCheats()
             field(zombie.iso.IsoObject::class.java, "ecsComponentMap").set(value, HashMap<Any, Any>())
@@ -1006,7 +1005,7 @@ object NativeTransferRequestsChecks {
             val actor = player(90)
             val other = player(91)
             val third = player(92)
-            val engine = unsafe.allocateInstance(zombie.core.raknet.UdpEngine::class.java) as zombie.core.raknet.UdpEngine
+            val engine = bare(zombie.core.raknet.UdpEngine::class.java)
             field(zombie.core.raknet.UdpEngine::class.java, "connectionMap").set(engine, hashMapOf(1L to wire))
             field(zombie.core.raknet.UdpEngine::class.java, "connections").set(engine, ArrayList<UdpConnection>())
             GameServer.udpEngine = engine
@@ -1022,8 +1021,8 @@ object NativeTransferRequestsChecks {
                 quarantine.items.clear()
                 wire.packetTypes.clear()
                 wire.terminal.clear()
-                val paid = unsafe.allocateInstance(InventoryItem::class.java) as InventoryItem
-                val unspent = unsafe.allocateInstance(InventoryItem::class.java) as InventoryItem
+                val paid = bare(InventoryItem::class.java)
+                val unspent = bare(InventoryItem::class.java)
                 seed(paid, 801 + index * 10, source)
                 seed(unspent, 802 + index * 10, source)
                 val packet = ItemTransactionPacket()
@@ -1204,10 +1203,7 @@ object NativeTransferRequestsChecks {
             senderPackage,
             NativeTransferRequestsChecks::class.java.classLoader,
         )
-        val unsafe =
-            Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
-                as Unsafe
-        val actor = unsafe.allocateInstance(Player::class.java) as Player
+        val actor = bare(Player::class.java)
         actor.probeEmitter = DummyCharacterSoundEmitter(actor)
         actor.onlineId = 31
         actor.cheats = zombie.characters.PlayerCheats()
@@ -1222,7 +1218,7 @@ object NativeTransferRequestsChecks {
             .apply { isAccessible = true }
             .set(actor, source)
         fun item(id: Int): InventoryItem {
-            val value = unsafe.allocateInstance(InventoryItem::class.java) as InventoryItem
+            val value = bare(InventoryItem::class.java)
             value.setID(id)
             value.setContainer(source)
             for ((name, text) in
@@ -1448,8 +1444,8 @@ object NativeTransferRequestsChecks {
             "request-unknown-multi-invoker",
         )
         LuaManager.env.rawset("createItemTransaction", single)
-        nativeHandleChecks(unsafe, actor, source, measure)
-        nativeServerPhysicalChecks(unsafe)
+        nativeHandleChecks(actor, source, measure)
+        nativeServerPhysicalChecks()
 
         // Run the real shared Lua owner and source/effect readers at those same
         // native boundaries. Only the downstream Java sender is stubbed.

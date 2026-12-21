@@ -1,5 +1,6 @@
 package net.alexredby.pztoolkitjavapatches
 
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import zombie.core.*
 
 import java.lang.reflect.Field
@@ -14,7 +15,6 @@ import net.bytebuddy.jar.asm.ClassVisitor
 import net.bytebuddy.jar.asm.ClassWriter
 import net.bytebuddy.jar.asm.MethodVisitor
 import net.bytebuddy.jar.asm.Opcodes
-import sun.misc.Unsafe
 import zombie.characters.IsoPlayer
 import zombie.core.network.ByteBufferReader
 import zombie.core.network.ByteBufferWriter
@@ -35,7 +35,6 @@ import zombie.scripting.objects.CharacterTrait
  * Exercises native packet validation and native capacity checks, with no copied capacity algorithm.
  */
 object ItemBatchAdmissionChecks {
-    private lateinit var unsafe: Unsafe
     private lateinit var transactions: ConcurrentLinkedQueue<Transaction>
     private lateinit var player: Player
     private lateinit var connection: Connection
@@ -127,7 +126,7 @@ object ItemBatchAdmissionChecks {
             .getDeclaredConstructor(Int::class.javaObjectType).apply { isAccessible = true }.newInstance(id)
 
     private fun item(source: ItemContainer, weight: Float): Item =
-        (unsafe.allocateInstance(Item::class.java) as Item).apply {
+        bare(Item::class.java).apply {
             probeWeight = weight
             setID(nextItem++)
             setContainer(source)
@@ -263,7 +262,7 @@ object ItemBatchAdmissionChecks {
         val b = item(source, 3f)
         val reserved = packet(entry(reservedItem, destination))
         reserved.packetState = Transaction.TransactionState.Accept
-        val competitor = unsafe.allocateInstance(Player::class.java) as Player
+        val competitor = bare(Player::class.java)
         competitor.onlineId = 20
         reserved.packetOwner.set(competitor)
         transactions.add(reserved)
@@ -307,10 +306,8 @@ object ItemBatchAdmissionChecks {
         transactions.clear()
         val source = container(100)
         val destination = container(8)
-        val bag = unsafe.allocateInstance(InventoryContainer::class.java) as InventoryContainer
-        val script =
-            unsafe.allocateInstance(zombie.scripting.objects.Item::class.java)
-                as zombie.scripting.objects.Item
+        val bag = bare(InventoryContainer::class.java)
+        val script = bare(zombie.scripting.objects.Item::class.java)
         script.maxItemSize = 5f
         field(InventoryItem::class.java, "scriptItem").set(bag, script)
         destination.inventoryContainer = bag
@@ -463,11 +460,9 @@ object ItemBatchAdmissionChecks {
         val source = container(100)
         val destination = container(5)
         destination.parent =
-            unsafe.allocateInstance(zombie.vehicles.BaseVehicle::class.java)
-                as zombie.vehicles.BaseVehicle
+            bare(zombie.vehicles.BaseVehicle::class.java)
         destination.sourceGrid =
-            unsafe.allocateInstance(zombie.iso.IsoGridSquare::class.java)
-                as zombie.iso.IsoGridSquare
+            bare(zombie.iso.IsoGridSquare::class.java)
         val a = item(source, 3f)
         val b = item(source, 3f)
         process(
@@ -492,7 +487,7 @@ object ItemBatchAdmissionChecks {
         val c = item(nestedSource, 1f)
         val d = item(nestedSource, 1f)
         val inner = packet(entry(c, nestedDestination), entry(d, nestedDestination))
-        val nestedConnection = socketFreeConnection(unsafe, Connection::class.java)
+        val nestedConnection = socketFreeConnection(Connection::class.java)
         nestedConnection.players = connection.players
         nestedConnection.bytes = ByteBuffer.allocate(1024)
         b.onWeight = {
@@ -573,7 +568,7 @@ object ItemBatchAdmissionChecks {
         val foreign = packet(entry(item, destination))
         foreign.packetId = own.packetId
         foreign.packetState = Transaction.TransactionState.Accept
-        val other = unsafe.allocateInstance(Player::class.java) as Player
+        val other = bare(Player::class.java)
         other.onlineId = 20
         foreign.packetOwner.set(other)
         transactions.add(own)
@@ -592,19 +587,18 @@ object ItemBatchAdmissionChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        unsafe = field(Unsafe::class.java, "theUnsafe").get(null) as Unsafe
         transactions =
             Accessor.tryGet<ConcurrentLinkedQueue<Transaction>>(
                 TransactionManager::class.java,
                 "transactions",
                 null,
             ) ?: throw AssertionError("native reservation queue unavailable")
-        player = unsafe.allocateInstance(Player::class.java) as Player
+        player = bare(Player::class.java)
         player.onlineId = 19
         player.cheats = zombie.characters.PlayerCheats()
         field(zombie.iso.IsoObject::class.java, "ecsComponentMap")
             .set(player, HashMap<Any?, Any?>())
-        connection = socketFreeConnection(unsafe, Connection::class.java)
+        connection = socketFreeConnection(Connection::class.java)
         connection.players = arrayOf(player)
         connection.bytes = ByteBuffer.allocate(1024)
         ServerOptions.getInstance().safehouseAllowLoot.setValue(true)

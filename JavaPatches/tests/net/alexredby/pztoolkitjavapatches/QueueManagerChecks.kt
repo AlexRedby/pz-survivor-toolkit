@@ -3,7 +3,7 @@ package net.alexredby.pztoolkitjavapatches
 import java.lang.reflect.Field
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentLinkedQueue
-import sun.misc.Unsafe
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import zombie.characters.IsoPlayer
 import zombie.core.ActionManager
 import zombie.core.NetTimedAction
@@ -21,7 +21,6 @@ import zombie.network.packets.ItemTransactionPacket
 /** Exercise the original signed engine; no Toolkit patch is applied by this check. */
 object QueueManagerChecks {
     private const val ID: Byte = -126
-    private lateinit var unsafe: Unsafe
     private lateinit var transactions: ConcurrentLinkedQueue<Transaction>
     private lateinit var actions: ConcurrentLinkedQueue<Any>
     private val actionType = Class.forName("zombie.core.Action")
@@ -46,9 +45,9 @@ object QueueManagerChecks {
     private fun field(type: Class<*>, name: String): Field =
         type.getDeclaredField(name).apply { isAccessible = true }
     private fun player(id: Short): IsoPlayer =
-        (unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer).apply { onlineId = id }
+        bare(IsoPlayer::class.java).apply { onlineId = id }
     private fun connection(vararg players: IsoPlayer): Connection =
-        socketFreeConnection(unsafe, Connection::class.java).apply {
+        socketFreeConnection(Connection::class.java).apply {
             this.players = arrayOf(*players)
             bytes = ByteBuffer.allocate(1024)
         }
@@ -187,7 +186,6 @@ object QueueManagerChecks {
     @JvmStatic
     @Suppress("UNCHECKED_CAST")
     fun main(args: Array<String>) {
-        unsafe = field(Unsafe::class.java, "theUnsafe").get(null) as Unsafe
         transactions = field(TransactionManager::class.java, "transactions").get(null) as ConcurrentLinkedQueue<Transaction>
         actions = field(ActionManager::class.java, "actions").get(null) as ConcurrentLinkedQueue<Any>
         transactions.clear()

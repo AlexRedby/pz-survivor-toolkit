@@ -1,5 +1,6 @@
 package net.alexredby.pztoolkitjavapatches
 
+import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import zombie.core.*
 
 import java.nio.ByteBuffer
@@ -12,7 +13,6 @@ import net.alexredby.pztoolkitjavapatches.BytecodeSupport
 import net.alexredby.pztoolkitjavapatches.Main
 import se.krka.kahlua.j2se.J2SEPlatform
 import se.krka.kahlua.vm.KahluaTable
-import sun.misc.Unsafe
 import zombie.GameTime
 import zombie.Lua.LuaManager
 import zombie.characters.IsoPlayer
@@ -29,7 +29,6 @@ import zombie.network.TableNetworkUtils
 import zombie.network.packets.GeneralActionPacket
 
 object BuildChecks {
-    private lateinit var unsafe: Unsafe
     private lateinit var connection: Connection
 
     class Player : IsoPlayer(null) {
@@ -116,8 +115,6 @@ object BuildChecks {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        var field = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }
-        unsafe = field.get(null) as Unsafe
         GameTime.setInstance(GameTime())
         LuaManager.platform = J2SEPlatform()
         LuaManager.env = LuaManager.platform.newTable()
@@ -126,22 +123,22 @@ object BuildChecks {
         LuaManager.thread.debugOwnerThread = Thread.currentThread()
         LuaManager.caller =
             se.krka.kahlua.integration.LuaCaller(se.krka.kahlua.converter.KahluaConverterManager())
-        IsoWorld.instance.currentCell = unsafe.allocateInstance(IsoCell::class.java) as IsoCell
+        IsoWorld.instance.currentCell = bare(IsoCell::class.java)
         require(
             Accessor.trySet(
                 zombie.network.ServerMap.instance,
                 "grid",
-                unsafe.allocateInstance(zombie.iso.IsoMetaGrid::class.java),
+                bare(zombie.iso.IsoMetaGrid::class.java),
             ),
             "fixture server grid",
         )
-        connection = socketFreeConnection(unsafe, Connection::class.java)
+        connection = socketFreeConnection(Connection::class.java)
         connection.bytes = ByteBuffer.allocate(4096)
         connection.messages = ArrayList()
-        val engine = unsafe.allocateInstance(UdpEngine::class.java) as UdpEngine
+        val engine = bare(UdpEngine::class.java)
         set(engine, "connectionMap", HashMap(mapOf(1L to connection)))
         GameServer.udpEngine = engine
-        val player = unsafe.allocateInstance(Player::class.java) as IsoPlayer
+        val player: IsoPlayer = bare(Player::class.java)
         player.onlineId = 19
         GameServer.PlayerToAddressMap.put(player, 1L)
         GameClient.client = false
@@ -163,7 +160,7 @@ object BuildChecks {
             started.rawget("transaction") == -126.0 && started.rawget("player") == 19.0,
             "wrong owner/id",
         )
-        val otherPlayer = unsafe.allocateInstance(Player::class.java) as IsoPlayer
+        val otherPlayer: IsoPlayer = bare(Player::class.java)
         otherPlayer.onlineId = 20
         val other = build(otherPlayer, (-126).toByte())
         val reject = GeneralActionPacket()
@@ -217,7 +214,7 @@ object BuildChecks {
         GameClient.client = true
         canceled.stop()
         require(connection.messages.size == messages, "client emitted server acknowledgement")
-        field =
+        val field =
             BuildAcknowledgements::class.java.getDeclaredField("tokens").apply {
                 isAccessible = true
             }
