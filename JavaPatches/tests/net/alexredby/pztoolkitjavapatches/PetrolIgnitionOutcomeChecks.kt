@@ -89,11 +89,8 @@ internal object PetrolIgnitionOutcomeChecks {
                 ActionAcknowledgements.started(this)
             }
         }
-        fun done(action: NetTimedAction, state: TransactionState = TransactionState.Done): Any? {
-            NativeFixtureAccess.set(action, "state", state)
-            ActionAcknowledgements.settled(java.util.ArrayList(listOf(action)), false)
-            return connection.messages.last().rawget("petrolOutcome")
-        }
+        fun done(action: NetTimedAction, state: TransactionState = TransactionState.Done): Any? =
+            connection.terminal(action, state).rawget("petrolOutcome")
         fun finish(action: NetTimedAction, target: IsoObject = bbq, debit: Float = 0.1f,
             light: Boolean = true, success: Boolean = true, failure: Throwable? = null) {
             val scope = checkNotNull(PetrolIgnitionOutcomes.enter(action))
@@ -118,8 +115,7 @@ internal object PetrolIgnitionOutcomeChecks {
             val failed = fresh(); finish(failed, failure = IllegalStateException("native failure")); check(done(failed) == null)
             val falseResult = fresh(); finish(falseResult, success = false); check(done(falseResult) == null)
             val stopped = fresh(); finish(stopped)
-            ActionAcknowledgements.settled(java.util.ArrayList(listOf(stopped)), true)
-            check(connection.messages.last().rawget("petrolOutcome") == null)
+            check(connection.terminal(stopped, removed = true).rawget("petrolOutcome") == null)
             val foreignOwner = fresh(); foreignOwner.action.rawset("character", other)
             check(PetrolIgnitionOutcomes.enter(foreignOwner) == null); done(foreignOwner)
             val replacement = fresh()

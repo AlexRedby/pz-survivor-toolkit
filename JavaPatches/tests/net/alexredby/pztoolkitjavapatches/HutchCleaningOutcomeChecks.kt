@@ -50,11 +50,8 @@ internal object HutchCleaningOutcomeChecks {
             }
             ActionAcknowledgements.started(this)
         }
-        fun done(a: NetTimedAction, state: TransactionState = TransactionState.Done): Any? {
-            NativeFixtureAccess.set(a, "state", state)
-            ActionAcknowledgements.settled(java.util.ArrayList(listOf(a)), false)
-            return connection.messages.last().rawget("hutchOutcome")
-        }
+        fun done(a: NetTimedAction, state: TransactionState = TransactionState.Done): Any? =
+            connection.terminal(a, state).rawget("hutchOutcome")
         fun stroke(a: NetTimedAction, dirt: Float, block: () -> Unit) {
             hutch.hutchDirt = dirt
             val s = checkNotNull(HutchCleaningOutcomes.enter(a, "update"))

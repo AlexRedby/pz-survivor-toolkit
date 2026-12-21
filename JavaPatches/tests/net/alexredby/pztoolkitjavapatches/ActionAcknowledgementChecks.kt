@@ -2,6 +2,7 @@ package net.alexredby.pztoolkitjavapatches
 
 import net.alexredby.pztoolkitjavapatches.NativeFixtureAccess.bare
 import zombie.core.*
+import zombie.core.Transaction.TransactionState
 
 import java.lang.reflect.Field
 import java.nio.ByteBuffer
@@ -27,6 +28,7 @@ import zombie.network.GameClient
 import zombie.network.GameServer
 import zombie.network.PacketTypes
 import zombie.network.TableNetworkUtils
+import zombie.network.fields.character.ConnectionPlayer
 
 object ActionAcknowledgementChecks {
     private const val ID: Byte = -126
@@ -44,6 +46,37 @@ object ActionAcknowledgementChecks {
         var fail = false
         var canceled = 0
         var stats = 0
+
+        // A missing rejection must not pass as a null outcome read from the preceding start.
+        fun terminal(
+            action: NetTimedAction,
+            state: TransactionState = TransactionState.Done,
+            removed: Boolean = false,
+        ): KahluaTable {
+            val token = checkNotNull(ActionAcknowledgements.token(action))
+            val id = NativeFixtureAccess.get<Byte>(action, "id")
+            val owner = NativeFixtureAccess.get<ConnectionPlayer>(action, "player").getPlayer().onlineId.toDouble()
+            // Concurrent actions may reuse the same transaction ID on either connection.
+            val start = messages.single { it.rawget("token") == token }
+            verifyReceipt(start, "started", id)
+            check(start.rawget("player") == owner && start.rawget("kind") == action.type)
+            val expected = when {
+                removed -> "canceled"
+                state == TransactionState.Done -> "completed"
+                state == TransactionState.Reject -> "rejected"
+                else -> error("Expected terminal state, got $state")
+            }
+            val count = messages.size
+            if (!removed) NativeFixtureAccess.set(action, "state", state)
+            ActionAcknowledgements.settled(ArrayList(listOf(action)), removed)
+            check(ActionAcknowledgements.token(action) == null)
+            check(messages.size == count + 1) { "Expected one $expected receipt for ${action.type}" }
+            val receipt = messages.last()
+            verifyReceipt(receipt, expected, id)
+            sameToken(start, receipt)
+            check(receipt.rawget("player") == owner && receipt.rawget("kind") == action.type)
+            return receipt
+        }
 
         override fun isFullyConnected(): Boolean = true
 
@@ -208,16 +241,20 @@ object ActionAcknowledgementChecks {
     private fun last(connection: Connection, state: String): KahluaTable {
         require(connection.messages.isNotEmpty(), "missing $state receipt")
         val data = connection.messages.last()
+        verifyReceipt(data, state, ID)
+        return data
+    }
+
+    private fun verifyReceipt(data: KahluaTable, state: String, id: Byte) {
         require(state == data.rawget("state"), "wrong terminal state: ${data.rawget("state")}")
         require(
             1.0.equals(data.rawget("protocol")) &&
                 data.rawget("player") is Double &&
-                ID.toDouble().equals(data.rawget("transaction")),
+                id.toDouble().equals(data.rawget("transaction")),
             "invalid native wire identity",
         )
         val token = data.rawget("token")
         require(token is String && token.length == 36, "missing UUID identity")
-        return data
     }
 
     private fun settle(action: Any) {
@@ -412,7 +449,7 @@ object ActionAcknowledgementChecks {
             "receipt transport failure interrupted native action lifecycle",
         )
         first.fail = false
-        ShearOutcomeChecks.run(player, other, first)
+        ShearOutcomeChecks.run(player, other, first, second)
         HutchCleaningOutcomeChecks.run(player, first)
         LureOutcomeChecks.run(player, first)
         PetrolIgnitionOutcomeChecks.run(player, other, first)

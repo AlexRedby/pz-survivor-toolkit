@@ -103,11 +103,8 @@ internal object ExtinguishFireOutcomeChecks {
                 ActionAcknowledgements.started(this)
             }
         }
-        fun done(action: NetTimedAction, state: TransactionState = TransactionState.Done, stopped: Boolean = false): Any? {
-            if (!stopped) NativeFixtureAccess.set(action, "state", state)
-            ActionAcknowledgements.settled(java.util.ArrayList(listOf(action)), stopped)
-            return connection.messages.last().rawget("extinguishOutcome")
-        }
+        fun done(action: NetTimedAction, state: TransactionState = TransactionState.Done, stopped: Boolean = false): Any? =
+            connection.terminal(action, state, removed = stopped).rawget("extinguishOutcome")
         fun enter(action: NetTimedAction) = checkNotNull(ExtinguishFireOutcomes.enter(action)) { "stock extinguish source/area rejected" }
         fun finish(action: NetTimedAction, debit: Int = 1, ground: Boolean = true, character: Boolean = true,
             result: Boolean = true, failure: Throwable? = null) {

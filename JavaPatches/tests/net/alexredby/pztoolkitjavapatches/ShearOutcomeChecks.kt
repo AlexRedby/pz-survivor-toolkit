@@ -16,7 +16,8 @@ import zombie.network.fields.character.ConnectionPlayer
 
 /** Real installed compiler/source and native identities; payment effects are controlled test inputs. */
 internal object ShearOutcomeChecks {
-    fun run(player: IsoPlayer, other: IsoPlayer, connection: ActionAcknowledgementChecks.Connection) {
+    fun run(player: IsoPlayer, other: IsoPlayer, connection: ActionAcknowledgementChecks.Connection,
+            otherConnection: ActionAcknowledgementChecks.Connection) {
         check(ShearActionOutcomes.supported)
         val source=Files.readString(Path.of("media/lua/shared/TimedActions/Animals/ISShearAnimal.lua"))
         val thread=LuaManager.thread;val env=LuaManager.env
@@ -47,12 +48,8 @@ internal object ShearOutcomeChecks {
             }
             ActionAcknowledgements.started(this)
         }
-        fun finish(action: NetTimedAction, state: TransactionState=TransactionState.Done): Any? {
-            NativeFixtureAccess.set(action,"state",state)
-            ActionAcknowledgements.settled(java.util.ArrayList(listOf(action)),false)
-            check(ActionAcknowledgements.token(action)==null)
-            return connection.messages.last().rawget("shearOutcome")
-        }
+        fun finish(action: NetTimedAction, state: TransactionState = TransactionState.Done): Any? =
+            connection.terminal(action, state).rawget("shearOutcome")
         fun payment(action: NetTimedAction, before: Float, after: Float, result: Boolean=true, fail: Throwable?=null, force: Boolean=false) {
             data.woolQty=before
             val scope=ShearActionOutcomes.enter(action,"update") ?: error("stock scope refused")
@@ -87,8 +84,7 @@ internal object ShearOutcomeChecks {
             data.woolQty=0f;ShearActionOutcomes.paid(debit,true,null)
         } finally { ShearActionOutcomes.leave(foreignScope) }
         check(finish(partial)=="unfinished")
-        NativeFixtureAccess.set(foreign,"state",TransactionState.Done)
-        ActionAcknowledgements.settled(java.util.ArrayList(listOf(foreign)),false)
+        otherConnection.terminal(foreign)
         val latePayment=action();payment(latePayment,5f,4f,force=true)
         payment(latePayment,1f,0f)
         check(finish(latePayment)=="unfinished") { "later own work upgraded an earlier unfinished forced endpoint" }
@@ -104,8 +100,7 @@ internal object ShearOutcomeChecks {
         val canceled=action();payment(canceled,1f,0f)
         check(finish(canceled,TransactionState.Reject)==null) { "Reject earned a normal return" }
         val stopped=action();payment(stopped,1f,0f)
-        ActionAcknowledgements.settled(java.util.ArrayList(listOf(stopped)),true)
-        check(connection.messages.last().rawget("state")=="canceled" && connection.messages.last().rawget("shearOutcome")==null)
+        check(connection.terminal(stopped, removed = true).rawget("shearOutcome") == null)
         val unknown=action()
         unknown.action.rawset("animEvent",LuaCompiler.loadstring("return nil","modified",env))
         check(ShearActionOutcomes.enter(unknown,"update")==null)

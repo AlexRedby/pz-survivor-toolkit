@@ -76,11 +76,8 @@ internal object LureOutcomeChecks {
             }
             ActionAcknowledgements.started(this)
         }
-        fun done(a: NetTimedAction, state: TransactionState = TransactionState.Done): Any? {
-            NativeFixtureAccess.set(a, "state", state)
-            ActionAcknowledgements.settled(java.util.ArrayList(listOf(a)), false)
-            return connection.messages.last().rawget("lureOutcome")
-        }
+        fun done(a: NetTimedAction, state: TransactionState = TransactionState.Done): Any? =
+            connection.terminal(a, state).rawget("lureOutcome")
         try {
             val natural = nativeAction()
             cow.consume = true
