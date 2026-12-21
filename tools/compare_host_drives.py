@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from statistics import median
 
-from queue_checks.adapters import host_handoff, host_motion as motion, host_pacing
+from queue_checks.adapters import host_driving, host_handoff, host_motion as motion, host_pacing
 
 MAX_MEAN_DELTA_KMH = 5
 
@@ -135,6 +135,36 @@ def _step_medians(rows, sectors):
                      'include waits or preemption. Medians do not add. No change to motion selection.')
 
 
+def _submitted_work(handoff, log, rows, stages, client):
+    """Attach whole-step counters only after checking the recorder and both stored peaks."""
+    if handoff['status'] != 'inferred':
+        return
+    expected = client.get('peak_frame_cpu')
+    counts = client.get('driving_stages')
+    required = {'chunk', 'zombie_packet'}
+    if not (isinstance(expected, dict) and required <= expected.keys()
+            and isinstance(counts, dict) and all(counts.get(k) for k in required)):
+        handoff['burst_status'] = 'missing_burst_evidence'
+        return
+    receipts = re.findall(r'\[HOST_DRIVE\] STAGES rows=(\d+) .*?dropped=(\d+)', log)
+    if receipts != [(str(client['stage_rows']), '0')]:
+        handoff['burst_status'] = 'incomplete_recording'
+        return
+    try:
+        submitted = host_driving.submitted_bursts(
+            rows, stages, (item['game_start_ns'] for item in handoff['intervals']), expected)
+    except (KeyError, TypeError, ValueError):
+        handoff['burst_status'] = 'inconsistent_burst_evidence'
+        return
+    handoff['burst_status'] = 'complete'
+    handoff['burst_note'] = ('Whole submitted game steps, including work before the swap interval. '
+                             'Fresh, reuse and other packet CPU partition packet CPU. '
+                             'Fresh bytes measure allocations during creation. '
+                             'Cell CPU includes level work.')
+    for item in handoff['intervals']:
+        item['frame_bursts'] = submitted[item['game_start_ns']]
+
+
 def diagnose(root):
     """Replay the actual intervals. A legacy top ten alone cannot recover the sustained peaks."""
     _, evidence = _verified(root)
@@ -157,23 +187,34 @@ def diagnose(root):
     client = evidence['timing']['client']
     pacing = host_pacing.summarize(rows, sectors)
     windows = pacing['slowest_sustained']
-    spans = []
+    spans, bursts, cells = [], [], {}
+
+    def observe(stream):
+        for row in stream:
+            if row['stage'] in host_driving.BURST_STAGES:
+                bursts.append(row)
+            elif row['stage'] == 'cell':
+                cells[int(row['start_ns']), int(row['end_ns'])] = int(row.get('cpu_ns') or -1)
+            yield row
+
     with (root / 'client1/host-stages-client.csv').open(newline='') as stream:
         stages = csv.DictReader(stream)
         geometry = {'chunk_x', 'chunk_y', 'level', 'fbo_bottom', 'fbo_top'}
         bakes = [] if geometry.issubset(stages.fieldnames or ()) else None
         count, costs = host_pacing.replay_stage_costs(
-            stages, windows, rows, client.get('driving_stages'), render_spans=spans, bakes=bakes)
+            observe(stages), windows, rows, client.get('driving_stages'), render_spans=spans, bakes=bakes)
     if count != client['stage_rows']:
         raise ValueError('Stage count differs from the original capture')
     original = client['swap_pacing']
     if 'slowest_sustained' in original and windows != original['slowest_sustained']:
         raise ValueError('Sustained peaks differ from the original capture')
+    handoff = host_handoff.estimate(log, rows, spans, windows, bakes=bakes, cell_cpu=cells)
+    _submitted_work(handoff, log, rows, bursts, client)
     return dict(source='exploratory reconstruction' if saved is None else 'replayed from recorded sectors',
                 sustained_kmh=motion.FAST_KMH, threshold_ms=motion.LONG_NS / 1e6, slowdown=dip,
                 sustained=pacing['sustained'], sustained_coverage=pacing['sustained_coverage'],
                 slowest_sustained=windows, stage_costs=costs,
-                render_handoff=host_handoff.estimate(log, rows, spans, windows, bakes=bakes),
+                render_handoff=handoff,
                 game_step_medians=_step_medians(rows, sectors),
                 note='Swap completion intervals only. Non-CPU minima use measured game-step overlaps. '
                      'Stage costs estimate game-thread CPU from the current CSV and adjacent frame '

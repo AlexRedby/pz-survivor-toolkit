@@ -120,7 +120,7 @@ def _frame_bakes(game, cell, bakes):
                 cpu_ns=_sum_cpu(*cpu_by_flag.values()), cpu_by_flag_ns=cpu_by_flag)
 
 
-def estimate(log, timings, spans, peaks, *, bakes=None):
+def estimate(log, timings, spans, peaks, *, bakes=None, cell_cpu=None):
     """Use only the validated timing stream. Leave measured peaks and costs untouched."""
     def unavailable(reason):
         return dict(status='unavailable', reason=reason, intervals=[])
@@ -180,6 +180,10 @@ def estimate(log, timings, spans, peaks, *, bakes=None):
                               publication_to_swap_ns=[end - hi, end - lo],
                               delay_change_ns=[elapsed - gap_max, elapsed - gap_min]))
         intervals[-1]['frame_bakes'] = _frame_bakes(games[i], cells[i], bakes)
+        # Inclusive of the level calls above, even if they precede the swap interval.
+        if cell_cpu is not None:
+            value = cell_cpu.get(cells[i], -1)
+            intervals[-1]['frame_cell_cpu_ns'] = value if value >= 0 else None
     if not intervals:
         return unavailable('no_complete_pair')
     return dict(status='inferred', swap_index_offset=k, intervals=intervals,
