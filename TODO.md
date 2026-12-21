@@ -2,7 +2,6 @@
 
 ## Java Patches compatibility on Build 42.23
 
-- [ ] Verify exact depletion replacements in SP and menu Host for towels and farm supplies. Retain the native result and the original bag with no transfer after interruption.
 - [ ] Retire the unused interrupted-pickup listener and Lua bridge after checking for live consumers. Preserve wire-ID collision checks in the active native transfer suite. Verify running interrupts a pickup without new work in SP and menu Host.
 - [ ] Check the alarm clock and worn alarm update and sync paths on Build 42.23. Verify native stop, repeated updates and unsupported fallback, then compare versions and changelog with main.
 

@@ -16,11 +16,11 @@ import zombie.network.packets.ReplaceInventoryItemInContainerPacket
 /** Observe the native drainable replacement pair without creating or moving either item. */
 object DryTowelReceipt {
     private val supported = BytecodeSupport.supports("zombie/inventory/types/DrainableComboItem.class",
-        "d5b4926058d77e6f889339ccffb4c8996fd1a93cdd49aec3786fd631b8ba51ea") &&
+        "7d4826b6f7c1a5c797ad5e45db7d3cc52a860ab52b58f37e0fce146c0755155d") &&
         BytecodeSupport.supports("zombie/inventory/InventoryItem.class",
-            "b45d4438636509d992aaa7b7505ef8323cd898947efc27bf1f7e762951d6643d") &&
+            "c587bc6692e34bbdcd41fdd7b08fa392da84b685e66557602b007f0e41397de5") &&
         BytecodeSupport.supports("zombie/network/packets/ReplaceInventoryItemInContainerPacket.class",
-            "5a33e8e8328db89d26fc4ae032ea4d6b649436cc610eeea0388c9413da425a12") &&
+            "0cdc57495db064be46b8e3087de4fe695f85c69b6a03b388b018aa80c8880ec6") &&
         BytecodeSupport.supports("zombie/core/ActionManager.class",
             "499b2d6179fc96a49e150f5dcb92ee813973491e4abd50335249430080d7cf25")
     private val walker = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
