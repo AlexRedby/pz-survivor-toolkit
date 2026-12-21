@@ -2625,6 +2625,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.54
+
+- Removed an unused Host packet listener for interrupted pickups. Stopping unfinished crafting still leaves collected tools where they are.
+
 ### 0.2.53
 
 - Restored automatic returns of wet towels, wet dishcloths and empty farm supplies after the last use on Build 42.23. Toolkit follows the item created by the game and leaves unrelated items alone.

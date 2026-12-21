@@ -12,28 +12,8 @@ local progress,tailProgress,stopped,idle=false,false,false,0
 local bodyEvidence,originalRows,stopEvidence
 local eventTrace,keepEvidence={},nil
 local diagnose
-local originalPickupWatch,pickupWatchForwarder
 local function case()return config.cases[step]end
 local function running()return case()=='run-editor-pickup-drill'end
-local function restorePickupWatch()
- if pickupWatchForwarder and pzWatchInterruptedPickup==pickupWatchForwarder then
-  pzWatchInterruptedPickup=originalPickupWatch
- end
- originalPickupWatch,pickupWatchForwarder=nil,nil
-end
-local function observePickupWatch(action)
- if config.kind~='mp'then return end
- pickupEvidence.watchEnrolled=false
- local watch=pzWatchInterruptedPickup
- if type(watch)~='function'then return end
- originalPickupWatch=watch
- pickupWatchForwarder=function(candidate)
-  local result=watch(candidate)
-  if candidate==action then pickupEvidence.watchEnrolled=result~=nil end
-  return result
- end
- pzWatchInterruptedPickup=pickupWatchForwarder
-end
 local function keeping()return case()=='walk-editor-keep-saw'end
 local function trace(event)if editorEnabled then eventTrace[#eventTrace+1]=event end end
 local function walking()return case()~='complete-pinned-tools'end
@@ -101,7 +81,6 @@ craftWalkStopped=function(action,ok)
  assert(ok and walking()and walk and not stopped,'unexpected or repeated native craft/pickup stop')
  trace('native-stop');stopped=true;walk.stoppedAt=getTimestampMs()
  if running()then
-  restorePickupWatch()
   pickupEvidence.stopTransaction=action.transactionId or 0
   pickupEvidence.stopDone=isItemTransactionDone(action.transactionId or 0)==true
   pickupEvidence.stopRejected=isItemTransactionRejected(action.transactionId or 0)==true
@@ -222,7 +201,6 @@ local function chooseDirection(player)
  error('no free neighbouring square for genuine walk interruption')
 end
 local function finish()
- restorePickupWatch()
  if running()then
   pickupEvidence.finalTransaction=interrupted.transactionId or 0
   pickupEvidence.finalDone=isItemTransactionDone(interrupted.transactionId or 0)==true
@@ -293,7 +271,7 @@ require('QueuePreflight').onTick(Events,function()
       craftStarted=false,stopOnRun=true}
      bodyEvidence=T.ActionQueueSettlement.operationState(action)or {unavailable=true};originalRows=rows()
      walk={x=player:getX(),y=player:getY(),progress=action:getJobDelta(),since=getTimestampMs(),distance=0,running=false}
-     observePickupWatch(action)
+     if config.kind=='mp'then pickupEvidence.legacyWatcherAbsent=pzWatchInterruptedPickup==nil end
      trace('drill-progress');trace('run-input');craftWalkInput(player,chooseDirection(player)+4)
     end
    end
@@ -339,7 +317,6 @@ require('QueuePreflight').onTick(Events,function()
   if phase=='receipt'and receipt then finish()end
  end)
  if not ok then
-  restorePickupWatch()
   pcall(diagnose,problem)
   craftWalkInput(getPlayer(),-1);done=true;emit({event='error',message=tostring(problem)});print('[QUEUE_TEST] FAIL walking craft '..tostring(problem))
  end

@@ -142,7 +142,7 @@ def verify(root, selection):
                         or not 0 < pickup['progress'] <= .5 or pickup.get('progress') != row.get('walkProgress')
                         or not _number(pickup.get('duration')) or pickup['duration'] <= 0
                         or type(pickup.get('transaction')) is not int
-                        or selection['kind'] == 'mp' and (pickup.get('watchEnrolled') is not False or pickup['transaction'] == 0
+                        or selection['kind'] == 'mp' and (pickup.get('legacyWatcherAbsent') is not True or pickup['transaction'] == 0
                             or pickup.get('done') is not False or pickup.get('rejected') is not False)):
                     issues.append('Running pickup exact initial progress/in-flight transaction differs: ' + case)
             starts = row.get('returnStarts')

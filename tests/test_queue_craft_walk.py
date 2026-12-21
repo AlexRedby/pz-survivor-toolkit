@@ -52,7 +52,7 @@ class CraftWalkTests(unittest.TestCase):
                     row.update(runObserved=True, pickup=dict(itemId=tools[1], sourceId=bags[1], firstId=tools[0],
                                firstConfirmed=True, sourcePresent=True, rootPresent=False, started=True, craftStarted=False,
                                stopOnRun=True, progress=.1, duration=50, transaction=7 if kind=='mp' else 0,
-                               watchEnrolled=False,
+                               legacyWatcherAbsent=True,
                                done=False, rejected=False, stopEntry=dict(transaction=7 if kind=='mp' else 0,
                                done=False, rejected=False, current=True, sourcePresent=True, rootPresent=False),
                                stopTransaction=0, stopDone=False, stopRejected=False, finalTransaction=0,
@@ -257,7 +257,7 @@ class CraftWalkTests(unittest.TestCase):
         for key, value in [('firstConfirmed', False), ('sourcePresent', False), ('rootPresent', True),
                            ('started', False), ('craftStarted', True), ('progress', 0), ('duration', 0),
                            ('itemId', 1), ('sourceId', 1), ('transaction', 0), ('done', True), ('rejected', True),
-                           ('watchEnrolled', True), ('watchEnrolled', None), ('watchEnrolled', 1)]:
+                           ('legacyWatcherAbsent', False), ('legacyWatcherAbsent', None), ('legacyWatcherAbsent', 1)]:
             evidence = self.evidence('mp', enabled=True); evidence[0][-1]['pickup'][key] = value
             with self.subTest(key=key):
                 self.assertTrue(self.verify('mp', evidence, enabled=True)['issues'])
@@ -291,39 +291,6 @@ class CraftWalkTests(unittest.TestCase):
             rows, raw = self.evidence('mp', enabled=True)
             rows[-1][field] = [rows[-1]['toolIds'][0]]
             self.assertTrue(self.verify('mp', (rows, raw), enabled=True)['issues'])
-
-    def test_host_pickup_watch_forwarder_preserves_result_and_restores_optional_global(self):
-        from lupa.lua51 import LuaRuntime
-        source = (ROOT / 'tests/native_queue/craft/shared/QueueCraftWalk.lua').read_text()
-        helpers = source[source.index('local function restorePickupWatch()'):source.index('local function keeping()')]
-        LuaRuntime().execute("""
-            local config={kind='mp'}
-            local pickupEvidence={}
-            local originalPickupWatch,pickupWatchForwarder
-        """ + helpers + """
-            local owned,foreign,receipt={},{},{}
-            local calls={}
-            local original=function(action)calls[#calls+1]=action;return receipt end
-            pzWatchInterruptedPickup=original
-            observePickupWatch(owned)
-            assert(pzWatchInterruptedPickup~=original and pickupEvidence.watchEnrolled==false)
-            assert(pzWatchInterruptedPickup(foreign)==receipt and pickupEvidence.watchEnrolled==false)
-            assert(pzWatchInterruptedPickup(owned)==receipt and pickupEvidence.watchEnrolled==true)
-            assert(calls[1]==foreign and calls[2]==owned)
-            restorePickupWatch();assert(pzWatchInterruptedPickup==original)
-            pzWatchInterruptedPickup=function()return nil end
-            local refusing=pzWatchInterruptedPickup
-            observePickupWatch(owned)
-            assert(pzWatchInterruptedPickup(owned)==nil and pickupEvidence.watchEnrolled==false)
-            restorePickupWatch();assert(pzWatchInterruptedPickup==refusing)
-            pzWatchInterruptedPickup=nil
-            observePickupWatch(owned)
-            assert(pzWatchInterruptedPickup==nil and pickupEvidence.watchEnrolled==false)
-            restorePickupWatch();assert(pzWatchInterruptedPickup==nil)
-            config.kind='sp';pzWatchInterruptedPickup=original;pickupEvidence={}
-            observePickupWatch(owned)
-            assert(pzWatchInterruptedPickup==original and pickupEvidence.watchEnrolled==nil)
-        """)
 
     def test_native_fixture_conserves_exact_tools_at_interrupted_pickup_endpoints(self):
         from lupa.lua51 import LuaRuntime

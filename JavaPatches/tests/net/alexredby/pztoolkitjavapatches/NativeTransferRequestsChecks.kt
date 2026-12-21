@@ -368,6 +368,8 @@ object NativeTransferRequestsChecks {
         fun connection(): Connection =
             (unsafe.allocateInstance(Connection::class.java) as Connection).apply {
                 bytes = ByteBuffer.allocate(4096)
+                // Unsafe skips PacketsCache construction. Keep native send rate checks active.
+                NativeFixtureAccess.set(this, "limits", HashMap<PacketTypes.PacketType, java.util.Deque<Long>>())
                 GameClient.connection = this
                 nativeQueue.clear()
             }
@@ -485,7 +487,7 @@ object NativeTransferRequestsChecks {
             val collision = ItemTransactionPacket()
             packetId.setByte(collision, 41)
             TransactionManager.add(collision)
-            check(!matches(positive, 41)) {
+            check(!matches(positive, 41) && positive.second.isWireAmbiguous()) {
                 "a live same-byte collision retained authoritative correlation"
             }
             nativeQueue.remove(collision)
@@ -627,6 +629,21 @@ object NativeTransferRequestsChecks {
             check(!matches(directAdd, 57)) {
                 "direct native add retained the previous actor cursor"
             }
+            // The set/add pair is valid only for the byte assigned to this packet.
+            // A changed ID must taint the other transaction even after removal.
+            connection()
+            val mutated = ItemTransactionPacket()
+            nextId.setByte(null, 81)
+            mutated.set(actor, listOf(item), source, destination, null, zombie.iso.IsoDirections.N, 0f, 0f, 0f)
+            val unrelated = start(82, "unrelated-byte")
+            check(matches(unrelated, 82) && !unrelated.second.isWireAmbiguous())
+            packetId.setByte(mutated, 82)
+            TransactionManager.add(mutated)
+            nativeQueue.remove(mutated)
+            check(!matches(unrelated, 82) && unrelated.second.isWireAmbiguous()) {
+                "a changed byte borrowed the original allocation's set/add pairing"
+            }
+
             val foreign = start(45, "foreign-global")
             nextId.setByte(null, 46)
             LuaManager.GlobalObject.createItemTransaction(

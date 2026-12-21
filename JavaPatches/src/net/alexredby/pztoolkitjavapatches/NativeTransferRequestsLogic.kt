@@ -109,14 +109,6 @@ internal object NativeTransferRequestsLogic {
     private class Allocation(val connection: UdpConnection, val id: Byte)
     private val allocatedBeforeAdd = WeakHashMap<Transaction, Allocation>()
 
-    // An interrupted-pickup watcher may outlive native local retirement. Never
-    // correlate a later packet after this byte was reused on the connection.
-    internal fun uniqueWire(connection: UdpConnection, id: Byte): Boolean =
-        synchronized(cursorLock) {
-            val history = histories[connection]
-            history != null && history.known && history.uses[id.toInt() and 255] == 1
-        }
-
     private fun invalidate(actor: IsoPlayer?) {
         if (actor != null) synchronized(cursorLock) { cursors.remove(actor) }
     }
