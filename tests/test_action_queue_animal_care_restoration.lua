@@ -18,7 +18,7 @@ local function fixture(kind,client,options)
             end
             native('client/TimedActions/WalkToTimedActionF.lua')
             e.AnimalContextMenu={}
-            for _,method in ipairs({'onFeedAnimalFood','onGiveWater','onShearAnimal','onMilkAnimal'}) do
+            for _,method in ipairs({'doFeedFromHandMenu','onFeedAnimalFood','onGiveWater','onShearAnimal','onMilkAnimal'}) do
                 nativeFunction('client/ISUI/Animal/ISAnimalContextMenu.lua','AnimalContextMenu.'..method..' = function(')
             end
             for _,name in ipairs({'ISFeedAnimalFromHand','ISGiveWaterToAnimal','ISShearAnimal'}) do
@@ -365,6 +365,37 @@ for _,client in ipairs({false,true})do
             assert(not q.current and b.feedings==1 and b.tool.food==-.1 and not b.blocked)
         end
         pair(true);pair(false)
+    end
+    -- The submenu keeps the exact reference from menu creation until click.
+    -- The same carrot may already have been eaten by a preceding command.
+    do
+        local b,_,hen=carriedFixture(client,fromBag)
+        local e,p=b.env,b.player
+        local click
+        b.inventory.getAllEvalRecurse=function(_,eligible)
+            assert(eligible(b.tool))
+            return b.list({b.tool})
+        end
+        local menu={addOption=function(_,_,actor,callback,animal,food)
+            if callback then
+                assert(actor==p and animal==hen and food==b.tool)
+                click=function()callback(actor,animal,food)end
+            end
+            return {}
+        end,addSubMenu=function()end}
+        e.ISContextMenu.getNew=function()return menu end
+        e.AnimalContextMenu.doFeedFromHandMenu(p,hen,menu)
+        local count=#b.queue.queue
+        b.source:DoRemoveItem(b.tool)
+        local other=b.toolFactory(3406,b.tool:getFullType(),b.inventory)
+        assert(click)()
+        assert(#b.queue.queue==count and not b.feedings and other:getContainer()==b.inventory,
+            'the stale menu appended a missing or substitute meal')
+        -- A world object is not proof that the meal was consumed.
+        b.tool.getWorldItem=function()return {}end
+        click()
+        local unclaimed=b.queue.queue[count+1]
+        assert(unclaimed and unclaimed.Type=='ISFeedAnimalFromHand' and unclaimed.food==b.tool)
     end
     for _,editor in ipairs({true,false})do
         local b,carrier,hen,feed=carriedFixture(client,fromBag,editor)

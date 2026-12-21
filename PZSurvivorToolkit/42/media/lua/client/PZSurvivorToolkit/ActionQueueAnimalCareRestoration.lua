@@ -230,7 +230,8 @@ local function dispatch(binding,actor,object,item,square,radius,...)
     local scrap=Toolkit.ActionQueueWorldScrap
     if not actor or not object or not item or not binding.current() then return binding.callback(...) end
     if binding.effect=='feed' and item:getContainer()~=actor:getInventory() and not object:isExistInTheWorld() then
-        local feed=require('PZSurvivorToolkit/CarriedAnimalFeed').selected(actor,object,item,binding)
+        local feed,gone=require('PZSurvivorToolkit/CarriedAnimalFeed').selected(actor,object,item,binding)
+        if gone then return end
         if feed then ISTimedActionQueue.add(feed);return end
     end
     if not scrap or not scrap.animalCare or not Toolkit.Settings.automaticRestoration(actor) then

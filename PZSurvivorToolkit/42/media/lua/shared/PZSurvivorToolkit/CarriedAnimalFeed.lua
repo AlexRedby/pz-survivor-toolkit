@@ -26,11 +26,15 @@ local function supported()
     return true
 end
 
-local function solid(food)
+local function produce(food)
     if not instanceof(food, 'Food') or food:getFluidContainer() or food:isAnimalFeed() then return end
     local kind = food:getFoodType()
-    if (kind == 'Fruits' or kind == 'Vegetables') and food:getHungerChange() < 0
-        and not food:isRotten() and not food:isSpice() then return kind end
+    if kind == 'Fruits' or kind == 'Vegetables' then return kind end
+end
+
+local function solid(food)
+    local kind = produce(food)
+    if kind and food:getHungerChange() < 0 and not food:isRotten() and not food:isSpice() then return kind end
 end
 
 local function worn(actor, root, bag)
@@ -72,10 +76,17 @@ end
 
 function Feed.selected(actor, animal, food, binding)
     local source = food:getContainer()
-    if not source or source == actor:getInventory() or not instanceof(food, 'Food') then return end
+    if source == actor:getInventory() or not instanceof(food, 'Food') then return end
     local holder, carried = held(actor)
+    if not holder or carried ~= animal then return end
+    if not source then
+        -- The open menu can outlive the selected food. Queuing a detached
+        -- item would fail vanilla validation and clear unrelated actions.
+        local gone = not food:getWorldItem() and produce(food) ~= nil and supported()
+        return nil, gone
+    end
     local bag = source:getContainingItem()
-    if not holder or carried ~= animal or not instanceof(bag, 'InventoryContainer') then return end
+    if not instanceof(bag, 'InventoryContainer') then return end
     local action = Feed:new(actor, holder:getID(), animal:getAnimalID(), bag:getID(), food:getID(), food:getFullType())
     if action.bag == bag and action.food == food and action.source == source then
         action.binding = binding

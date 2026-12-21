@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.220
+
+- If a fruit or vegetable is used up while the feeding menu is open, clicking that old option no longer adds an invalid action that can clear later commands.
+
 ### 0.2.219
 
 - In single-player with the queue editor off, feeding a carried animal from a worn bag now finishes before the next meal starts. A full animal skips the second meal without playing the feeding sound or holding up the next command.
