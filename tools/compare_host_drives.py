@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 import re
+from statistics import median
 
 from queue_checks.adapters import host_handoff, host_motion as motion, host_pacing
 
@@ -98,6 +99,41 @@ def capture(root):
     return Capture(identity, sectors, 'reported')
 
 
+def _step_medians(rows, sectors):
+    """Use ordered, non-overlapping games and sections already checked by the replay."""
+    samples = [[] for _ in sectors]
+    i = 0
+    for row in rows:
+        if row['channel'] != 'game' or row['phase'] != '2':
+            continue
+        a, b = int(row['start_ns']), int(row['end_ns'])
+        while i < len(sectors) and sectors[i]['end_ns'] <= a:
+            i += 1
+        if i == len(sectors):
+            break
+        if a < sectors[i]['start_ns'] or b > sectors[i]['end_ns']:
+            continue  # Never spread a boundary step's CPU time across sections.
+        before, after = int(row['cpu_start_ns']), int(row['cpu_end_ns'])
+        cpu = after - before if 0 <= before <= after else None
+        samples[i].append((b - a, cpu))
+
+    def ms(values):
+        return median(values) / 1e6 if values else None
+
+    result = []
+    for sector, steps in zip(sectors, samples):
+        known = [(wall, cpu) for wall, cpu in steps if cpu is not None]
+        result.append(dict(from_tiles=sector['from_tiles'], through_tiles=sector['through_tiles'],
+                           steady=sector['steady'], steps=len(steps), cpu_samples=len(known),
+                           wall_ms=ms([wall for wall, _ in steps]),
+                           cpu_ms=ms([cpu for _, cpu in known]),
+                           non_cpu_ms=ms([max(0, wall - cpu) for wall, cpu in known])))
+    return dict(sectors=result,
+                note='Medians of whole game steps only. CPU and non-CPU use steps with valid '
+                     'thread counters. Non-CPU is max(0, wall minus CPU) per step and can '
+                     'include waits or preemption. Medians do not add. No change to motion selection.')
+
+
 def diagnose(root):
     """Replay the actual intervals. A legacy top ten alone cannot recover the sustained peaks."""
     _, evidence = _verified(root)
@@ -124,6 +160,7 @@ def diagnose(root):
                 sustained=pacing['sustained'], sustained_coverage=pacing['sustained_coverage'],
                 slowest_sustained=windows, stage_costs=costs,
                 render_handoff=host_handoff.estimate(log, rows, spans, windows),
+                game_step_medians=_step_medians(rows, sectors),
                 note='Swap completion intervals only. Non-CPU minima use measured game-step overlaps. '
                      'Stage costs estimate game-thread CPU from the current CSV and adjacent frame '
                      'clocks. Gaps and missing counters widen the ranges. Clock resolution limits '
