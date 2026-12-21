@@ -2625,6 +2625,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.56
+
+- Restored automatic gear returns after burning a corpse in Host on Build 42.23. The server verifies a new fire at the selected body and the exact fuel and starter use. A spent match stays consumed.
+
 ### 0.2.55
 
 - Restored alarms for clocks and wristwatches when accelerated time skips their scheduled minute on Build 42.23. Repeated settings packets no longer restart or silence a ringing alarm.

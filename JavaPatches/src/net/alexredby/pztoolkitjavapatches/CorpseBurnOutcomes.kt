@@ -26,13 +26,13 @@ internal object CorpseBurnOutcomes {
 
     private val supported by lazy {
         ActionAcknowledgements.SUPPORTED && arrayOf(
-            "zombie/characters/IsoGameCharacter.class" to "1ccabc492ba130f51486bf38a8400334545852253bbac9c46fff71242ab672f6",
-            "zombie/iso/objects/IsoDeadBody.class" to "fb87341ddc3a07b1b61225444097d2e23ce8a3642f82664142016d4bd7950da6",
-            "zombie/iso/objects/IsoFireManager.class" to "d1aa27f2fd97ae4120d7bcc5be31e9e1009b2ae408cffdd1bce56f3b5c9afb72",
-            "zombie/iso/objects/IsoFire.class" to "3504dba3407795a91bd3f65938d9d4383d8577969df5a4ac60e6495523f32560",
-            "zombie/inventory/InventoryItem.class" to "b45d4438636509d992aaa7b7505ef8323cd898947efc27bf1f7e762951d6643d",
-            "zombie/inventory/types/DrainableComboItem.class" to "d5b4926058d77e6f889339ccffb4c8996fd1a93cdd49aec3786fd631b8ba51ea",
-            "zombie/entity/components/fluids/FluidContainer.class" to "d974c19ef337dda0c5de0b26c0910247c6ee62619056b64254224940a4b0c871",
+            "zombie/characters/IsoGameCharacter.class" to "5d10d108bb5980fe625a5e46e1618c8a662c503800ea887e47d17de0227d29d6",
+            "zombie/iso/objects/IsoDeadBody.class" to "3520f2b2bdb2471ba575b1616f0212adf5dfc12e25940c52dcda7a42a5c7f2c3",
+            "zombie/iso/objects/IsoFireManager.class" to "f72ff93a42e22a63b82f8473137381f11e91d7de7b7a5fdcfb9272999a4d91a0",
+            "zombie/iso/objects/IsoFire.class" to "11ae96d9f95a62c3fa077f0a17eadbd6910dd9921da7d0e884f4770a922d75ca",
+            "zombie/inventory/InventoryItem.class" to "c587bc6692e34bbdcd41fdd7b08fa392da84b685e66557602b007f0e41397de5",
+            "zombie/inventory/types/DrainableComboItem.class" to "7d4826b6f7c1a5c797ad5e45db7d3cc52a860ab52b58f37e0fce146c0755155d",
+            "zombie/entity/components/fluids/FluidContainer.class" to "8d733cd3646556fdaf7e01615498bc50882578cb75996d2afbc9667fa26c9280",
         ).all { (path, hash) -> BytecodeSupport.supports(path, hash) }
     }
     private val paid = WeakHashMap<NetTimedAction, String>()

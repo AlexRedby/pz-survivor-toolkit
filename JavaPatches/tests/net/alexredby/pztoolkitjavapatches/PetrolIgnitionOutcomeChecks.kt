@@ -40,12 +40,13 @@ internal object PetrolIgnitionOutcomeChecks {
         fun lua(code: String): Any? = LuaManager.thread.call(LuaCompiler.loadstring(code, "petrol-outcome-fixture", env), emptyArray<Any?>())
         val base = "local require=function()end;local ISBaseTimedAction={derive=function()return {}end};"
         for ((path, kind) in listOf("Camping/TimedActions/ISLightFromPetrol.lua" to "ISLightFromPetrol",
-            "TimedActions/ISBBQLightFromPetrol.lua" to "ISBBQLightFromPetrol")) {
+            "TimedActions/ISBBQLightFromPetrol.lua" to "ISBBQLightFromPetrol",
+            "TimedActions/ISBurnCorpseAction.lua" to CorpseBurnOutcomes.KIND)) {
             lua(base + Files.readString(Path.of("media/lua/shared/$path")))
             val cls = env.rawget(kind) as KahluaTable
             cls.rawset("__index", cls)
         }
-        env.rawset("ZomboidGlobals", LuaManager.platform.newTable().apply { rawset("LightFromPetrolAmount", 0.1) })
+        env.rawset("ZomboidGlobals", LuaManager.platform.newTable().apply { rawset("LightFromPetrolAmount", 0.1); rawset("BurnCorpsePetrolAmount", 0.1) })
         val previousInventory = player.inventory
         val inventory = ItemContainer().apply { parent = player }
         NativeFixtureAccess.set(player, "inventory", inventory)
@@ -176,6 +177,7 @@ internal object PetrolIgnitionOutcomeChecks {
                 camp.rawset("lightFire", lua("return function(self)self.isLit=true end"))
                 check(PetrolIgnitionOutcomes.enter(campSource) == null); done(campSource)
                 camp.rawset("lightFire", null)
+                CorpseBurnOutcomeChecks.run(player, can, square, ::done)
             } finally { ServerMap.instance = originalMap }
             println("PETROL_IGNITION_OUTCOME_CHECKS_PASS (stock fingerprints, exact debit/target/owner, campfire/BBQ/fireplace, stale cache, no-effect/failure/stop/reject, native stats)")
         } finally { NativeFixtureAccess.set(player, "inventory", previousInventory) }

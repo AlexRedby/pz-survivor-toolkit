@@ -38,6 +38,11 @@ local function settled(p)
  return snapshot
 end
 assert(T.ActionQueueLifecycle.registerObserver('corpse-burn-fixture',{
+ started=function(a)
+  if not s or not s.ids or a.character~=getPlayer()then return end
+  local item=(a.Type=='ISInventoryTransferAction'or a.Type=='ISEquipWeaponAction')and a.item
+  s.starts[#s.starts+1]={type=a.Type,item=item and item:getID()or false}
+ end,
  begin=function(a,b)
   if not s or a~=s.body then return false end
   if b=='complete'then
@@ -107,7 +112,7 @@ local function capturePlan(p)
  return true
 end
 function C.tick(p,case)
- if not s then s={case=case,phase='prepare',since=getTimestampMs(),boundaries={},transfers={},equips={},
+ if not s then s={case=case,phase='prepare',since=getTimestampMs(),boundaries={},starts={},transfers={},equips={},
   pickupProgress={},equipProgress={},restores={},returns={}}end
  assert(s.case==case and getTimestampMs()-s.since<180000,'corpse burn phase deadline '..s.phase)
  local spec=F.cases[case]
@@ -167,7 +172,12 @@ function C.tick(p,case)
   end
   if #queue.queue>0 or p:hasTimedActions()then s.quiet=nil;return end
   s.quiet=s.quiet or getTimestampMs();if getTimestampMs()-s.quiet<500 then return end
-  assert(s.progress and number(s.pickupProgress)==2 and number(s.equipProgress)==2,'corpse burn native preparation/body progress missing')
+  if not s.progress or number(s.pickupProgress)~=2 or number(s.equipProgress)~=2 then
+   raw('CORPSE_FAILED',{case=case,trial=1,starts=s.starts,plan=s.plan,after=F.snapshot(p,ids)or false,
+    pickups=number(s.pickupProgress),equips=number(s.equipProgress),body=s.progress==true,
+    tail=s.tailProgress==true,completion=s.completion or false,restores=number(s.restores),returns=number(s.returns)})
+   error('corpse burn native preparation/body progress missing')
+  end
   s.after=assert(F.snapshot(p,ids));assert(F.same(s.after,F.expected(ids,'after',s.after.fire,s.after.corpse)),'corpse burn final resources/grips/reader differ '..J.encode(s.after))
   send('Verify');phase('receipt');return
  end
