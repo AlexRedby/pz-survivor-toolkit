@@ -18,11 +18,10 @@ import sys
 
 try:
     from .mod_integrations import REVIEWED_INPUTS, source_path
+    from .queue_checks.game_version import DEFAULT_GAME_VERSION
 except ImportError:
     from mod_integrations import REVIEWED_INPUTS, source_path
-
-
-DEFAULT_GAME_VERSION = (42, 23)
+    from queue_checks.game_version import DEFAULT_GAME_VERSION
 
 
 def reader_lines(text):
@@ -198,7 +197,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--project', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--game', type=Path, help='Directory containing media/lua')
-    parser.add_argument('--game-version', type=parse_version, default=DEFAULT_GAME_VERSION, help='Build 42 layer selection (default: 42.23)')
+    parser.add_argument('--game-version', type=parse_version, default=DEFAULT_GAME_VERSION,
+                        help='Build 42 layer selection (default: %s)' % '.'.join(map(str, DEFAULT_GAME_VERSION)))
     parser.add_argument('--mod-source', action='append', type=parse_mod, default=[], help='MOD_ID=mod-root; repeat for external inputs')
     parser.add_argument('--feature', action='append', choices=sorted({spec.feature for spec in REVIEWED_INPUTS}), default=[])
     parser.add_argument('--input', action='append', default=[], help='Select MOD_ID:media/path from --list; repeat as needed')

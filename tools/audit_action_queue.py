@@ -11,10 +11,12 @@ from pathlib import Path
 import re
 
 try:
+    from .queue_checks.game_version import DEFAULT_GAME_VERSION, game_version
     from .queue_checks.mod_selection import (
         VERSION, local_mod_infos, matching_roots, metadata, mod_ids, mod_info, mod_layers,
     )
 except ImportError:
+    from queue_checks.game_version import DEFAULT_GAME_VERSION, game_version
     from queue_checks.mod_selection import (
         VERSION, local_mod_infos, matching_roots, metadata, mod_ids, mod_info, mod_layers,
     )
@@ -123,7 +125,12 @@ def declared_behavior(project):
     return names
 
 
-def audit(project=ROOT, native=None, workshop=None, ini=None, version=(42, 21)):
+def audit(project=ROOT, native=None, workshop=None, ini=None, version=None):
+    if version is None:
+        game = native.parent.parent if native and native.is_dir() else None
+        version = DEFAULT_GAME_VERSION
+        if game and (game / "projectzomboid.jar").is_file():
+            version = game_version(game)
     roots, mods = source_roots(project, native, workshop, ini, version)
     actions, presentations = census(roots), registry(project)
     values, behavior = translations(project, native), declared_behavior(project)
@@ -164,15 +171,19 @@ def main():
     parser.add_argument("--native-root", type=Path, help="installed game media/lua directory")
     parser.add_argument("--workshop-root", type=Path, help="Steam Workshop content/108600 directory")
     parser.add_argument("--selected-ini", type=Path, help="server INI selecting Mods and WorkshopItems")
-    parser.add_argument("--game-version", default="42.21", help="highest compatible version layer")
+    parser.add_argument("--game-version",
+                        help="override the detected engine for mod selection "
+                             "(source-only default: %s)" % ".".join(map(str, DEFAULT_GAME_VERSION)))
     parser.add_argument("--output", type=Path, help="write JSON catalog; default prints it")
     parser.add_argument("--require-native", action="store_true", help="treat missing native sources as an unfinished release gate")
     args = parser.parse_args()
-    if not VERSION.fullmatch(args.game_version):
-        parser.error("--game-version must be numeric, e.g. 42.21")
+    version = None
+    if args.game_version is not None:
+        if not VERSION.fullmatch(args.game_version):
+            parser.error("--game-version must be numeric, e.g. 42.23")
+        version = tuple(map(int, args.game_version.split(".")))
     try:
-        result = audit(args.project_root, args.native_root, args.workshop_root, args.selected_ini,
-                       tuple(map(int, args.game_version.split("."))))
+        result = audit(args.project_root, args.native_root, args.workshop_root, args.selected_ini, version)
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, str(error) + "\n")
     output = json.dumps(result, ensure_ascii=False, indent=2) + "\n"

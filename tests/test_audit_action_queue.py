@@ -3,9 +3,11 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from tests.support.game_version import write_game_jar
 from tools import audit_action_queue as audit
 
 
@@ -86,6 +88,35 @@ Widget = ISPanel:derive("Widget")
             self.assertEqual([path.name for path in layers], ["common", "42.21"])
             rows = audit.census([("mod", path / "media/lua") for path in layers])
             self.assertEqual([row["type"] for row in rows], ["42.21"])
+
+    def test_audit_uses_the_installed_layer_or_the_current_project_target(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(audit, 'registry', return_value={}):
+            root = Path(directory)
+            ini = root / 'selected.ini'
+            self.write(ini, 'Mods=LayerProbe\nWorkshopItems=123\n')
+            for layer in ('42.21', '42.22', '42.23', '42.24'):
+                mod = root / 'workshop/123/mods/probe' / layer
+                self.write(mod / 'mod.info', 'id=LayerProbe\n')
+                self.write(mod / 'media/lua/action.lua',
+                           'Probe = ISBaseTimedAction:derive("' + layer + '")')
+
+            def chosen(native=None, **options):
+                report = audit.audit(ROOT, native, root / 'workshop', ini, **options)
+                return [row['type'] for row in report['actions']]
+
+            self.assertEqual(chosen(), ['42.23'])
+            native = root / 'media/lua'
+            native.mkdir(parents=True)
+            self.assertEqual(chosen(native), ['42.23'])
+            jar = root / 'projectzomboid.jar'
+            self.write(jar, 'unreadable')
+            # An explicit version also works with a preserved, source-only tree.
+            self.assertEqual(chosen(native, version=(42, 21)), ['42.21'])
+            with self.assertRaisesRegex(ValueError, 'Cannot determine engine'):
+                chosen(native)
+            write_game_jar(root, minor=22)
+            self.assertEqual(chosen(native), ['42.22'])
+            self.assertEqual(chosen(native, version=(42, 23)), ['42.23'])
 
     def test_missing_game_is_explicit_skip(self):
         try:

@@ -4,6 +4,10 @@ import struct
 from zipfile import ZipFile, BadZipFile
 
 
+# Target for source-only development checks. Native runs still require the engine.
+DEFAULT_GAME_VERSION = (42, 23)
+
+
 class _Reader:
     def __init__(self, data):
         self.data, self.offset = data, 0
