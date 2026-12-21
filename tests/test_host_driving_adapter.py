@@ -434,6 +434,27 @@ class HostDrivingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'overlapping game frames'):
             host_pacing.summarize(rows + [rows[-1]])
 
+    def test_section_medians_use_whole_steps_and_paired_cpu_counters(self):
+        import compare_host_drives as matching
+
+        def step(a, b, cpu):
+            return dict(channel='game', phase='2', start_ns=a * 10**6, end_ns=b * 10**6,
+                        cpu_start_ns=0, cpu_end_ns=cpu * 10**6)
+
+        rows = [step(1, 11, 6), step(11, 31, 1), step(31, 41, 10), step(41, 71, 20),
+                step(71, 90, -1), step(90, 101, -1), step(101, 200, -1), step(201, 301, 80)]
+        sectors = [dict(start_ns=a * 10**6, end_ns=b * 10**6, steady=i == 1,
+                        from_tiles=i * 50, through_tiles=(i + 1) * 50)
+                   for i, (a, b) in enumerate([(11, 90), (90, 200), (200, 300)], 1)]
+        first, missing, empty = matching._step_medians(rows, sectors)['sectors']
+        self.assertEqual((first['steps'], first['cpu_samples']), (4, 3))
+        self.assertEqual((first['wall_ms'], first['cpu_ms'], first['non_cpu_ms']), (19.5, 10, 10))
+        self.assertEqual((missing['steps'], missing['wall_ms']), (2, 55))
+        self.assertIsNone(missing['cpu_ms'])
+        self.assertIsNone(missing['non_cpu_ms'])
+        self.assertEqual(empty['steps'], 0)
+        self.assertIsNone(empty['wall_ms'])
+
     def test_single_drive_replay_checks_route_and_stage_data_and_matches_report(self):
         import compare_host_drives as matching
         import json
@@ -451,6 +472,8 @@ class HostDrivingTests(unittest.TestCase):
         pacing = data['evidence']['timing']['client']['swap_pacing']
         replay = matching.diagnose(self.root)
         self.assertEqual(replay['render_handoff']['status'], 'unavailable')
+        self.assertEqual([s['from_tiles'] for s in replay['game_step_medians']['sectors']],
+                         [s['from_tiles'] for s in data['evidence']['motion']['sectors']])
         self.assertTrue(replay['slowest_sustained'])
         self.assertEqual([(x['start_ns'], x['end_ns']) for x in replay['stage_costs']],
                          [(x['start_ns'], x['end_ns']) for x in replay['slowest_sustained']])
