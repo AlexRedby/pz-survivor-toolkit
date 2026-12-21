@@ -343,7 +343,8 @@ require = function(module)
     if module == 'PZSurvivorToolkit/ActionQueueSettlement' then
         return PZSurvivorToolkit.ActionQueueSettlement or dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueSettlement.lua')
     end
-    if module == "PZSurvivorToolkit/WashBagSoap" or module == "PZSurvivorToolkit/ActionQueueMembership" or module == "PZSurvivorToolkit/ActionQueueNeatCraft" then
+    if module == "PZSurvivorToolkit/WashBagSoap" or module == "PZSurvivorToolkit/WashMenuSelection"
+        or module == "PZSurvivorToolkit/ActionQueueMembership" or module == "PZSurvivorToolkit/ActionQueueNeatCraft" then
         return assert(loadfile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. module .. ".lua"))()
     end
     if module == 'PZSurvivorToolkit/QuartermasterCraftContainers' then
@@ -762,11 +763,17 @@ do
   player.isEquipped=function(_,candidate)return candidate==worn end
   local soap=item(inventory,28600);soap.class='DrainableComboItem';soap.getCurrentUses=function(self)return self.uses end
   local available
-  local function issued(editor,label,stock,retry,change,spareBag)
+  local function issued(editor,label,stock,retry,change,spareBag,all)
    reset();enabled=editor;soap.uses=stock;available=true
    local selected=garment(28601)
    if spareBag then selected.class='InventoryContainer' end
-   local pickup=choose(WS.WMI_TestOriginalWashCallback,{n=6,sink,{}, {selected},nil,true,nil},nil,label)
+   local pickup
+   if all then
+    local data={washYourself=false,regularItems={selected,garment(28605)},cleanBandages=false}
+    pickup=choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{},data,true,nil},nil,label)
+   else
+    pickup=choose(WS.WMI_TestOriginalWashCallback,{n=6,sink,{}, {selected},nil,true,nil},nil,label)
+   end
    if editor and change then assert(definitions.inspect(pickup).knownInputs==false,'late soap choice omitted during pickup')end
    local observed
    inventory.getSoapList=function(_,_,atStart)
@@ -805,6 +812,10 @@ do
    assert(not wash.noSoap and wash.maxTime==150 and wash.soaps:get(0)==soap,'freshly reachable dose not selected')
    wash=issued(editor,group,1,false,function(action)assert(not action.noSoap)end,true)
    assert(not wash.noSoap and wash.maxTime==150,'spare bag in the clothing category lost its last dose')
+   wash=issued(editor,'ContextMenu_All',1,false,function(action)
+    assert(not action.noSoap and action.maxTime==150,'top-level All ignored the last dose')
+   end,false,true)
+   assert(not wash.noSoap and wash.soaps:get(0)==soap)
    wash=issued(editor,'ContextMenu_WashClothing',1)
    assert(wash.noSoap and wash.maxTime==750,'an individual choice became a bag batch')
   end

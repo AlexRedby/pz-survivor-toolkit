@@ -3,9 +3,8 @@ require 'TimedActions/ISReadABook'
 require 'ISUI/WMI_WashingSubmenus'
 local F=require 'QueueWashingFixture'
 local function bodyCase(name)return name=='body-full'or name=='body-water-limited'or name=='body-cancel'end
-local Body,Mixed
-local function bandageCase(name)return name=='bandage-all'or name=='bandage-reset-after-body'end
-local function mixedCase(name)return name=='mixed-all'or name=='mixed-reset-after-body'or bandageCase(name)end
+local Body,Mixed,Bandages,BandageSources
+local mixedCase=F.isMixed
 local JSON=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
 local T=PZSurvivorToolkit
@@ -15,7 +14,7 @@ local editorOption,editorOriginal
 local phase,step,since,idle='prepare',1,0,0
 local started,done=false,false
 local ids,state,authorityState,authority,previousAuthority,previousBag,run
-local methods={'new','start','perform','complete','stop','getDuration','isValid','onCompleteFunc','onCompleteArgs'}
+local methods={'new','begin','start','perform','complete','stop','getDuration','isValid','onCompleteFunc','onCompleteArgs'}
 local function case()return config.cases[step]end
 local function caseEditor()
  if not suiteEnabled then return false end
@@ -47,7 +46,9 @@ end)
 local function observeCleanTransfer(action)
  if not run or not run.bandage or action.Type~='ISInventoryTransferAction'or not action.item or action.character~=getPlayer()then return end
  local item=action.item;if item:getFullType()~=ids.bandage.afterType then return end
- for _,known in ipairs(ids.bandage.baselineClean)do if known.id==item:getID()then return end end
+ if not run.multipleBandages then
+  for _,known in ipairs(ids.bandage.baselineClean)do if known.id==item:getID()then return end end
+ end
  if not run.cleanTransfers[action]then run.cleanTransfers[action]=true;run.newBandageTransfers=run.newBandageTransfers+1 end
 end
 -- addAfter and deferred add can insert directly. A rejected add has no
@@ -83,21 +84,33 @@ local function remember(action)
  observeCleanTransfer(action)
  if not run or run.body or run.seen[action]then return end
  local item=action.item or action.Type=='WMI_WaitForInvUpdate'and action.wmiTransferAction and action.wmiTransferAction.item
- if not item or not run.allowed[item:getID()]then return end
+ if not item then return end
  if action.Type~='ISWashClothing'and action.Type~='ISInventoryTransferAction'and action.Type~='WMI_WaitForInvUpdate'then return end
+ local itemId=item:getID()
+ local foreignWash=run.multipleBandages and (action.Type=='ISWashClothing'or item:getFullType()=='Base.BandageDirty')
+ if not run.allowed[itemId]and not foreignWash then return end
+ local bandage=run.bandageInputs[itemId]
  local contract,id=T.ActionQueueDefinitions.inspect(action)
  local r={kind=action.Type,id=item:getID(),duration=action:getDuration(),progress=false,behavior=id,postReset=run.reset or run.resetting or false,
   sourceProof=contract~=nil,privateDeferrals=0,legacyBegin=0,legacyFinish=0,begin={perform=0,complete=0,stop=0},finish={perform=0,complete=0,stop=0}}
  if action.Type=='ISInventoryTransferAction'then
   r.pickup=action.destContainer==state.root;r.returned=action.srcContainer==state.root
   r.sourceType=action.srcContainer:getType();r.destinationType=action.destContainer:getType()
-  if ids.bandage and item:getID()==ids.bandage.id then r.reviewedBandagePickup=require('PZSurvivorToolkit/SourceProof').closure(action.start,'WMI_CleanBandagesContext.lua')and action.srcContainer==state.source and action.destContainer==state.root end
+  if run.mixedPartial then
+   r.endpointsMatch=action.srcContainer==state.source and action.destContainer==state.root
+    or action.srcContainer==state.root and action.destContainer==state.source
+  end
+  if bandage then r.reviewedBandagePickup=BandageSources.reviewedBandagePickup(action,state,bandage)end
  elseif action.Type=='ISWashClothing'then
   r.inputRoot=action.item:getContainer()==state.root and state.root:contains(action.item)
   r.bloodAmount=action.bloodAmount;r.dirtAmount=action.dirtAmount;r.noSoap=action.noSoap
-  if ids.bandage and item:getID()==ids.bandage.id then r.afterType=item:getItemAfterCleaning();r.favorite=item:isFavorite();r.waterOverride=action.wmiWaterOverride;r.returnContainerMatches=action.wmiReturnContainer==state.source end
+  if bandage then r.afterType=item:getItemAfterCleaning();r.favorite=item:isFavorite();r.waterOverride=action.wmiWaterOverride;r.returnContainerMatches=action.wmiReturnContainer==state.source end
  end
- if ids.bandage and not contract then r.reviewedNativeFallback,r.fallbackOrigins,r.fallbackFacts=require('QueueWashingBandage').reviewedFallback(action)end
+ if ids.bandage and not contract then
+  r.reviewedNativeFallback,r.fallbackOrigins,r.fallbackFacts=BandageSources.reviewedFallback(
+   action,state,run.garmentInputs[itemId],bandage,run.bagPickups[itemId])
+  if r.reviewedNativeFallback and r.fallbackFacts.bagPickup then run.bagPickups[itemId]=action end
+ end
  local saved={};for _,name in ipairs(methods)do saved[name]=action[name]end
  run.seen[action]={row=r,methods=saved};run.records[#run.records+1]=r
  if r.postReset then run.lateSourceActions=run.lateSourceActions+1 end
@@ -161,6 +174,11 @@ local function serviceSoapRemoval()
  end
 end
 local function observe()
+ if run.mixedPartial and #run.progression==0 then
+  Body.observe(run.bodyRun)
+  local body=run.bodyRun.records[1]
+  if body and body.progress then run.progression[1]={kind='body'} end
+ end
  for _,action in ipairs(queue().queue)do
   local previous=run.seen[action]
   if run.reset and previous and not previous.row.postReset and not previous.row.revivedAfterReset then
@@ -172,13 +190,20 @@ local function observe()
  for action,entry in pairs(run.seen)do
   if current==action and action:isStarted()and action:getJobDelta()>0 then
    local r=entry.row
-   if not r.progress and run.progression then
+   if not r.progress and (run.progression or run.multipleBandages)then
     if r.kind=='ISWashClothing'then
      r.noSoap=action.noSoap;r.duration=action:getDuration();r.durationModifier=action:adjustMaxTime(100)/100
      r.nativeMaxTime=action.maxTime;r.nativeTime=action.action:getTime()
-     run.progression[#run.progression+1]={id=r.id,kind='wash'}
+     if run.mixedPartial then
+      local soap=state.root:getItemById(ids.soap.id)
+      r.soapAtStart={present=soap~=nil,ownRoot=soap~=nil and soap==state.soap and soap:getContainer()==state.root,
+       id=soap and soap:getID(),uses=soap and soap:getCurrentUses()or 0}
+      r.inputRoot=action.item:getContainer()==state.root and state.root:contains(action.item)
+      r.sinkMatches=action.sink==state.sink
+     end
+     if run.progression then run.progression[#run.progression+1]={id=r.id,kind='wash'}end
      queueRemovalWait(action)
-    elseif r.kind=='ISInventoryTransferAction'then
+    elseif run.progression and r.kind=='ISInventoryTransferAction'then
      run.progression[#run.progression+1]={id=r.id,kind=r.pickup and 'pickup'or 'return'}
     end
    end
@@ -192,8 +217,14 @@ local function observe()
  if run.originalTail and current==run.originalTail and run.originalTail:isStarted()then run.originalTailStarted=true end
  local tail=run.freshTail or run.originalTail
  if tail and current==tail and tail:isStarted()and tail:getJobDelta()>0 then
+  local firstProgress=not run.tailProgress
   run.tailProgress=true
-  if not run.returnsBeforeRead and not F.isCancel(case())then
+  if run.multipleBandages and firstProgress then
+   local result,why=Bandages.multipleResult(getPlayer(),ids)
+   run.bandagesBeforeReader=result~=nil
+   run.bandageBoundaryError=why
+  end
+  if not run.returnsBeforeRead and not F.isCancel(case())and(not run.mixedPartial or firstProgress)then
    local returned=true
    for _,meta in ipairs(ids.garments)do if state.source:getItemById(meta.id)==nil then returned=false end end
    run.returnsBeforeRead=returned
@@ -263,13 +294,19 @@ local function dispatch(player)
   cartsPresent=carts~=nil,cartsReady=cartsReady,cartsReason=cartsReason,transferConstructor=transferConstructor}))
  assert(T.Settings.actionQueue()==enabled and T.ActionQueueCompat.isInstalled('WashFix'),'washing source/setting proof missing')
  assert(player:getClothingItem_Back()==state.bag,'washing bag is not genuinely worn')
- run={seen={},records={},allowed={},
+ run={seen={},records={},allowed={},bandageInputs={},garmentInputs={},bagPickups={},
   localDeferrals=0,lateSourceActions=0,tailProgress=false,returnsBeforeRead=false,
   originalTailStarted=false,reset=false}
  F.checkSources(case(),run)
- if F.isBatch(case())then run.progression={}end
- for _,meta in ipairs(ids.garments)do run.allowed[meta.id]=true end
- if ids.bandage then run.allowed[ids.bandage.id]=true end
+ run.mixedPartial=case()=='mixed-partial'
+ run.multipleBandages=case()=='bandage-multiple'
+ if F.isBatch(case())or run.mixedPartial then run.progression={}end
+ for _,meta in ipairs(ids.garments)do run.allowed[meta.id]=true;run.garmentInputs[meta.id]=meta end
+ if ids.bandage then
+  Bandages=Bandages or require 'QueueWashingBandageFixture'
+  BandageSources=BandageSources or require 'QueueWashingBandage'
+  for _,input in ipairs(Bandages.inputs(ids.bandage))do run.allowed[input.id]=true;run.bandageInputs[input.id]=input end
+ end
  if mixedCase(case())then
   run.mixed=true;run.bandage=ids.bandage~=nil;run.cleanTransfers={};run.newBandageTransfers=0;Body=Body or require 'QueueWashingBody';Mixed=Mixed or require 'QueueWashingMixed'
   assert(T.ActionQueueCompat.verifySources('WashFix'),'mixed selected mod source differs')
@@ -292,8 +329,15 @@ local function dispatch(player)
   choice=run.mixed and 'mixed-all'or F.noSoap(case())and 'bag-aggregate'or 'bag-individual'}
  if run.mixed then run.menu.washYourself=option.param3.washYourself;run.menu.cleanBandages=option.param3.cleanBandages end
  if run.bandage then
-  local dirty=WMI_Clean.getAllDirtyItems(player);assert(#dirty==1 and dirty[1]:getID()==ids.bandage.id and dirty[1]:getFullType()==ids.bandage.kind,'real All bandage collection differs')
-  run.menu.bandageInputIds={dirty[1]:getID()};run.menu.bandageWater=WMI_Clean.getWaterPerItem();assert(run.menu.bandageWater==ids.bandage.waterOverride,'authority/client bandage water config differs')
+  local dirty=WMI_Clean.getAllDirtyItems(player);local selectedIds={}
+  run.menu.bandageInputIds={}
+  assert(#dirty==#Bandages.inputs(ids.bandage),'real All bandage collection size differs')
+  for _,item in ipairs(dirty)do
+   local id=item:getID();local input=run.bandageInputs[id]
+   assert(input and not selectedIds[id] and item:getFullType()==input.kind and item:getContainer()==state.source,'real All bandage selection differs')
+   selectedIds[id]=true;run.menu.bandageInputIds[#run.menu.bandageInputIds+1]=id
+  end
+  run.menu.bandageWater=WMI_Clean.getWaterPerItem();assert(run.menu.bandageWater==ids.bandage.waterOverride,'authority/client bandage water config differs')
  end
  for _,item in ipairs(run.mixed and option.param3.regularItems or option.param3)do run.menu.inputIds[#run.menu.inputIds+1]=item:getID()end
  selected:setVisible(true);selected.mouseOver=index;selected:onMouseUp(0,0)
@@ -381,7 +425,8 @@ local function finish()
  row.progression=run.progression;row.removalObserved=run.removalObserved
  if run.mixed then row.bodyEvidence=Body.finish(run.bodyRun,authority,F);row.mixed=true end
  if run.bandage then row.bandageMode=true;row.newBandageTransfers=run.newBandageTransfers end
- row.actualResources=assert(F.verify({player=getPlayer(),root=state.root,sink=state.sink,case=case(),ids=ids}))
+ if run.multipleBandages then row.bandagesBeforeReader=run.bandagesBeforeReader;row.bandageBoundaryError=run.bandageBoundaryError end
+ row.actualResources=assert(F.verify({player=getPlayer(),root=state.root,sink=state.sink,soap=state.soap,case=case(),ids=ids}))
  for k,v in pairs(authority)do if k~='case'then row[k]=v end end
  emit(row)
  advance()

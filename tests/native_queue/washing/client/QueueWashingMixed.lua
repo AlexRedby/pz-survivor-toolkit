@@ -2,13 +2,19 @@ local B=require 'QueueWashingBodyFixture'
 local F=require 'QueueWashingFixture'
 local M={}
 function M.selectMenu(root,player,state,ids)
+ local partial=ids.case=='mixed-partial'
  local selected,index,option;local visited={};local wanted={};for _,meta in ipairs(ids.garments)do wanted[meta.id]=meta.kind end
  local function walk(menu,depth)
   if depth>8 or visited[menu]then return end;visited[menu]=true
   for i,value in ipairs(menu.options)do
-   local data=value.param3;local exact=value.target==player and value.param1==state.sink and value.param4==false and value.param5==root
+   local data=value.param3;local exact=value.target==player and value.param1==state.sink and value.param4==partial and value.param5==root
     and value.param6==nil and type(value.onSelect)=='function'and not value.notAvailable and not value.isDisabled
     and type(data)=='table'and not getmetatable(data)and data.washYourself==true and data.cleanBandages==(ids.bandage~=nil)
+   if exact and partial then
+    exact=value.name==getText('ContextMenu_All')
+    for argument=7,10 do if value['param'..argument]~=nil then exact=false end end
+   end
+   if exact and ids.case=='bandage-multiple'then exact=value.name==getText('ContextMenu_All')end
    if exact then
     local keys=0;for key in pairs(data)do if key~='washYourself'and key~='regularItems'and key~='cleanBandages'then exact=false end;keys=keys+1 end
     local items=data.regularItems;exact=exact and keys==3 and type(items)=='table'and not getmetatable(items)and #items==#ids.garments

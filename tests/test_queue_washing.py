@@ -128,6 +128,7 @@ def body_evidence(case='body-full', kind='sp', mode='toolkit'):
 def mixed_evidence(case='mixed-all', kind='sp', mode='toolkit'):
     selection,row,p,receipt=evidence(False,kind,mode)
     reset=case=='mixed-reset-after-body'
+    partial = case == washing.MIXED_PARTIAL
     _,body,bp,br=body_evidence('body-full',kind,mode)
     p.update(case=case,weather=bp['weather'],makeup=bp['makeup'],body=bp['body'],requiredWater=2,requiredSoap=1,expectedDuration=140)
     p['sink']['ownerToken']=case+':client1:1';p['allIds']=sorted(p['allIds']+[40])
@@ -147,9 +148,36 @@ def mixed_evidence(case='mixed-all', kind='sp', mode='toolkit'):
     receipt.update(case=case,weather=p['weather'],body=br['body'],makeup=br['makeup'],allIds=[v for v in p['allIds']if v!=40])
     receipt['soap']['uses']=19 if reset else 17
     receipt['sink'].update(amount=13 if reset else 3,fluidAmount=13 if reset else 3)
+    if partial:
+        p['soap']['uses'] = 2
+        row['menu'].update(noSoap=True, soapUses=2)
+        row['menu']['soapList']['items'] = [copy.deepcopy(p['soap'])]
+        body_record = body['records'][0]
+        body_record['soaps']['items'] = [copy.deepcopy(p['soap'])]
+        body_record.update(durationModifier=1, nativeMaxTime=140, nativeTime=140)
+        row['progression'].insert(0, dict(kind='body'))
+        for value in row['records']:
+            value.update(privateDeferrals=0, legacyBegin=0, legacyFinish=0)
+            if value['kind'] == 'ISInventoryTransferAction':
+                value['endpointsMatch'] = True
+            elif value['kind'] == 'ISWashClothing':
+                first = value['id'] == row['menu']['inputIds'][0]
+                duration = 187.5 if first else 800
+                value.update(noSoap=not first, duration=duration, durationModifier=1, nativeMaxTime=duration,
+                             nativeTime=int(duration), sinkMatches=True,
+                             soapAtStart=(dict(present=True, ownRoot=True, id=p['soap']['id'], uses=1) if first
+                                          else dict(present=False, ownRoot=False, uses=0)))
+        receipt['soap'].update(uses=0, rootCount=0, totalCount=0)
+        receipt['allIds'].remove(p['soap']['id'])
+        receipt['depletedUses'] = 0
     row.update({k:copy.deepcopy(v)for k,v in receipt.items()if k!='case'});row['actualResources']=copy.deepcopy(receipt)
+    if partial and kind == 'mp':
+        row['actualResources'].pop('depletedUses')
     selection['cases']=[case]
     return selection,row,p,receipt
+
+
+SINGLE_BANDAGE_CASES = ['bandage-all', 'bandage-reset-after-body']
 
 
 def bandage_evidence(case='bandage-all', kind='sp', mode='toolkit', legacy=True):
@@ -194,6 +222,42 @@ def bandage_evidence(case='bandage-all', kind='sp', mode='toolkit', legacy=True)
     return selection,row,p,r
 
 
+def multiple_bandage_evidence(kind='sp', enabled=True):
+    selection, row, prep, receipt = bandage_evidence(kind=kind, legacy=enabled)
+    case = washing.BANDAGE_MULTIPLE
+    selection['cases'] = [case]
+    if not enabled:
+        selection['options']['washing_editor_off_cases'] = [case]
+    row.update(editor=enabled, bandagesBeforeReader=True)
+    row['bodyEvidence']['records'][0]['sharedFinish'] = {
+        key: int(enabled) * value for key, value in row['bodyEvidence']['records'][0]['finish'].items()
+    }
+    prep['case'] = receipt['case'] = case
+    prep['sink']['ownerToken'] = case + ':client1:1'
+    receipt['sink']['source'] = prep['sink']
+    first = prep['bandage']
+    spec = {key: first.pop(key) for key in ('afterType', 'waterOverride', 'baselineClean')}
+    first['afterType'] = spec['afterType']
+    second = dict(first, id=51, favorite=False)
+    prep['bandage'] = dict(spec, inputs=[first, second], controlId=999)
+    prep['allIds'] = sorted([*prep['allIds'], second['id']])
+    receipt['bandage']['inputs'] = [receipt['bandage'].pop('input')]
+    receipt['bandage']['inputs'].append(dict(receipt['bandage']['inputs'][0], id=second['id']))
+    receipt['bandage']['created'].append(dict(receipt['bandage']['created'][0], id=61, favorite=False))
+    receipt['allIds'] = sorted([*receipt['allIds'], 61])
+    receipt['sink'].update(amount=0, fluidAmount=0, pureWater=False)
+    row['menu'].update(callback='verified WMI callback', bandageInputIds=[first['id'], second['id']])
+    pickup = next(value for value in row['records'] if value['id'] == first['id'] and value['pickup'])
+    wash = row['records'][-1]
+    wash.update(durationModifier=1, nativeMaxTime=100, nativeTime=100)
+    row['records'].extend([dict(copy.deepcopy(pickup), id=second['id']),
+                           dict(copy.deepcopy(wash), id=second['id'], favorite=False)])
+    row['localDeferrals'] = sum(value['privateDeferrals'] for value in row['records'])
+    row.update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
+    row['actualResources'] = copy.deepcopy(receipt)
+    return selection, row, prep, receipt
+
+
 class WashingTests(unittest.TestCase):
     def test_p4_free_wash_accepts_only_the_native_back_transfer(self):
         selection, row, prep, receipt = evidence()
@@ -223,15 +287,55 @@ class WashingTests(unittest.TestCase):
                 washing.validate(dict(selection, options=dict(mp_host=True, washing_without_p4=value)))
 
     def test_native_bandage_all_exact_new_id_and_reset_sp_host_on_off(self):
-        for case in washing.BANDAGE_CASES:
+        for case in SINGLE_BANDAGE_CASES:
             for kind in ('sp','mp'):
                 for mode in ('native','toolkit'):
                     for legacy in (False,True):
                         with self.subTest(case=case,kind=kind,mode=mode,legacy=legacy):
                             d=bandage_evidence(case,kind,mode,legacy);washing.validate(d[0]);self.assertEqual([],washing.check_case(*d))
 
+    def test_multiple_bandages_use_real_mixed_contract_with_both_editor_settings(self):
+        for kind in ('sp', 'mp'):
+            for enabled in (False, True):
+                with self.subTest(kind=kind, enabled=enabled):
+                    data = multiple_bandage_evidence(kind, enabled)
+                    washing.validate(data[0])
+                    self.assertEqual([], washing.check_case(*data))
+
+    def test_multiple_bandages_reject_unpaid_foreign_or_untracked_items(self):
+        for fault in ('old-id', 'clean-control', 'same-result', 'favorite', 'wrong-destination',
+                      'foreign-wash', 'shared-completion', 'new-timed-return', 'reader', 'water', 'soap'):
+            with self.subTest(fault=fault):
+                data = multiple_bandage_evidence()
+                _, row, _, receipt = data
+                bandages = receipt['bandage']
+                if fault == 'old-id':
+                    bandages['inputs'][1]['totalCount'] = 1
+                elif fault == 'clean-control':
+                    bandages['baselineClean'][0].update(rootCount=0, sourceCount=1)
+                elif fault == 'same-result':
+                    bandages['created'][1]['id'] = bandages['created'][0]['id']
+                elif fault == 'favorite':
+                    bandages['created'][1]['favorite'] = True
+                elif fault == 'wrong-destination':
+                    bandages['created'][1].update(rootCount=1, sourceCount=0)
+                elif fault == 'foreign-wash':
+                    row['records'][-1]['id'] = 998
+                elif fault == 'shared-completion':
+                    row['records'][-1]['behavior'] = washing.BEHAVIOR
+                elif fault == 'new-timed-return':
+                    row['newBandageTransfers'] = 1
+                elif fault == 'reader':
+                    row['bandagesBeforeReader'] = False
+                elif fault == 'water':
+                    receipt['sink']['amount'] = 4
+                elif fault == 'soap':
+                    receipt['soap']['uses'] -= 1
+                self.sync(data)
+                self.assertTrue(washing.check_case(*data))
+
     def test_bandage_oracle_rejects_wrong_output_duplicate_ghost_favorite_cost_and_legacy_claims(self):
-        for case in washing.BANDAGE_CASES:
+        for case in SINGLE_BANDAGE_CASES:
             for change in ('old-id','favorite','extra-clean','baseline','client','new-timed-return','wrong-menu','water-rule','water','soap',
                            'unknown-binding','missing-nil-proof','nonmatching-class','unapproved-constructor','legacy-deferral','duplicate-perform','missing-bandage-wash','reset-paid','output-id','output-root'):
                 with self.subTest(case=case,change=change):
@@ -266,7 +370,7 @@ class WashingTests(unittest.TestCase):
     def test_bandage_pair_keeps_real_authority_and_legacy_completion_evidence_in_one_log(self):
         for kind in ('sp','mp'):
             with self.subTest(kind=kind),tempfile.TemporaryDirectory()as tmp:
-                root=Path(tmp);cases=list(washing.BANDAGE_CASES);context=dict(suite='washing',kind=kind,mode='toolkit',actor='client1')
+                root=Path(tmp);cases=SINGLE_BANDAGE_CASES;context=dict(suite='washing',kind=kind,mode='toolkit',actor='client1')
                 rows=[dict(event='setup',cases=cases,expected=2,queueEnabled=True,nativeDurations=True)];raw=[]
                 for case in cases:
                     _,row,p,r=bandage_evidence(case,kind)
@@ -303,7 +407,7 @@ class WashingTests(unittest.TestCase):
                     elif change=='no-reader':row['tailProgress']=False
                     elif change=='menu':row['menu']['cleanBandages']=True
                     elif change=='duplicate':row['menu']['inputIds'][1]=100
-                    elif change=='dirty-clothes':r['garments'][0]['blood']=7.5 if case=='mixed-all'else 0;self.sync(d)
+                    elif change=='dirty-clothes':r['garments'][0]['blood']=0 if case=='mixed-reset-after-body'else 7.5;self.sync(d)
                     elif change=='late-source':row['lateSourceActions']=1
                     elif change=='client':row['actualResources']['soap']['uses']+=1
                     elif change=='extra-output':r['allIds'].append(9999);self.sync(d)
@@ -313,6 +417,52 @@ class WashingTests(unittest.TestCase):
                     elif change=='same-generation':row['resetProof']['afterGeneration']=1
                     else:row['records'].append(dict(kind='ISWashClothing',id=100,progress=True))
                     self.assertTrue(washing.check_case(*d))
+
+    def test_mixed_partial_honors_the_editor_off_override_in_sp_and_host(self):
+        for kind in ('sp', 'mp'):
+            with self.subTest(kind=kind):
+                data = mixed_evidence(washing.MIXED_PARTIAL, kind, 'native')
+                selection, row, _, _ = data
+                selection['mode'] = 'toolkit'
+                selection['options']['washing_editor_off_cases'] = [washing.MIXED_PARTIAL]
+                washing.validate(selection)
+                self.assertEqual([], washing.check_case(*data))
+                row['editor'] = True
+                self.assertTrue(washing.check_case(*data))
+
+    def test_mixed_partial_rejects_wrong_live_mode_timers_depletion_and_endpoints(self):
+        corruptions = {
+            'menu budget flag': lambda row, prep, receipt: row['menu'].update(noSoap=False),
+            'menu seed': lambda row, prep, receipt: prep['soap'].update(uses=3),
+            'body Java timer': lambda row, prep, receipt: row['bodyEvidence']['records'][0].update(nativeTime=1),
+            'first starts dry': lambda row, prep, receipt: row['records'][1].update(noSoap=True),
+            'first gets another bar': lambda row, prep, receipt: row['records'][1]['soapAtStart'].update(id=999),
+            'body did not spend its dose': lambda row, prep, receipt: row['records'][1]['soapAtStart'].update(uses=2),
+            'last uses soap': lambda row, prep, receipt: row['records'][4].update(noSoap=False),
+            'last still sees bar': lambda row, prep, receipt: row['records'][4]['soapAtStart'].update(present=True),
+            'only Lua duration corrected': lambda row, prep, receipt: row['records'][4].update(nativeTime=187, nativeMaxTime=187.5),
+            'first Java timer unchanged': lambda row, prep, receipt: row['records'][1].update(nativeTime=800, nativeMaxTime=800),
+            'returns to other bag': lambda row, prep, receipt: row['records'][2].update(endpointsMatch=False),
+            'last return did not run': lambda row, prep, receipt: row['records'][5].update(progress=False),
+            'reader starts before returns': lambda row, prep, receipt: row.update(returnsBeforeRead=False),
+            'private completion': lambda row, prep, receipt: row['records'][4].update(privateDeferrals=1),
+            'foreign sink': lambda row, prep, receipt: row['records'][4].update(sinkMatches=False),
+            'body did not run first': lambda row, prep, receipt: row['progression'].append(row['progression'].pop(0)),
+            'fake removal': lambda row, prep, receipt: receipt.update(soapRemoval={'id': prep['soap']['id']}),
+            'missing zero-use proof': lambda row, prep, receipt: receipt.pop('depletedUses'),
+            'depletion never reached zero': lambda row, prep, receipt: receipt.update(depletedUses=1),
+            'empty bar kept': lambda row, prep, receipt: receipt['soap'].update(rootCount=1, totalCount=1),
+            'missing soap ID conservation': lambda row, prep, receipt: receipt['allIds'].append(prep['soap']['id']),
+            'wrong water': lambda row, prep, receipt: receipt['sink'].update(amount=8, fluidAmount=8),
+        }
+        for kind in ('sp', 'mp'):
+            for mode in ('native', 'toolkit'):
+                for name, corrupt in corruptions.items():
+                    with self.subTest(kind=kind, mode=mode, corruption=name):
+                        data = mixed_evidence(washing.MIXED_PARTIAL, kind, mode)
+                        corrupt(*data[1:])
+                        self.sync(data)
+                        self.assertTrue(washing.check_case(*data))
 
     @unittest.skipUnless(shutil.which('luajit'),'LuaJIT is required for actual mixed selector')
     def test_actual_mixed_menu_rejects_changed_body_bandages_foreign_ids_and_args(self):
@@ -337,8 +487,19 @@ data.cleanBandages=true;assert(not M.selectMenu(root,player,state,ids));data.cle
 data.washYourself=false;assert(not M.selectMenu(root,player,state,ids));data.washYourself=true
 data.extra=true;assert(not M.selectMenu(root,player,state,ids));data.extra=nil
 data.regularItems={first,first};assert(not M.selectMenu(root,player,state,ids));data.regularItems={first,second}
+ids.case='mixed-partial'
+function getText(key)assert(key=='ContextMenu_All');return 'All'end
+option.name='All'
+assert(not M.selectMenu(root,player,state,ids),'partial scenario accepted a full-budget menu')
+option.param4=true
+assert(M.selectMenu(root,player,state,ids)==root)
+option.name='Other';assert(not M.selectMenu(root,player,state,ids));option.name='All'
+option.param10=true;assert(not M.selectMenu(root,player,state,ids));option.param10=nil
+ids.case=nil;option.param4=false
 ids.bandage={id=50};data.cleanBandages=true;assert(M.selectMenu(root,player,state,ids)==root)
 data.cleanBandages=false;assert(not M.selectMenu(root,player,state,ids));data.cleanBandages=true
+ids.case='bandage-multiple';assert(M.selectMenu(root,player,state,ids)==root)
+option.name='Other';assert(not M.selectMenu(root,player,state,ids));option.name='All'
 first.getItemAfterCleaning=function()return 'Base.Bandage'end;assert(not M.selectMenu(root,player,state,ids))
 '''
         result=subprocess.run([shutil.which('luajit'),'-',str(ROOT/'tests/native_queue/washing/client/QueueWashingMixed.lua')],input=script,text=True,capture_output=True)
@@ -394,11 +555,11 @@ first.getItemAfterCleaning=function()return 'Base.Bandage'end;assert(not M.selec
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp);cases = list(washing.BODY_CASES)
                 context=dict(suite='washing',kind=kind,mode='toolkit',actor='client1')
-                rows=[dict(event='setup',cases=cases,expected=3,queueEnabled=True,nativeDurations=True)];raw=[]
+                rows=[dict(event='setup',cases=cases,expected=len(cases),queueEnabled=True,nativeDurations=True)];raw=[]
                 for case in cases:
                     _,row,prep,receipt=body_evidence(case,kind)
                     rows.append(dict(row,event='case',id=case));raw += [('PREPARED',prep),('VERIFIED',receipt)]
-                rows.append(dict(event='complete',cases=cases,expected=3,performed=3,failed=0,skipped=0))
+                rows.append(dict(event='complete',cases=cases,expected=len(cases),performed=len(cases),failed=0,skipped=0))
                 text='\n'.join('[QUEUE_CHECK] '+json.dumps(dict(v,**context))for v in rows)+'\n[WASHING_TEST] COMPLETE\n'
                 authority='\n'.join('[WASHING_TEST] '+k+' '+json.dumps(v)for k,v in raw)
                 actor=root/'client1-launch.log';actor.write_text(text+('\n'+authority if kind=='sp'else''))
@@ -622,16 +783,16 @@ assert(B.resolve(player,meta,F));assert(#logged==5,'repeated ready diagnostics')
         result=subprocess.run([shutil.which('luajit'),'-',str(ROOT/'tests/native_queue/washing/shared/QueueWashingBodyFixture.lua')],input=script,text=True,capture_output=True)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
-    def test_flat_then_two_mixed_cases_share_one_sp_host_log(self):
+    def test_flat_then_mixed_cases_share_one_sp_host_log(self):
         for kind in ('sp','mp'):
             with self.subTest(kind=kind),tempfile.TemporaryDirectory()as tmp:
                 root=Path(tmp);cases=['borrowed-single-soap',*washing.MIXED_CASES]
                 context=dict(suite='washing',kind=kind,mode='toolkit',actor='client1')
-                rows=[dict(event='setup',cases=cases,expected=3,queueEnabled=True,nativeDurations=True)];raw=[]
+                rows=[dict(event='setup',cases=cases,expected=len(cases),queueEnabled=True,nativeDurations=True)];raw=[]
                 for case in cases:
                     _,row,p,r=mixed_evidence(case,kind)if case in washing.MIXED_CASES else evidence(False,kind,single=True)
                     rows.append(dict(row,event='case',id=case));raw.extend([('PREPARED',p),('VERIFIED',r)])
-                rows.append(dict(event='complete',cases=cases,expected=3,performed=3,failed=0,skipped=0))
+                rows.append(dict(event='complete',cases=cases,expected=len(cases),performed=len(cases),failed=0,skipped=0))
                 text='\n'.join('[QUEUE_CHECK] '+json.dumps(dict(v,**context))for v in rows)+'\n[WASHING_TEST] COMPLETE\n'
                 authority='\n'.join('[WASHING_TEST] '+k+' '+json.dumps(v)for k,v in raw)
                 (root/'client1-launch.log').write_text(text+('\n'+authority if kind=='sp'else''))
@@ -652,15 +813,41 @@ assert(B.resolve(player,meta,F));assert(#logged==5,'repeated ready diagnostics')
     @unittest.skipUnless(shutil.which('luajit'),'LuaJIT is required for actual bandage source guard')
     def test_actual_bandage_fallback_guard_requires_known_exact_bindings_and_water_rule_api(self):
         script=r'''
-local files={};local function fn(file)local f=function()end;files[f]=file;return f end
+local files,prototypes={},{}
+local function fn(file,hash,slots)
+ local f=function()end;files[f]=file;prototypes[f]={hash=hash,slots=slots or {}};return f
+end
 getFilenameOfClosure=function(f)return files[f]end
-package.loaded['PZSurvivorToolkit/SourceProof']={closure=function(f,name)return files[f]==name end}
+package.loaded['PZSurvivorToolkit/SourceProof']={closure=function(f,name)return files[f]==name end,own=rawget}
+local function capture(f,proof)
+ local p=prototypes[f]
+ if not p or p.hash~=proof.fingerprint then return false end
+ for _,rule in ipairs(proof.captures)do
+  local value=p.slots[rule.slot]
+  if rule.test=='closure'then
+   if not capture(value,rule.recipe)then return false end
+  elseif rule.test=='identity'then
+   if value~=rule.value then return false end
+  elseif rule.test=='field'then
+   if not value or value[rule.key]~=rule.predicate.value then return false end
+  else error('unexpected predicate')end
+ end
+ return true
+end
+toolkitLuaCaptureFactsMatch=capture
+toolkitLuaCaptureFactsApiMatches=function(f)return f==capture end
 local complete=fn('WashWaterRule.lua');local trusted=true
 package.loaded['PZSurvivorToolkit/WashWaterRule']={matchesComplete=function(f)return trusted and f==complete end}
 PZSurvivorToolkit={ActionQueueCarts={status=function()return true end},ActionQueueCompat={verifySources=function()return true end}}
 local M=assert(loadfile(arg[1]))()
+local state={player={},root={},source={},sink={}}
+local function item(input,container)
+ return{getID=function()return input.id end,getFullType=function()return input.kind end,getContainer=function()return container end}
+end
+ISBaseTimedAction={begin=fn('ISBaseTimedAction.lua')}
 ISWashClothing={new=fn('WMI_PatchWashClothing.lua'),start=fn('ISWashClothing.lua'),perform=fn('ISWashClothing.lua'),complete=complete,
- stop=fn('ISWashClothing.lua'),isValid=fn('WMI_PatchWashClothing.lua'),getDuration=fn('ISWashClothing.lua')};ISWashClothing.__index=ISWashClothing
+ stop=fn('ISWashClothing.lua'),isValid=fn('WMI_PatchWashClothing.lua'),getDuration=fn('ISWashClothing.lua'),begin=ISBaseTimedAction.begin}
+ISWashClothing.__index=ISWashClothing
 local wash=setmetatable({Type='ISWashClothing'},ISWashClothing)
 assert(M.reviewedFallback(wash));trusted=false;assert(not M.reviewedFallback(wash),'filename alone admitted unverified water cleanup');trusted=true
 wash.perform=fn('ISWashClothing.lua');assert(not M.reviewedFallback(wash),'foreign instance lifecycle accepted');wash.perform=nil
@@ -668,15 +855,62 @@ wash.onCompleteFunc=fn('unknown.lua');assert(not M.reviewedFallback(wash));wash.
 ISInventoryTransferAction={new=fn('CartTransferInterceptor.lua'),start=fn('ISInventoryTransferAction.lua'),perform=fn('VisualUpdateQueue.lua'),
  stop=fn('ISInventoryTransferAction.lua'),isValid=fn('ISInventoryTransferAction.lua'),getDuration=fn('ISBaseTimedAction.lua')};ISInventoryTransferAction.__index=ISInventoryTransferAction
 local approved=ISInventoryTransferAction.new;PZSurvivorToolkit.ActionQueueCarts.isTransferConstructor=function(f)return f==approved end
-local transfer=setmetatable({Type='ISInventoryTransferAction',item={getFullType=function()return'Base.BandageDirty'end},wmiFullType='Base.BandageDirty',
- start=fn('WMI_CleanBandagesContext.lua'),onCompleteFunc=fn('WMI_CleanBandagesContext.lua')},ISInventoryTransferAction)
-local accepted,origins,facts=M.reviewedFallback(transfer);assert(accepted and facts.classCompleteNil and facts.instanceCompleteNil and facts.approvedConstructor)
-ISInventoryTransferAction.complete=fn('ISBaseTimedAction.lua');assert(not M.reviewedFallback(transfer),'invented non-native complete accepted');ISInventoryTransferAction.complete=nil
-approved=fn('TransferRestrictions.lua');ISInventoryTransferAction.new=approved;ISInventoryTransferAction.isValid=fn('Nested.lua');assert(M.reviewedFallback(transfer),'known Restrictions/Nested bindings rejected')
-ISInventoryTransferAction.new=fn('TransferRestrictions.lua');assert(not M.reviewedFallback(transfer),'unapproved same-source constructor accepted');ISInventoryTransferAction.new=approved
-transfer.wmiFullType='Base.Bandage';assert(not M.reviewedFallback(transfer));transfer.wmiFullType='Base.BandageDirty'
-local owner=ISInventoryTransferAction;ISInventoryTransferAction=nil;assert(not M.reviewedFallback(transfer),'missing class accepted');ISInventoryTransferAction=owner
-PZSurvivorToolkit.ActionQueueCarts.status=function()return false end;assert(not M.reviewedFallback(transfer),'changed late Carts bindings accepted')
+
+local bandage={id=40,kind='Base.BandageDirty'};local source='WMI_CleanBandagesContext.lua'
+local legacy=fn(source,'4998790dcde1d54047eb6cba76683c61eb1e06054e8008e20f4691e719691ddb')
+local bound=fn(source,'cc1b5f7b58d2ee03a4e22aa1fdda92359f5880c9984857d6ecad895ef6fa4dbf')
+local legacyStart=fn(source,'61db46dd94df4e8b263960179cd3d511e2564b8443558e4678b568a1185477e9',{[1]=ISInventoryTransferAction.start})
+local transfer=setmetatable({Type='ISInventoryTransferAction',item=item(bandage,state.source),wmiFullType=bandage.kind,
+ character=state.player,srcContainer=state.source,destContainer=state.root,start=legacyStart,onCompleteFunc=legacy},ISInventoryTransferAction)
+transfer.onCompleteArgs={transfer,state.source,true}
+local function fallback()return M.reviewedFallback(transfer,state,nil,bandage)end
+local accepted,origins,facts=fallback();assert(accepted and facts.classCompleteNil and facts.instanceCompleteNil and facts.approvedConstructor)
+ISInventoryTransferAction.complete=fn('ISBaseTimedAction.lua');assert(not fallback(),'invented non-native complete accepted');ISInventoryTransferAction.complete=nil
+approved=fn('TransferRestrictions.lua');ISInventoryTransferAction.new=approved;ISInventoryTransferAction.isValid=fn('Nested.lua');assert(fallback(),'known Restrictions/Nested bindings rejected')
+ISInventoryTransferAction.new=fn('TransferRestrictions.lua');assert(not fallback(),'unapproved same-source constructor accepted');ISInventoryTransferAction.new=approved
+transfer.wmiFullType='Base.Bandage';assert(not fallback());transfer.wmiFullType=bandage.kind
+transfer.onCompleteFunc=fn(source);assert(not fallback(),'different WMI closure accepted')
+transfer.wmiSelectedId=bandage.id;transfer.start=nil;transfer.onCompleteFunc=bound
+assert(fallback() and M.reviewedBandagePickup(transfer,state,bandage),'exact-ID WMI pickup rejected')
+transfer.wmiSelectedId=bandage.id+1;assert(not fallback(),'different WMI input ID accepted');transfer.wmiSelectedId=bandage.id
+transfer.start=legacyStart;assert(not fallback(),'legacy WMI start accepted with exact ID');transfer.start=nil
+transfer.start=ISInventoryTransferAction.start;assert(not fallback(),'instance start accepted with exact ID');transfer.start=nil
+transfer.onCompleteFunc=legacy;assert(not fallback(),'legacy callback accepted with exact ID');transfer.onCompleteFunc=bound
+transfer.onCompleteArgs[2]=state.root;assert(not fallback(),'foreign original container accepted');transfer.onCompleteArgs[2]=state.source
+local owner=ISInventoryTransferAction;ISInventoryTransferAction=nil;assert(not fallback(),'missing class accepted');ISInventoryTransferAction=owner
+
+local garment={id=100,kind='Base.Tshirt_DefaultTEXTURE_TINT'};local compat='ActionQueueCompat.lua'
+local pickup=setmetatable({Type='ISInventoryTransferAction',character=state.player,item=item(garment,state.source),
+ srcContainer=state.source,destContainer=state.root,wmiOriginalContainer=state.source,wmiExpectedFullType=garment.kind,
+ wmiWillTransform=false,wmiRequireAdjSink=true,allowMissingItems=false,wmiBeforeInvIds={}},owner)
+pickup.onCompleteArgs={pickup}
+local bag={transfer=pickup,root=state.root,character=state.player,sink=state.sink}
+local scope=fn(compat,'4fdd62c1518863e9c74b578a4c5b7338079663ae3fb769c8135fe9917a0bb023')
+local nested=fn('WMI_WashingSubmenus.lua','796c7adad4d9f2dd1c626cba10bbe9b2f84656bad7befc8eb2641811755beb0e')
+local original=fn('WMI_WashingSubmenus.lua','b256d8c1d900bace91de585c1b497b42166d2a0c12bc8d03f973d65b80373bdb',{[0]=nested})
+local wrapper=fn(compat,'10473f7a811d0062340701f46f04d4694e5e48b8794381d9b456fcf5c9fda4c7',{[0]=scope,[1]=bag,[2]=original})
+pickup.onCompleteFunc=wrapper
+local function bagFallback()return M.reviewedFallback(pickup,state,garment)end
+local ok,_,bagFacts=bagFallback();assert(ok and bagFacts.bagPickup,'real-structure native pickup wrapper rejected')
+bag.transfer=transfer;assert(not bagFallback(),'same pickup wrapper for another transfer accepted');bag.transfer=pickup
+bag.root={};assert(not bagFallback(),'unrelated root accepted');bag.root=state.root
+pickup.onCompleteFunc=fn(compat);assert(not bagFallback(),'unrelated Toolkit callback accepted');pickup.onCompleteFunc=wrapper
+pickup.wmiSelectedId=garment.id;pickup.wmiBeforeInvIds=nil
+assert(not bagFallback(),'unpatched clothing callback accepted with exact ID')
+prototypes[nested].hash='98b485795056012028a9e317188286d00334ebac20230d9ee6b3cc86e064fff2'
+assert(bagFallback(),'exact-ID clothing callback rejected')
+wash.character=state.player;wash.item=item(garment,state.root);wash.sink=state.sink
+local begin=fn(compat,'9f437ef863d5043df029a13f700f9daa4904a56514d819373b5d76f462e4e09c',
+ {[1]=wash,[3]=ISWashClothing,[9]=bag})
+wash.begin=begin
+local function washFallback(prior)return M.reviewedFallback(wash,state,garment,nil,prior)end
+local washed,_,washFacts=washFallback(pickup);assert(washed and washFacts.bagWash,'real-structure native wash begin rejected')
+assert(not washFallback(transfer),'different previously verified pickup accepted')
+bag.sink={};assert(not washFallback(pickup),'other sink captured in begin');bag.sink=state.sink
+wash.begin=fn(compat);assert(not washFallback(pickup),'foreign Toolkit begin accepted');wash.begin=begin
+toolkitLuaCaptureFactsMatch=function()return true end
+assert(not washFallback(pickup),'rebound capture helper accepted');toolkitLuaCaptureFactsMatch=capture
+PZSurvivorToolkit.ActionQueueCarts.status=function()return false end;assert(not fallback(),'changed late Carts bindings accepted')
 '''
         result=subprocess.run([shutil.which('luajit'),'-',str(ROOT/'tests/native_queue/washing/client/QueueWashingBandage.lua')],input=script,text=True,capture_output=True)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
@@ -712,6 +946,21 @@ for _,full in ipairs({false,true})do
  if full then item(source,21,'Base.Bandage');assert(not pcall(M.cleanup,state),'ambiguous new output accepted')end
 end
 local state=fixture(false);state.verifiedReceipt=nil;assert(not pcall(M.cleanup,state),'unverified bandage cleanup accepted')
+local multiple,first,root,source=fixture(true)
+multiple.case='bandage-multiple'
+local second=item(source,21,'Base.Bandage');second.favorite=false
+local control=item(root,30,'Base.Bandage');control.favorite=false
+multiple.ids.allIds={1,10,11,30}
+multiple.ids.bandage={afterType='Base.Bandage',inputs={{id=10},{id=11}},
+ baselineClean={{id=30,kind='Base.Bandage',favorite=false,blood=0,rootCount=1,sourceCount=0,totalCount=1}}}
+local result=assert(M.multipleResult(multiple.player,multiple.ids))
+assert(result.created[1].id==first.id and result.created[2].id==second.id)
+multiple.verifiedReceipt={bandage=result}
+assert(#M.cleanupMultiple(multiple)==2)
+second.favorite=true;assert(not M.multipleResult(multiple.player,multiple.ids));second.favorite=false
+control.container=source;assert(not M.multipleResult(multiple.player,multiple.ids));control.container=root
+second.id=22;assert(not pcall(M.cleanupMultiple,multiple),'changed clean ID passed cleanup');second.id=21
+item(root,11,'Base.BandageDirty');assert(not M.multipleResult(multiple.player,multiple.ids))
 '''
         result=subprocess.run([shutil.which('luajit'),'-',str(ROOT/'tests/native_queue/washing/shared/QueueWashingBandageFixture.lua')],input=script,text=True,capture_output=True)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)

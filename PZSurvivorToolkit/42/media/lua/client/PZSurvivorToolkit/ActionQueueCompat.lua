@@ -13,6 +13,7 @@ local WashWaterRule = require "PZSurvivorToolkit/WashWaterRule"
 local washWaterMatches = WashWaterRule and WashWaterRule.matchesComplete
 local washWaterComplete
 local BagSoap = require "PZSurvivorToolkit/WashBagSoap"
+local WashSelection = require "PZSurvivorToolkit/WashMenuSelection"
 local Compat = {}
 Toolkit.ActionQueueCompat = Compat
 local records = {}
@@ -519,87 +520,6 @@ local function matches(action, record)
     return sourceMatches(action, record)
 end
 
--- Source-sealed compound preparation is independent of completion/edit capabilities.
--- Only ordinary clothing commands migrate completion; other All branches stay legacy.
-local washClothingCapability, washBatchCapability = {}, {}
-local function clothingMenuSelection(args)
-    if args.n == 6 and args[4] == nil and type(args[5]) == "boolean" then
-        return args[3]
-    end
-    local data = args[3]
-    if args.n ~= 5 or type(args[4]) ~= "boolean" or type(data) ~= "table" or getmetatable(data)
-        or type(data.washYourself) ~= "boolean" or type(data.cleanBandages) ~= "boolean" then return end
-    for key in pairs(data) do
-        if key ~= "washYourself" and key ~= "regularItems" and key ~= "cleanBandages" then return end
-    end
-    if type(data.regularItems) ~= "table" or not data.cleanBandages and #data.regularItems + (data.washYourself and 1 or 0) < 2 then return end
-    return data.regularItems, data
-end
-local function clothingMenuOrigin(callback, character, sink, args, label)
-    if not Proof.closure(callback, "WMI_WashingSubmenus.lua") or not instanceof(character, "IsoGameCharacter")
-        or not instanceof(sink, "IsoObject") or args[1] ~= sink then return end
-    local selected, aggregate = clothingMenuSelection(args)
-    if type(selected) ~= "table" or getmetatable(selected) then return end
-    local bagGroup = not aggregate and BagSoap.group(label, selected)
-    local count, inputs, ordinary = 0, {}, not aggregate or not aggregate.cleanBandages
-    for key, item in pairs(selected) do
-        if type(key) ~= "number" or key < 1 or key % 1 ~= 0 or key > #selected
-            or not instanceof(item, "InventoryItem") or not item.getItemAfterCleaning then return end
-        local after = item:getItemAfterCleaning()
-        local clothing = instanceof(item, "Clothing") and (after == nil or after == "")
-        if not aggregate and not clothing and not bagGroup then return end
-        if not clothing then ordinary = false end
-        local id, fullType, container = item:getID(), item:getFullType(), item:getContainer()
-        if inputs[id] or not container then return end
-        inputs[id] = {item = item, fullType = fullType, source = container, position = key, afterType = after}
-        count = count + 1
-    end
-    if count == 0 or count ~= #selected then return end
-    -- No regular items means every native approach keeps prior work; do not declare replacement.
-    return {capability = ordinary and washClothingCapability or washBatchCapability, character = character, sink = sink,
-        root = character:getInventory(), inputs = inputs, arguments = args, selected = selected,
-        bagGroup = bagGroup, aggregate = aggregate, washYourself = aggregate and aggregate.washYourself,
-        cleanBandages = aggregate and aggregate.cleanBandages, transfers = {}}
-end
-local function clothingMenuMatches(origin, args, preparationOnly)
-    if not origin or args.n < origin.arguments.n + 1 or args.n > 11 or args[1] ~= origin.character
-        or origin.character:getInventory() ~= origin.root then return false end
-    for i = 1, origin.arguments.n do if args[i + 1] ~= origin.arguments[i] then return false end end
-    -- Native ISContextMenu invokes all ten parameter slots, including trailing nils.
-    for i = origin.arguments.n + 2, args.n do if args[i] ~= nil then return false end end
-    local selected, aggregate = clothingMenuSelection(origin.arguments)
-    if selected ~= origin.selected or aggregate ~= origin.aggregate or getmetatable(selected)
-        or aggregate and (aggregate.washYourself ~= origin.washYourself or aggregate.cleanBandages ~= origin.cleanBandages) then return false end
-    local count = 0
-    for key, item in pairs(selected) do
-        if type(key) ~= "number" or key < 1 or key % 1 ~= 0 or key > #selected
-            or not instanceof(item, "InventoryItem") or not item.getItemAfterCleaning then return false end
-        local expected, after = origin.inputs[item:getID()], item:getItemAfterCleaning()
-        if not expected or expected.item ~= item or expected.position ~= key or expected.fullType ~= item:getFullType()
-            or not preparationOnly and (expected.source ~= item:getContainer() or after ~= expected.afterType) then return false end
-        count = count + 1
-    end
-    local expected = 0; for _ in pairs(origin.inputs) do expected = expected + 1 end
-    return count == expected
-end
-local function clothingSourceAction(origin, action, class)
-    if not origin or origin.capability ~= washClothingCapability or action.character ~= origin.character
-        or action.character:getInventory() ~= origin.root then return false end
-    if class.Type == "WMI_WaitForInvUpdate" then return origin.transfers[action.wmiTransferAction] == true end
-    if class ~= ISInventoryTransferAction and class ~= ISWashClothing then return false end
-    local item = action.item
-    if not instanceof(item, "Clothing") or not item.getItemAfterCleaning then return false end
-    local expected, after = origin.inputs[item:getID()], item:getItemAfterCleaning()
-    if not expected or item:getFullType() ~= expected.fullType or after ~= nil and after ~= "" then return false end
-    if class == ISWashClothing then
-        return action.sink == origin.sink and action.wmiReturnContainer == nil and action.wmiWaterOverride == nil
-    end
-    local pickup = action.srcContainer == expected.source and action.destContainer == origin.root
-    local returning = action.srcContainer == origin.root and action.destContainer == expected.source
-    if not pickup and not returning then return false end
-    return true
-end
-
 -- WMI creates a wash after pickup. Refresh this instance again at begin,
 -- before Java takes its duration and serializes noSoap for the server.
 local function watchBagWash(pickup, action, class)
@@ -646,7 +566,7 @@ local function adopt(action, nativeContext)
     if Operations.isCommand and Operations.isCommand(action) then return end
     local class = getmetatable(action)
     local baseline = classes[context.id] and classes[context.id][class]
-    local clothing = baseline and context.id == "WashFix" and clothingSourceAction(context.washOrigin, action, class)
+    local clothing = baseline and context.id == "WashFix" and WashSelection.clothingAction(context.washOrigin, action, class)
     if not baseline or action.onStartFunc or action.onCancelFunc or action.retriggerLastAction
         or action.onFailFunc or action.additionalTest then return end
     local trusted = sourceClassUnchanged(context.id, class, baseline, clothing)
@@ -795,13 +715,15 @@ scoped = function(context, callback, ...)
         ISContextMenu.addOption = function(menu, label, target, callback, ...)
             if callback then
                 local original, sink = callback, select(1, ...)
-                local origin = clothingMenuOrigin(original, target, sink, pack(...), label)
+                local origin = WashSelection.capture(original, target, sink, pack(...), label)
                 callback = function(...)
                     return Operations.run(function(...)
                         local context = {id = "WashFix", target = instanceof(sink, "IsoObject") and sink or nil}
-                        if ownerUnchanged("WashFix") and clothingMenuMatches(origin, pack(...), true) then
-                            if clothingMenuMatches(origin, pack(...)) then
-                                if origin.capability == washClothingCapability then context.washOrigin = origin end
+                        local prepare, exact
+                        if origin and ownerUnchanged("WashFix") then prepare, exact = WashSelection.match(origin, pack(...)) end
+                        if prepare then
+                            if exact then
+                                if WashSelection.clothing(origin) then context.washOrigin = origin end
                                 if origin.bagGroup then context.bagGroup = origin end
                             end
                             local approach = Toolkit.ActionQueueApproach
@@ -1402,8 +1324,7 @@ local behaviorTypes = {"WMI_WaitForInvUpdate", "PJCK_SequenceWaitAction"}
 for _, name in ipairs(names) do behaviorTypes[#behaviorTypes + 1] = name end
 local function washClothing(action)
     local record = records[action]
-    return record and record.id == "WashFix" and record.washOrigin
-        and record.washOrigin.capability == washClothingCapability
+    return record and record.id == "WashFix" and WashSelection.clothing(record.washOrigin)
 end
 local function matchesWashClothing(action) return washClothing(action) and matches(action) end
 local function matchesSelectedChain(action)

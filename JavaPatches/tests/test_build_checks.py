@@ -348,6 +348,7 @@ class BuildChecks(unittest.TestCase):
                     'net.alexredby.pztoolkitjavapatches.WashWaterRuleChecks',
                     'net.alexredby.pztoolkitjavapatches.QueueOwnershipChecks',
                     'net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks',
+                    'net.alexredby.pztoolkitjavapatches.WashFixSourceChecks',
                     'net.alexredby.pztoolkitjavapatches.QueueHandEventFactsChecks',
                     'net.alexredby.pztoolkitjavapatches.HandEventRecipeSourceChecks'}
         grouped = [name for name in build.CHECKS if name not in workshop]

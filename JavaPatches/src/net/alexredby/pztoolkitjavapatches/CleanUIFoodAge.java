@@ -45,7 +45,7 @@ public final class CleanUIFoodAge {
     public static final boolean SUPPORTED = CompilerLoadScope.SUPPORTED;
     static final CompilerLoadScope LOADING = new CompilerLoadScope(MAX_SOURCE_CHARS, null,
         (source, text) -> transformSource(source.target(), text),
-        "[PZToolkitJavaPatches] CleanUI food-age compiler input corrected");
+        source -> "[PZToolkitJavaPatches] CleanUI food-age compiler input corrected");
 
     private CleanUIFoodAge() { }
 

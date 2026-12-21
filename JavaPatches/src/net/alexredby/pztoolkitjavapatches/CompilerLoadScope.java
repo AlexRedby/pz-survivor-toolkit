@@ -4,6 +4,7 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.nio.file.Path;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /** Match one compiler input to its owning native RunLua call and preserve the reader on a miss. */
@@ -30,10 +31,10 @@ public final class CompilerLoadScope {
     private final int maxSourceChars;
     private final Predicate<Source> revalidate;
     private final BiFunction<Source, String, String> transform;
-    private final String correctionMessage;
+    private final Function<Source, String> correctionMessage;
 
     CompilerLoadScope(int maxSourceChars, Predicate<Source> revalidate,
-                      BiFunction<Source, String, String> transform, String correctionMessage) {
+                      BiFunction<Source, String, String> transform, Function<Source, String> correctionMessage) {
         this.maxSourceChars = maxSourceChars;
         this.revalidate = revalidate;
         this.transform = transform;
@@ -70,7 +71,7 @@ public final class CompilerLoadScope {
         if (original == null) return captured.getReader();
         String transformed = transform.apply(source, original);
         if (transformed == original) return captured.getReader();
-        System.out.println(correctionMessage);
+        System.out.println(correctionMessage.apply(source));
         return new StringReader(transformed);
     }
 }

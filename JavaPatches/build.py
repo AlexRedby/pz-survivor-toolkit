@@ -203,6 +203,7 @@ CHECKS['net.alexredby.pztoolkitjavapatches.NeatPlacementSourceChecks'] = 'NEAT_P
 CHECKS['net.alexredby.pztoolkitjavapatches.DryTowelReceiptChecks'] = 'DRY_TOWEL_RECEIPT_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.GroundSackSourceChecks'] = 'GROUND_SACK_SOURCE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks'] = 'VEHICLE_SALVAGE_SANDBOX_CHECKS_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.WashFixSourceChecks'] = 'WASHFIX_SOURCE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueLeafTransferFactsChecks'] = 'QUEUE_LEAF_TRANSFER_FACTS_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueNativeHandStateChecks'] = 'QUEUE_NATIVE_HAND_STATE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueSpatialFactsChecks'] = 'QUEUE_SPATIAL_FACTS_CHECKS_PASS'
@@ -243,6 +244,7 @@ CHECKS['net.alexredby.pztoolkitjavapatches.BarricadedDoorPathChecks'] = 'BARRICA
 EXPLICIT_ONLY_CHECKS = {'net.alexredby.pztoolkitjavapatches.AnimalMeatDelegateChecks',
                         'net.alexredby.pztoolkitjavapatches.DamnLibraryBatteryRecipeChecks',
                         'net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks',
+                        'net.alexredby.pztoolkitjavapatches.WashFixSourceChecks',
                         'net.alexredby.pztoolkitjavapatches.WashWaterRuleChecks',
                         'net.alexredby.pztoolkitjavapatches.QueueOwnershipChecks',
                         'net.alexredby.pztoolkitjavapatches.QueueHandEventFactsChecks',
@@ -520,7 +522,7 @@ def check_sources(names):
 MOD_INFO = {
     'name': 'Toolkit Java Patches (Experimental)',
     'id': 'PZToolkitJavaPatches',
-    'version': '0.2.59',
+    'version': '0.2.60',
     'author': 'AlexRedby',
     'versionMin': '42.23',
     'versionMax': '42.23',

@@ -44,7 +44,15 @@ function M.observe(run)
   remember(run,action)
  end
  local current=queue(run).current
- for action,entry in pairs(run.seen)do if current==action and action:isStarted()and action:getJobDelta()>0 then entry.row.progress=true end end
+ for action,entry in pairs(run.seen)do
+  if current==action and action:isStarted()and action:getJobDelta()>0 and not entry.row.progress then
+   entry.row.progress=true
+   if run.ids.case=='mixed-partial'then
+    entry.row.durationModifier=action:adjustMaxTime(100)/100
+    entry.row.nativeMaxTime=action.maxTime;entry.row.nativeTime=action.action:getTime()
+   end
+  end
+ end
  if run.originalTail and current==run.originalTail and run.originalTail:isStarted()then run.originalTailStarted=true end
  local tail=run.freshTail or run.originalTail
  if tail and current==tail and tail:isStarted()and tail:getJobDelta()>0 then run.tailProgress=true end

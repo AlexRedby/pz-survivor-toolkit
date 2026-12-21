@@ -337,7 +337,7 @@ public final class CleanUIFoodAgeChecks {
                 CompilerLoadScope.Scope active = scope();
                 require(active != null && active.source != null, "woven RunLua did not verify selected mod input");
                 require(active.claimed, "woven Reader compiler advice did not claim the input");
-                CompilerLoadScope.Scope salvage = VehicleSalvageSandbox.LOADING.current();
+                CompilerLoadScope.Scope salvage = WorkshopLuaSources.LOADING.current();
                 require(salvage != null && salvage.source == null, "CleanUI load inherited salvage ownership");
                 require(Double.valueOf(19).equals(LuaManager.RunLua("media/lua/client/inner.lua", false)), "nested RunLua failed");
                 require(scope() == active, "nested load did not restore its parent scope");

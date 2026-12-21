@@ -1,8 +1,8 @@
 require 'TimedActions/ISWashClothing'
 local JSON=require 'QueueHealthEvents'
-local function bandageCase(case)return case=='bandage-all'or case=='bandage-reset-after-body'end
+local function bandageCase(case)return case=='bandage-all'or case=='bandage-reset-after-body'or case=='bandage-multiple'end
 local function bandageFixture()return require 'QueueWashingBandageFixture'end
-local function mixedCase(case)return case=='mixed-all'or case=='mixed-reset-after-body'or bandageCase(case)end
+local function mixedCase(case)return case=='mixed-all'or case=='mixed-partial'or case=='mixed-reset-after-body'or bandageCase(case)end
 local function bodyCase(case)return case=='body-full'or case=='body-water-limited'or case=='body-cancel'end
 local function bodyFixture()return require 'QueueWashingBodyFixture'end
 local F={bagType='Base.Bag_ALICEpack_Army',sinkSprite='location_business_office_generic_01_49',sinkEntity='Base.WaterDispenser'}
@@ -122,9 +122,14 @@ local function cleanup(s)
   assert(receipt.soap.id==soapId and count(s.root,soapId)==receipt.soap.totalCount,'previous soap identity or count changed')
   if receipt.soap.rootCount==1 then rootIds[#rootIds+1]=soapId end
  end
- local bandageId,bandageKind;if bandageCase(s.case)then bandageId,bandageKind=bandageFixture().cleanup(s)end
  local allowed={};for _,meta in ipairs(s.ids.garments)do allowed[meta.id]=meta.kind end
- if bandageId then allowed[bandageId]=bandageKind end
+ local bandageId
+ if s.case=='bandage-multiple'then
+  for _,item in ipairs(bandageFixture().cleanupMultiple(s))do allowed[item.id]=item.kind end
+  rootIds[#rootIds+1]=s.ids.bandage.controlId
+ elseif bandageCase(s.case)then
+  local kind;bandageId,kind=bandageFixture().cleanup(s);allowed[bandageId]=kind
+ end
  for _,item in ipairs(all(bag:getItemContainer()))do
   assert(allowed[item:getID()]==item:getFullType(),'foreign contents in previous washing bag')
  end
@@ -148,12 +153,13 @@ local function cleanup(s)
 end
 function F.prepare(player,case,previous)
  if bodyCase(case)then if previous then cleanup(previous)end;return bodyFixture().prepare(player,case,F)end
- assert(F.isBatch(case)or case=='borrowed-single-soap'or F.isCancel(case),'unknown washing case')
+ local mixedPartial=case=='mixed-partial'
+ assert(F.isBatch(case)or mixedPartial or case=='borrowed-single-soap'or F.isCancel(case),'unknown washing case')
  if previous then cleanup(previous)end
  local root=player:getInventory();local s={player=player,root=root,case=case}
  s.sink,s.sinkSpec=sink(player,case)
  local bag=assert(root:AddItem(F.bagType));local source=bag:getItemContainer();local garments={}
- for _,kind in ipairs(F.isBatch(case)and {'Base.Tshirt_DefaultTEXTURE_TINT','Base.Shirt_FormalWhite'}or {'Base.Tshirt_DefaultTEXTURE_TINT'})do
+ for _,kind in ipairs((F.isBatch(case)or mixedPartial)and {'Base.Tshirt_DefaultTEXTURE_TINT','Base.Shirt_FormalWhite'}or {'Base.Tshirt_DefaultTEXTURE_TINT'})do
   local item=assert(source:AddItem(kind));assert(instanceof(item,'Clothing'))
   local parts=assert(BloodClothingType.getCoveredParts(item:getBloodClothingType()));assert(parts:size()>0)
   for j=0,parts:size()-1 do item:setBlood(parts:get(j),j==0 and .15 or 0);item:setDirt(parts:get(j),j==0 and .10 or 0)end
@@ -167,9 +173,10 @@ function F.prepare(player,case,previous)
  if case=='borrowed-batch-empty'then soapSeed={uses=0}
  else
   soap=assert(root:AddItem('Base.Soap2'))
-  if case=='borrowed-batch-partial'then
-   soap:setCurrentUses(1)
-   assert(soap:getCurrentUses()==1 and soap:isDisappearOnUse() and not soap:isKeepOnDeplete(),'Soap2 depletion rules changed')
+  if case=='borrowed-batch-partial'or mixedPartial then
+   local uses=mixedPartial and 2 or 1
+   soap:setCurrentUses(uses)
+   assert(soap:getCurrentUses()==uses and soap:isDisappearOnUse() and not soap:isKeepOnDeplete(),'Soap2 depletion rules changed')
   else assert(soap:getCurrentUses()>#garments,'fixture lacks soap uses')end
   soapSeed={id=soap:getID(),kind=soap:getFullType(),uses=soap:getCurrentUses()}
  end
@@ -239,14 +246,15 @@ function F.verify(s)
  if bodyCase(s.case)then return bodyFixture().verify(s,F)end
  local ids,root=s.ids,s.root;local bag=root:getItemById(ids.bagId);local soap=ids.soap.id and root:getItemById(ids.soap.id)
  local book=root:getItemById(ids.book)
- local absent=s.case=='borrowed-batch-empty'or s.case=='borrowed-batch-lost'or s.case=='borrowed-batch-partial'
+ local depleted=s.case=='borrowed-batch-partial'or s.case=='mixed-partial'
+ local absent=s.case=='borrowed-batch-empty'or s.case=='borrowed-batch-lost'or depleted
  if not bag or bag:getContainer()~=root or not book or book:getContainer()~=root or F.resolveSink(ids.sink)~=s.sink
   or absent and soap or not absent and (not soap or soap:getContainer()~=root) then return nil,'washing owned root resources differ'end
- if s.case=='borrowed-batch-partial'and s.soap and s.soap:getCurrentUses()~=0 then return nil,'Soap2 disappeared without native depletion'end
+ if depleted and not isClient()and(not s.soap or s.soap:getCurrentUses()~=0)then return nil,'Soap2 disappeared without native depletion'end
  local r={case=s.case,actorId=s.player:getOnlineID(),bagId=bag:getID(),bagType=bag:getFullType(),bagRootCount=count(root,bag:getID()),
   soap={id=ids.soap.id,kind=soap and soap:getFullType()or ids.soap.kind,uses=soap and soap:getCurrentUses()or 0,
    rootCount=soap and 1 or 0,totalCount=ids.soap.id and count(root,ids.soap.id)or 0},
-  soapRemoval=s.soapRemoval,depletedUses=s.case=='borrowed-batch-partial'and s.soap and s.soap:getCurrentUses()or nil,
+  soapRemoval=s.soapRemoval,depletedUses=depleted and not isClient()and s.soap and s.soap:getCurrentUses()or nil,
   sink={source=ids.sink,amount=s.sink:getFluidAmount(),fluidAmount=s.sink:getFluidContainer():getAmount(),pureWater=s.sink:getFluidContainer():isPureFluid(Fluid.Water),
    moved=s.sink:isMovedThumpable(),usesExternalWaterSource=s.sink:getUsesExternalWaterSource(),canBeWaterPiped=s.sink:getModData().canBeWaterPiped,inputLocked=s.sink:getFluidContainer():isInputLocked()},
   garments={},bookId=book:getID(),tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),allIds=itemIds(root)}
@@ -275,14 +283,20 @@ function F.prepare(player,case,previous)
   return s
  end
  if previous then cleanup(previous)end
- local s=basePrepare(player,bandageCase(case)and 'borrowed-single-soap'or 'borrowed-batch');local clothing=s.ids
- if bandageCase(case)then clothing.bandage=bandageFixture().seed(s)end
+ local seedCase=bandageCase(case)and 'borrowed-single-soap'or case=='mixed-partial'and case or 'borrowed-batch'
+ local s=basePrepare(player,seedCase);local clothing=s.ids
+ if bandageCase(case)then clothing.bandage=bandageFixture().seed(s,case)end
  local token=case..':'..player:getUsername()..':'..getTimestampMs();s.sink:getModData().QueueWashingOwner=token;clothing.sink.ownerToken=token
  local body=bodyFixture().prepare(player,'body-full',F,s)
  s.ids=body.ids;s.case=case;s.ids.case=case;s.ids.bagId=clothing.bagId;s.ids.bagType=clothing.bagType;s.ids.garments=clothing.garments;s.ids.bandage=clothing.bandage
  local water,soap=s.ids.requiredWater,s.ids.requiredSoap;for _,item in ipairs(s.ids.garments)do water=water+item.requiredWater;soap=soap+item.requiredSoap end
- if s.ids.bandage then water=water+s.ids.bandage.waterOverride end
- assert(s.sink:getFluidAmount()>=water and s.ids.soap.uses>=soap,'mixed native aggregate resource budget insufficient')
+ if s.ids.bandage then water=water+#bandageFixture().inputs(s.ids.bandage)*s.ids.bandage.waterOverride end
+ assert(s.sink:getFluidAmount()>=water,'mixed native water budget insufficient')
+ if case=='mixed-partial'then
+  assert(soap==3 and s.ids.soap.uses==2,'mixed partial must pay for the body and exactly one garment')
+ else
+  assert(s.ids.soap.uses>=soap,'mixed native soap budget insufficient')
+ end
  F.checkSources(case,s.ids)
  return s
 end
@@ -296,7 +310,11 @@ function F.verify(s)
  local clothing,reason=baseVerify(s);if not clothing then return nil,reason end
  local body,problem=bodyFixture().verify(s,F);if not body then return nil,problem end
  for k,v in pairs(body)do clothing[k]=v end
- if s.ids.bandage then clothing.bandage=bandageFixture().snapshot(s.player,s.ids)end
+ if s.case=='bandage-multiple'then
+  local bandage,why=bandageFixture().multipleResult(s.player,s.ids)
+  if not bandage then return nil,why end
+  clothing.bandage=bandage
+ elseif s.ids.bandage then clothing.bandage=bandageFixture().snapshot(s.player,s.ids)end
  s.verifiedReceipt=clothing;return clothing
 end
 return F

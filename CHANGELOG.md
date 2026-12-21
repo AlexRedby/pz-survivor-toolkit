@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.214
+
+- WashFix’s top-level Wash All now uses the remaining soap for clothing and spare bags from worn bags, even when there isn’t enough for the entire batch. Later items use the longer wash once the soap runs out.
+
 ### 0.2.213
 
 - With WashFix, finishing a wash no longer spends soap that left the character’s reach while washing clothing or a bag. The running timer stays the same.
@@ -2645,6 +2649,11 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.60
+
+- WashFix now washes the item selected in a worn bag even if an identical item enters the main inventory first. This also applies to dirty bandages.
+- Updated the exact Toolkit 0.2.214 source check for the WashFix menu refactor.
 
 ### 0.2.59
 

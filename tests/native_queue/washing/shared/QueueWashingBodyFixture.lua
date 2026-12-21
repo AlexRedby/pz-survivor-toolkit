@@ -140,11 +140,14 @@ function B.resolve(player,meta,F)
 end
 function B.verify(s,F)
  local root,meta=s.root,s.ids;local soap=root:getItemById(meta.soap.id);local book=root:getItemById(meta.book);local makeup=root:getItemById(meta.makeup.id)
- if not soap or soap:getContainer()~=root or not book or book:getContainer()~=root or F.resolveSink(meta.sink)~=s.sink then return nil,'body resources absent'end
+ local depleted=s.case=='mixed-partial'
+ if depleted and soap or not depleted and(not soap or soap:getContainer()~=root)
+  or not book or book:getContainer()~=root or F.resolveSink(meta.sink)~=s.sink then return nil,'body resources differ'end
  if book:getAlreadyReadPages()~=book:getNumberOfPages()then return nil,'body independent reader incomplete'end
  assert(B.isDry(),'body weather changed after preparation')
  local fluid=s.sink:getFluidContainer();local r={weather=B.weather(),case=s.case,actorId=s.player:getOnlineID(),body=B.snapshot(s.player),bookId=book:getID(),tailRead=true,allIds=ids(root),
-  soap={id=soap:getID(),kind=soap:getFullType(),uses=soap:getCurrentUses(),rootCount=soap:getContainer()==root and 1 or 0,totalCount=count(root,soap:getID())},
+  soap={id=meta.soap.id,kind=soap and soap:getFullType()or meta.soap.kind,uses=soap and soap:getCurrentUses()or 0,
+   rootCount=soap and 1 or 0,totalCount=count(root,meta.soap.id)},
   makeup={id=meta.makeup.id,kind=meta.makeup.kind,slot=meta.makeup.slot,rootCount=makeup and makeup:getContainer()==root and 1 or 0,totalCount=count(root,meta.makeup.id),worn=B.makeupIdentity(s.player,meta)},
   sink={source=meta.sink,amount=s.sink:getFluidAmount(),fluidAmount=fluid:getAmount(),pureWater=fluid:isPureFluid(Fluid.Water),moved=s.sink:isMovedThumpable(),
    usesExternalWaterSource=s.sink:getUsesExternalWaterSource(),canBeWaterPiped=s.sink:getModData().canBeWaterPiped,inputLocked=fluid:isInputLocked()}}
