@@ -28,7 +28,8 @@ public final class FridgeSweepTrial {
         && (TRIAL == null || ARM.equals(System.getProperty("pz.optimizerTrial.arm")));
     private static final String MARKER = "[FridgeTrial] verified arm=";
     private static final CompilerLoadScope LOAD = new CompilerLoadScope(128 * 1024, null,
-        (source, text) -> transform(text, ARM), MARKER + "Optimized sha256=" + SKIP);
+        (source, text) -> transform(text, ARM),
+        source -> MARKER + "Optimized sha256=" + SKIP);
 
     private FridgeSweepTrial() {}
 
