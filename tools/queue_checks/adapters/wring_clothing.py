@@ -76,7 +76,7 @@ def validate(selection):
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     return [*sorted(path for path in (root / 'wring-clothing').rglob('*') if path.suffix in ('.lua', '.java')), *sorted((root / 'startup').rglob('*.lua')),
-            root / 'health/shared/QueueHealthEvents.lua', root / 'support/QueueEnergyPlacement.lua',
+            root / 'health/shared/QueueHealthEvents.lua', root / 'support/QueueEnergyPlacement.lua', root / 'support/QueueCaseStages.lua',
             *verifier_sources(project, selection)]
 
 
@@ -145,8 +145,10 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         for side, name in [('client', 'ZZStartup.lua'), ('server', 'ZZStartupServer.lua')]:
             shutil.copy2(root / 'startup' / side / name, lua / side / name)
         shutil.copy2(root / 'health/shared/QueueHealthEvents.lua', lua / 'shared')
+        shutil.copy2(root / 'support/QueueCaseStages.lua', lua / 'shared')
     runtime.setdefault('fixture', {}).update(server_ready='[STARTUP_TEST] SERVER_READY',
-        failure_markers=['[QUEUE_TEST] FAIL wring-clothing'], native_wring_audit=audit, sandbox={'Zombies': 6})
+        failure_markers=['[QUEUE_TEST] FAIL wring-clothing'], native_wring_audit=audit, sandbox={'Zombies': 6},
+        case_stages={'version': 1})
 
 
 def _raw(text, marker):
@@ -159,6 +161,7 @@ def complete(selection, role, text):
 
 def verifier_sources(project, selection):
     return [Path(__file__).with_name('wring_clothing_verifier.py'),
+            Path(__file__).with_name('wring_clothing_cleanup.py'),
             Path(__file__).with_name('wring_clothing_session.py'), Path(__file__).parents[1] / 'placement.py',
             *[Path(project) / 'tests' / name for name in ('test_queue_wring_clothing.py',
                 'test_queue_wring_fixture_diagnostics.py', 'test_queue_wring_verifier_diagnostics.py',
@@ -166,7 +169,8 @@ def verifier_sources(project, selection):
                 'test_queue_wring_source_fixture.py', 'test_queue_wring_unavailable.py',
                 'test_queue_wring_intent_fixture.py', 'test_queue_wring_intent.py',
                 'test_action_queue_own_selector.py', 'test_queue_wring_cancel.py',
-                'test_queue_wring_active_fixture.py', 'test_queue_wring_partial.py')]]
+                'test_queue_wring_active_fixture.py', 'test_queue_wring_partial.py',
+                'test_queue_wring_cleanup.py', 'test_queue_wring_cleanup_lua.py')]]
 
 
 def _counts(case, name, final):

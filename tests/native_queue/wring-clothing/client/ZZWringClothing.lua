@@ -11,12 +11,15 @@ local Witness=require 'QueueWringWitnessDiagnostics'
 local JSON=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
 local native=config.mode=='native'
+local Cleanup=require 'QueueWringCleanup'
+local runToken=assert(require('QueuePreflightConfig').token)
+local stages=require('QueueCaseStages').new('wring-clothing','client1')
 profile.settledBodies={}
 profile.editorAtLoad=PZSurvivorToolkit.Settings.actionQueue()
 local callbacks={};for _,name in ipairs({'isValid','update','start','stopSound','stop','perform','complete','getDuration','new'})do callbacks[name]=ISWringClothing[name]end
 local phase,index='prepare',1
 local started,ready,done=false,false,false
-local state,authority,previous,ids,receipt,placement,placementState,proof,quiet
+local state,authority,ids,receipt,placement,placementState,proof,quiet
 local wearSetup,wearReceipt,wearIndex
 local unequipCallbacks={}
 local wearCallbacks={}
@@ -112,24 +115,45 @@ local function diagnostic(reason,force)
   state=profile.diagnostics.capture(getPlayer(),ids,state,queue(),body,state and state.tailAction,profile.observation),
   control=profile.controlEvidence or false})
 end
-local function fail(e)if done then return end;done=true;diagnostic(tostring(e),true);print('[QUEUE_TEST] FAIL wring-clothing '..tostring(e));emit({event='case',id=config.cases[index],status='failed',phase=phase,reason=tostring(e)})end
+local function fail(e)
+ if done then return end
+ done=true
+ local reason=tostring(e)
+ -- Disposed Java handles may not be safe to inspect during cleanup.
+ if phase~='cleanup'then diagnostic(reason,true)end
+ print('[QUEUE_TEST] FAIL wring-clothing '..reason)
+ emit({event='case',id=config.cases[index],status='failed',phase=phase,reason=reason})
+ stages:fail(reason)
+end
 local function request(command)
- local args={case=config.cases[index]};if command=='Prepare'then args.placement=placement;args.clientPlacement=proof end
+ local args={case=config.cases[index],ordinal=index,token=runToken};if command=='Prepare'then args.placement=placement;args.clientPlacement=proof end
  if isClient()then sendClientCommand('WringClothingTest',command,args);return end
- if command=='Prepare'then authority=F.prepare(getPlayer(),args.case,config.mode,placement,proof,previous,config.options and config.options.profile_capacity);previous=nil;ids=authority.ids;raw('PREPARED',ids)
+ if command=='Prepare'then authority=F.prepare(getPlayer(),args.case,config.mode,placement,proof,config.options and config.options.profile_capacity,index);ids=authority.ids;raw('PREPARED',ids)
  elseif command=='SourceLost'then
   local value=F.sourceLost(authority);raw('SOURCE_LOST',value);profile.controls.sourceAccepted(profile,state,value)
  elseif command=='CapacityLost'then
   local value=F.capacityLost(authority);raw('CAPACITY_LOST',value);profile.controls.capacityAccepted(profile,state,value)
- elseif command=='ProfileCleanup'then
-  assert(authority and authority.ids.capacityProfile,'unexpected profile cleanup');F.dispose(authority);profile.cleanupReceipt=profile.module.cleanupProof(authority);raw('PROFILE_CLEANED',profile.cleanupReceipt);authority=nil;previous=nil
+ elseif command=='Cleanup'then
+  profile.cleanupReceipt=Cleanup.dispose(authority,index)
+  if profile.cleanupReceipt.profile then raw('PROFILE_CLEANED',profile.cleanupReceipt.profile)end
+  raw('CLEANED',profile.cleanupReceipt)
  elseif command=='WearBaseline'then wearReceipt=assert(F.wearBaseline(authority));raw('WEAR_BASELINE',wearReceipt)
  else receipt=assert(F.verify(authority));raw('VERIFIED',receipt)end
 end
 Events.OnServerCommand.Add(function(module,command,args)
  if done or module~='WringClothingTest'then return end
- if command=='Failed'then fail(args.error)
- elseif args and args.case==config.cases[index]then if command=='SourceLost'then raw('SOURCE_LOST',args);profile.controls.sourceAccepted(profile,state,args)elseif command=='CapacityLost'then raw('CAPACITY_LOST',args);profile.controls.capacityAccepted(profile,state,args)elseif command=='Prepared'then ids=args elseif command=='Verified'then receipt=args elseif command=='WearBaselined'then wearReceipt=args elseif command=='ProfileCleaned'then profile.cleanupReceipt=args end end
+ if not args or args.case~=config.cases[index]or args.ordinal~=index or args.token~=runToken then
+  fail('unexpected wring response run or case order');return
+ end
+ local value=args.value
+ if command=='Failed'then fail(value)
+ elseif command=='SourceLost'then raw('SOURCE_LOST',value);profile.controls.sourceAccepted(profile,state,value)
+ elseif command=='CapacityLost'then raw('CAPACITY_LOST',value);profile.controls.capacityAccepted(profile,state,value)
+ elseif command=='Prepared'and phase=='prepared'and not ids then ids=value
+ elseif command=='Verified'and phase=='verified'and not receipt then receipt=value
+ elseif command=='WearBaselined'and phase=='wear-baseline'and not wearReceipt then wearReceipt=value
+ elseif command=='Cleaned'and phase=='cleanup'and not profile.cleanupReceipt then profile.cleanupReceipt=value
+ else fail('unexpected or repeated wring response '..tostring(command))end
 end)
 local function token(action)
  local value=assert(action.toolkitQueueOperation,'native producer operation missing')
@@ -221,7 +245,7 @@ local function wornEvent(action,row,boundary,phase,succeeded)
   state=F.unequipSnapshot(state,row.name)}
 end
 Events.OnClothingUpdated.Add(function(player)
- if not state or not ids or not F.observesClothing(ids) or player~=getPlayer()then return end
+ if done or phase=='cleanup'or not state or not ids or not F.observesClothing(ids) or player~=getPlayer()then return end
  local ok,error=pcall(F.clothingTransition,state);if not ok then fail(error)end
  -- SP authority and client share canonical items but keep independent observations.
  if authority and authority~=state then local good,reason=pcall(F.clothingTransition,authority);if not good then fail(reason)end end
@@ -407,7 +431,54 @@ local function observe()
   end
  end
 end
-require('QueuePreflight').onGameStart(Events,function()started=true;since=now()end)
+local function resetCase()
+ state,authority,ids,receipt,placement,placementState,proof,quiet=nil,nil,nil,nil,nil,nil,nil,nil
+ profile.settledBodies={}
+ profile.observation,profile.controlEvidence,profile.drainedDiagnostic,profile.bodySettled,profile.pendingReturn=nil,nil,nil,nil,nil
+ profile.controlBody,profile.intentAction,profile.intentCallbacks=nil,nil,nil
+ profile.activeControl,profile.activeRequired,profile.controlTailRef,profile.activeBodyRow,profile.activeTailRow=nil,nil,nil,nil,nil
+ profile.evidence,profile.completed,profile.cleanupReceipt,profile.before=nil,nil,nil,nil
+ wearSetup,wearReceipt,wearIndex,profile.setupActions=nil,nil,nil,nil
+ wornEvidence,swapEvidence,swapAction,profile.swapValidator=nil,nil,nil,nil
+ waits={};waitingSince=now()
+ tracks,commands,groups,tokens,returns,returnTracks={}, {}, {}, {}, {}, {}
+ preparedEvidence=nil;prepCallbacks={}
+ edits={cancelled=false,reordered=false,repeatDenied=false,untouched=true}
+ phase='prepare';since=now()
+end
+
+local function finishCleanup()
+ assert(empty(),'wring queue changed during cleanup')
+ local observed=Cleanup.observe(state,profile.before,index)
+ if not observed then return end
+ local row=profile.completed
+ if ids.capacityProfile then
+  row.capacityProfile={measurement=profile.evidence,cleanupClient=profile.module.cleanupProof(state),
+   cleanupServer=assert(profile.cleanupReceipt.profile)}
+ end
+ observed.blocked=Cleanup.blocked(state)
+ observed.queueIdle=empty()
+ assert(observed.queueIdle,'wring queue changed after disposal')
+ raw('CLIENT_CLEANED',observed)
+ row.cleanup={client=observed,server=profile.cleanupReceipt}
+ stages:complete()
+ emit(row)
+ resetCase()
+ index=index+1
+ if not case()then
+  emit({event='complete',cases=config.cases,performed=index-1,failed=0,skipped=0})
+  raw('COMPLETE',{cases=config.cases})
+  done=true
+  return
+ end
+ stages:setup(config.cases[index])
+ beginCase()
+end
+
+require('QueuePreflight').onGameStart(Events,function()
+ stages:setup(config.cases[index])
+ started=true;since=now()
+end)
 require('QueuePreflight').onTick(Events,function()
  if not started or done then return end
  local ok,error=pcall(function()
@@ -430,10 +501,12 @@ require('QueuePreflight').onTick(Events,function()
    profile.editorAtStart=PZSurvivorToolkit.Settings.actionQueue()
    ready=true;since=now();Witness.setup();emit({event='setup',cases=config.cases,queueEnabled=not native,nativeDurations=true,adapterInstalled=installed})
   end
-  assert(now()-since<120000,'wring fixture timeout '..phase);observe();Witness.poll()
+  assert(now()-since<120000,'wring fixture timeout '..phase)
+  if phase~='cleanup'then observe();Witness.poll()end
   if phase=='prepare'then
    assert(empty());PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(not native);PZSurvivorToolkit.ActionQueue.updateOperationState(queue());if not placementState then placement=P.choose(p);placementState=P.beginCentered(p,placement)end
    proof=P.poll(placementState);if not proof then return end
+   profile.before=F.equipment(p)
    raw('CLIENT_PLACEMENT',{case=config.cases[index],proof=proof});phase='prepared';waitingSince=now();request('Prepare')
   elseif phase=='prepared'and ids then
    state=F.resolve(p,ids,ids.nativeWearSetup==true);if not state then diagnostic('inventory/source binding not ready');return end
@@ -454,7 +527,7 @@ require('QueuePreflight').onTick(Events,function()
     local available=false;for _,entry in ipairs(loot.backpacks)do if entry.inventory==state.source then available=true end end
     if not available then state=nil;return end
    end
-   state.input=F.snapshot(state);state.frontAction=produce('front',state.items.front);phase='front'
+   state.input=F.snapshot(state);stages:gameplay();state.frontAction=produce('front',state.items.front);phase='front'
   elseif phase=='wear-setup'and empty()then
    local observed=F.observesClothing(ids)and wearSetup[wearIndex]or wearSetup
    if not observed.started or not observed.progress then diagnostic('native setup wear progress missing');return end
@@ -483,8 +556,9 @@ require('QueuePreflight').onTick(Events,function()
    state.input=assert(F.wearBaseline(state),'native wear input baseline changed')
    if ids.wearSwap then
     local fresh,reason=PZSurvivorToolkit.ActionQueueClothing.capacityFresh(queue());if not fresh then diagnostic('native swap prelude freshness pending: '..tostring(reason));return end
+    stages:gameplay()
     swapEvidence={attempts={},moves={},before=F.snapshot(state)};Witness.freshness('before-wear-swap');swapAction=swapWear();phase='swap-active'
-   else profile.run();state.frontAction=produce('front',state.items.front);phase='front'end
+   else stages:gameplay();profile.run();state.frontAction=produce('front',state.items.front);phase='front'end
   elseif phase=='swap-active'and tracks[swapAction].progress then
    assert(queue().current==swapAction,'native Wear ended before genuine pending producer capture')
    state.frontAction=produce('front',state.items.front);produce('target',state.items.target);state.tailAction=produce('tail',state.items.tail)
@@ -574,7 +648,7 @@ require('QueuePreflight').onTick(Events,function()
    quiet=quiet or now();if now()-quiet>=1000 then phase='verified';request('Verify')end
   elseif phase=='verified'and receipt then
    assert(empty(),'wring queue changed while waiting for authority')
-   local client=profile.final or assert(F.verify(state))
+   local client=assert(F.verify(state))
    if F.observesClothing(ids)then
     local clothing=assert(PZSurvivorToolkit.ActionQueueClothing,'native clothing witness missing')
     assert(type(clothing.capacityFresh)=='function'and Proof.closure(clothing.capacityFresh,'ActionQueueClothing.lua'),'native clothing freshness API differs')
@@ -593,13 +667,6 @@ require('QueuePreflight').onTick(Events,function()
      else assert(row.cancelled and not row.started and not row.progress or not row.cancelled and row.started and row.progress,'native wring progress/cancellation evidence missing')end
     end
    end
-   local cleanupClient
-   if ids.capacityProfile then
-    if not profile.cleanupRequested then profile.final=client;profile.cleanupRequested=true;request('ProfileCleanup');return end
-    if not profile.cleanupReceipt then diagnostic('profile authority cleanup pending');return end
-    local ok,value=pcall(profile.module.cleanupProof,state);if not ok then diagnostic('profile local cleanup sync pending');return end
-    cleanupClient=value
-   end
    assert(PZSurvivorToolkit.Settings.actionQueue()==profile.scenario.finalEditor(config.mode,ids.case),'wring editor setting changed before final proof')
    profile.sample('final')
    local idle=empty()
@@ -609,23 +676,16 @@ require('QueuePreflight').onTick(Events,function()
    if profile.restoration then row.restoration=profile.restorationEvidence end
    if profile.independent then row.independent={queueEnabledAtLoad=profile.editorAtLoad,queueEnabledAtStart=profile.editorAtStart,queueEnabledAtFinal=PZSurvivorToolkit.Settings.actionQueue()}end
    if ids.returnControl then row.returnControl=assert(profile.controlEvidence)end
-   if ids.capacityProfile then row.capacityProfile={measurement=profile.evidence,cleanupClient=cleanupClient,cleanupServer=profile.cleanupReceipt}end
    if ids.nativeWearSetup then row.wearSetup=wearSetup;row.authorityBaseline=wearReceipt end
    if ids.preparedGroups then row.prepared=preparedEvidence end
    if ids.wornPrepared then row.wornPrepared=wornEvidence end
    if ids.wearSwap then swapEvidence.lastRefusal=nil;row.wearSwap=swapEvidence end
-   emit(row)
-   if not isClient()then previous=authority end
-   index=index+1
-   if not case()then emit({event='complete',cases=config.cases,performed=index-1,failed=0,skipped=0});raw('COMPLETE',{cases=config.cases});done=true;return end
-   state,authority,ids,receipt,placement,placementState,proof,quiet=nil,nil,nil,nil,nil,nil,nil,nil
-   profile.settledBodies={}
-   profile.observation,profile.controlEvidence,profile.drainedDiagnostic,profile.bodySettled,profile.pendingReturn=nil,nil,nil,nil,nil
-   profile.controlBody,profile.intentAction,profile.intentCallbacks=nil,nil,nil
-   profile.activeControl,profile.activeRequired,profile.controlTailRef,profile.activeBodyRow,profile.activeTailRow=nil,nil,nil,nil,nil
-   beginCase()
-   profile.evidence,profile.final,profile.cleanupReceipt,profile.cleanupRequested=nil,nil,nil,nil;wearSetup,wearReceipt,wearIndex,profile.setupActions=nil,nil,nil,nil;wornEvidence,swapEvidence,swapAction,profile.swapValidator=nil,nil,nil,nil;waits={};waitingSince=now()
-   tracks,commands,groups,tokens,returns,returnTracks={}, {}, {}, {}, {}, {};preparedEvidence=nil;prepCallbacks={};edits={cancelled=false,reordered=false,repeatDenied=false,untouched=true};phase='prepare';since=now()
+   profile.completed=row
+   stages:cleanup()
+   phase='cleanup'
+   request('Cleanup')
+  elseif phase=='cleanup'and profile.cleanupReceipt then
+   finishCleanup()
   end
  end)
  if not ok then fail(error)end

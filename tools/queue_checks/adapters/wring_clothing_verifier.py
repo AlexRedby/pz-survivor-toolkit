@@ -1218,7 +1218,7 @@ def verify(root, selection, catalog):
         authority = (root / 'server-launch.log').read_text(errors='replace') if selection['kind'] == 'mp' else text
         if selection['kind'] == 'mp': diagnostics['server'] = _failure_diagnostics(authority)
         value = run_verifier(Path(__file__).with_name('wring_clothing_session.py'), __package__, root, selection,
-                             dict(text=text, authority=authority, check_case=check_case))
+                             dict(text=text, authority=authority, check_case=check_case, equipment=_equipment))
         issues, outcomes, setup, prefix = value['issues'], value['outcomes'], value['setup'], value['completedPrefix']
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         issues.append(str(error))

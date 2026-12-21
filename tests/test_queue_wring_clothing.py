@@ -732,7 +732,7 @@ rootItems[2]=first;assert(not pcall(C.cleanupProof,state),'cleanup overlooked ex
         for forbidden in ('setCount(','setActualWeight(','setWeight(','setCapacity(','sendAddItemToContainer(','forceComplete(','installObserver(','bindNative('):self.assertNotIn(forbidden,source)
         client=(PROJECT/'tests/native_queue/wring-clothing/client/ZZWringClothing.lua').read_text()
         self.assertIn("profile.run();state.frontAction=produce('front'",client)
-        self.assertIn("profile.final=client;profile.cleanupRequested=true;request('ProfileCleanup')",client)
+        self.assertLess(client.index('profile.completed=row'), client.index("request('Cleanup')"))
 
     def test_profile_measurement_and_cleanup_require_independent_ordered_raw_receipts(self):
         for kind in ('sp','mp'):
@@ -774,20 +774,25 @@ local command,tick;Events={OnClothingUpdated={Add=function()end},OnClientCommand
 local actor={getUsername=function()return 'client1'end};local disposed=false;local receipt={case='worn-bag'};local sent={};local profile
 function sendServerCommand(player,module,name,args)assert(player==actor and module=='WringClothingTest');sent[#sent+1]=name end
 package.loaded.QueueTestSelection={cases={'worn-bag'},mode='toolkit',options={profile_capacity=true}}
+package.loaded.QueuePreflightConfig={token='run'}
+package.loaded.QueueWringCleanup={dispose=function(state,ordinal)
+ assert(state==profile and state.verified and ordinal==1);disposed=true
+ return {profile=package.loaded.QueueWringCapacityProfile.cleanupProof(state)}
+end}
 package.loaded.QueueEnergyPlacement={target=function(value)return value end,observeCentered=function()return{}end,poll=function()return{}end,atCentered=function()return true end}
 package.loaded.QueueHealthEvents={encode=function()return'{}'end}
 package.loaded.QueueWringCapacityProfile={cleanupProof=function(state)assert(disposed and state.ids.capacityProfile);return receipt end}
 package.loaded.QueueWringClothing={observesClothing=function()return false end,
- prepare=function(player,case,mode,placement,proof,previous,enabled)
-  assert(player==actor and case=='worn-bag'and mode=='toolkit'and previous==nil and enabled==true,'Host option did not reach actual authority Prepare')
+ prepare=function(player,case,mode,placement,proof,enabled,ordinal)
+  assert(player==actor and case=='worn-bag'and mode=='toolkit'and ordinal==1 and enabled==true,'Host option did not reach actual authority Prepare')
   profile={player=actor,ids={case=case,capacityProfile={},nativeWearSetup=true}};return profile
- end,wearBaseline=function()return receipt end,verify=function()return receipt end,dispose=function(state)assert(state==profile and state.profileVerified);disposed=true end}
+ end,wearBaseline=function()return receipt end,verify=function()return receipt end}
 package.loaded.QueueWringDiagnostics=dofile(diagnosticSource)
 dofile(serverSource)
-command('WringClothingTest','Prepare',actor,{case='worn-bag',placement={},clientPlacement={mode='local',centered=true,centers=1}});tick();assert(sent[#sent]=='Prepared')
-command('WringClothingTest','WearBaseline',actor,{case='worn-bag'});tick();assert(sent[#sent]=='WearBaselined')
-command('WringClothingTest','Verify',actor,{case='worn-bag'});tick();assert(sent[#sent]=='Verified'and profile.profileVerified and not disposed)
-command('WringClothingTest','ProfileCleanup',actor,{case='worn-bag'});tick();assert(sent[#sent]=='ProfileCleaned'and disposed)
+command('WringClothingTest','Prepare',actor,{case='worn-bag',ordinal=1,token='run',placement={},clientPlacement={mode='local',centered=true,centers=1}});tick();assert(sent[#sent]=='Prepared')
+command('WringClothingTest','WearBaseline',actor,{case='worn-bag',ordinal=1,token='run'});tick();assert(sent[#sent]=='WearBaselined')
+command('WringClothingTest','Verify',actor,{case='worn-bag',ordinal=1,token='run'});tick();assert(sent[#sent]=='Verified'and profile.verified and not disposed)
+command('WringClothingTest','Cleanup',actor,{case='worn-bag',ordinal=1,token='run'});tick();assert(sent[#sent]=='Cleaned'and disposed)
 ''')
 
     def test_capacity_profile_native_script_pins_are_optional(self):

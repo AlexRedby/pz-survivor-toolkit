@@ -1,5 +1,6 @@
 """Validate complete case evidence without promoting an incomplete native session."""
 import json
+from pathlib import Path
 import re
 
 from .. import report
@@ -7,9 +8,9 @@ from .wring_clothing import PREFIX, base_case
 
 MARKERS = ('CLIENT_PLACEMENT', 'PREPARED', 'WEAR_BASELINE', 'CAPACITY_LOST',
            'SOURCE_LOST', 'VERIFIED', 'CAPACITY_PROFILE', 'PROFILE_CLEANED',
-           'RESTORATION', 'COMPLETE')
+           'RESTORATION', 'CLEANED', 'CLIENT_CLEANED', 'COMPLETE')
 AUTHORITY_MARKERS = ('PREPARED', 'WEAR_BASELINE', 'CAPACITY_LOST', 'SOURCE_LOST',
-                     'VERIFIED', 'PROFILE_CLEANED')
+                     'VERIFIED', 'PROFILE_CLEANED', 'CLEANED')
 SERVER_ONLY = set(AUTHORITY_MARKERS) - {'CAPACITY_LOST', 'SOURCE_LOST'}
 FAILURE = re.compile(r'\[QUEUE_TEST\] FAIL wring-clothing\b|' + re.escape(PREFIX) + r'FAILED_STATE\b')
 
@@ -58,7 +59,7 @@ def _profile(case, selection):
     return case == 'worn-bag' and selection.get('options', {}).get('profile_capacity', False) is True
 
 
-def _authority_pattern(cases, selection):
+def _authority_pattern(cases, selection, staged):
     result = []
     for case in cases:
         result.append(('PREPARED', case))
@@ -67,6 +68,7 @@ def _authority_pattern(cases, selection):
         if case == 'worn-bag-unavailable': result.append(('SOURCE_LOST', case))
         result.append(('VERIFIED', case))
         if _profile(case, selection): result.append(('PROFILE_CLEANED', case))
+        if staged: result.append(('CLEANED', case))
     return result
 
 
@@ -129,7 +131,7 @@ def _outcome(case, selection, errors):
                              pendingEditsVerified=passed and selection['mode'] == 'toolkit' and base_case(case) in ('root', 'worn-bag', 'worn-prepared', 'wear-swap')))
 
 
-def verify_streams(text, authority_text, selection, check_case):
+def verify_streams(text, authority_text, selection, check_case, *, cleanup=None):
     cases = selection['cases']
     if (type(cases) is not list or not cases or any(type(case) is not str for case in cases)
             or len(set(cases)) != len(cases) or type(selection.get('options', {})) is not dict):
@@ -176,8 +178,10 @@ def verify_streams(text, authority_text, selection, check_case):
     _stream(client, cases, maximum, 'client')
     _stream(authority, cases, maximum, 'authority')
     actual = [(name, value.get('case')) for _, name, value in authority if name in AUTHORITY_MARKERS]
-    _prefix(actual, _authority_pattern(cases, selection), 'native preparation/baseline/effect/cleanup authority order')
+    _prefix(actual, _authority_pattern(cases, selection, cleanup is not None), 'native preparation/baseline/effect/cleanup authority order')
     _one_per_case(client, 'CLIENT_PLACEMENT', cases)
+    _one_per_case(client, 'CLIENT_CLEANED', cases if cleanup else [])
+    closures = cleanup(client, authority, rows) if cleanup else {}
     for index, case in enumerate(cases):
         local = [(at, name) for at, name, value in client if value.get('case') == case]
         if local and (local[0][1] != 'CLIENT_PLACEMENT'
@@ -235,6 +239,7 @@ def verify_streams(text, authority_text, selection, check_case):
             eligible.append(case)
             boundaries.append(dict(case=case, queueIdle=True, authorityVerified=True,
                                    profileCleanup='verified' if _profile(case, selection) else 'not-required'))
+            if cleanup: boundaries[-1]['disposal'] = closures[case]
     prefix = dict(cases=eligible, uncompletedCases=cases[len(eligible):], boundaries=boundaries,
                   qualification='Case evidence only; common provenance, execution and whole-session acceptance still apply.')
     return dict(issues=issues, outcomes=outcomes, setup=setup, completedPrefix=prefix)
@@ -242,4 +247,15 @@ def verify_streams(text, authority_text, selection, check_case):
 
 def verify(root, selection, context):
     """Entry for the common fresh-source loader; observations stay in memory."""
-    return verify_streams(context['text'], context['authority'], selection, context['check_case'])
+    from ..provenance import run_verifier
+    path = Path(root) / 'runtime.json'
+    runtime = json.loads(path.read_text()) if path.is_file() else {}
+    staged = 'case_stages' in runtime.get('fixture', {})
+
+    def cleanup(client, authority, rows):
+        return run_verifier(Path(__file__).with_name('wring_clothing_cleanup.py'), __package__, root, selection,
+                            dict(runtime=runtime, text=context['text'], authority_text=context['authority'],
+                                 client=client, authority=authority, rows=rows, equipment=context['equipment']))
+
+    return verify_streams(context['text'], context['authority'], selection, context['check_case'],
+                          cleanup=cleanup if staged else None)

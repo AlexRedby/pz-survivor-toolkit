@@ -164,12 +164,12 @@ function F.assertPreparedSlots(player,items,catalog)
   end
  end
 end
-function F.prepare(player,case,mode,placement,proof,previous,profile)
+function F.prepare(player,case,mode,placement,proof,profile,ordinal)
  local scenario=require 'QueueWringScenario';local selectedCase=case;case=scenario.baseCase(case)
  assert(profile==nil or type(profile)=='boolean','invalid capacity profile selection')
  profile=profile==true and case=='worn-bag'
  assert((case=='root'or case=='worn'or case=='worn-bag'or case=='worn-prepared'or case=='wear-swap'or case=='world')and P.atCentered(player,placement))
- if previous then F.dispose(previous)end
+ local before=F.equipment(player)
  local precipitation=assert(getClimateManager():getClimateFloat(ClimateManager.FLOAT_PRECIPITATION_INTENSITY))
  precipitation:setEnableAdmin(true);precipitation:setAdminValue(0);precipitation:setFinalValue(0)
  local root=player:getInventory();local source,bag,shelf=root,nil,nil
@@ -183,11 +183,12 @@ function F.prepare(player,case,mode,placement,proof,previous,profile)
   shelf:setCanPassThrough(true);shelf:setIsContainer(true);shelf:setName('Wring fixture');square:AddSpecialObject(shelf)
   source=assert(shelf:getContainer());source:setType('shelf');source:setCapacity(100);source:setExplored(true)
  end
- local ids={case=selectedCase,mode=mode,restoration=case=='worn-bag',origin=placement,placementProof=proof,items={},source={kind=case,bag=bag and bag:getID()or false,world=shelf and identity(shelf)or false}}
+ local ids={case=selectedCase,mode=mode,initialEquipment=before,ordinal=ordinal,token=assert(require('QueuePreflightConfig').token),
+  restoration=case=='worn-bag',origin=placement,placementProof=proof,items={},source={kind=case,bag=bag and bag:getID()or false,world=shelf and identity(shelf)or false}}
  if ids.restoration and mode=='native'then ids.independentRestoration=true end
  ids.returnControl=scenario.control(selectedCase)
- if case=='wear-swap'then ids.wearSwap=true;ids.nativeWearSetup=true;ids.initialEquipment=F.equipment(player)end
- local state={player=player,ids=ids,source=source,bag=bag,shelf=shelf,items={}}
+ if case=='wear-swap'then ids.wearSwap=true;ids.nativeWearSetup=true end
+ local state={player=player,ids=ids,source=source,bag=bag,shelf=shelf,items={},before=before}
  for _,name in ipairs(F.namesFor(ids))do
   local shoes=name=='tail'or name=='target'and(case=='worn'or case=='world')
   local owner=(name=='target'or case=='worn-bag'and name=='cancelled')and source or root
@@ -211,7 +212,7 @@ function F.prepare(player,case,mode,placement,proof,previous,profile)
   for _,name in ipairs(F.namesFor(ids))do local item=state.items[name];ids.items[name].capacityWeight=item:getUnequippedWeight();ids.items[name].equippedWeight=item:getEquippedWeight()end
  end
  if case=='worn-prepared'then
-  ids.wornPrepared=true;ids.nativeWearSetup=true;ids.initialEquipment=F.equipment(player)
+  ids.wornPrepared=true;ids.nativeWearSetup=true
   F.assertPreparedSlots(player,state.items)
   for _,name in ipairs(F.namesFor(ids))do local item=state.items[name];ids.items[name].capacityWeight=item:getUnequippedWeight();ids.items[name].equippedWeight=item:getEquippedWeight()end
  end
@@ -404,7 +405,9 @@ function F.dispose(s)
  if s.bag then s.player:removeWornItem(s.bag,false);if isServer()then sendClothing(s.player,s.bag:canBeEquipped(),nil)end end
  for _,name in ipairs(F.namesFor(s.ids))do local item=s.items[name];local owner=item:getContainer()
   assert(owner==root or owner==s.source,'verified fixture cleanup escaped its owned containers')
-  assert(item:getContainer()==owner);owner:Remove(item);if isServer()and not(s.detachedSource and owner==s.source)then sendRemoveItemFromContainer(owner,item)end
+  owner:Remove(item)
+  assert(not find(owner,item:getID()),'wring garment remained in its container after removal')
+  if isServer()and not(s.detachedSource and owner==s.source)then sendRemoveItemFromContainer(owner,item)end
  end
  if s.bag and not s.detachedSource then root:Remove(s.bag);if isServer()then sendRemoveItemFromContainer(root,s.bag)end end
  if s.shelf then s.shelf:getSquare():transmitRemoveItemFromSquare(s.shelf)end
