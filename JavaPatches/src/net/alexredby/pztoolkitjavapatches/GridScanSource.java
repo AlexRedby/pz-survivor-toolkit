@@ -21,7 +21,8 @@ public final class GridScanSource {
     private static final boolean SUPPORTED = CompilerLoadScope.SUPPORTED && GridScan.SUPPORTED;
     private static final Target[] TARGETS = Target.values();
     private static final CompilerLoadScope LOAD = new CompilerLoadScope(128 * 1024, GridScanSource::revalidate,
-        (source, text) -> Target.match(source.target()).transform(text), "[PZToolkitJavaPatches] Grid scan filter active");
+        (source, text) -> Target.match(source.target()).transform(text),
+        source -> "[PZToolkitJavaPatches] Grid scan filter active");
 
     private GridScanSource() {}
 
