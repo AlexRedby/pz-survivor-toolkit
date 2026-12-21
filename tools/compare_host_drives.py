@@ -148,8 +148,11 @@ def diagnose(root):
     windows = pacing['slowest_sustained']
     spans = []
     with (root / 'client1/host-stages-client.csv').open(newline='') as stream:
+        stages = csv.DictReader(stream)
+        geometry = {'chunk_x', 'chunk_y', 'level', 'fbo_bottom', 'fbo_top'}
+        bakes = [] if geometry.issubset(stages.fieldnames or ()) else None
         count, costs = host_pacing.replay_stage_costs(
-            csv.DictReader(stream), windows, rows, client.get('driving_stages'), render_spans=spans)
+            stages, windows, rows, client.get('driving_stages'), render_spans=spans, bakes=bakes)
     if count != client['stage_rows']:
         raise ValueError('Stage count differs from the original capture')
     original = client['swap_pacing']
@@ -159,7 +162,7 @@ def diagnose(root):
                 sustained_kmh=motion.FAST_KMH, threshold_ms=motion.LONG_NS / 1e6,
                 sustained=pacing['sustained'], sustained_coverage=pacing['sustained_coverage'],
                 slowest_sustained=windows, stage_costs=costs,
-                render_handoff=host_handoff.estimate(log, rows, spans, windows),
+                render_handoff=host_handoff.estimate(log, rows, spans, windows, bakes=bakes),
                 game_step_medians=_step_medians(rows, sectors),
                 note='Swap completion intervals only. Non-CPU minima use measured game-step overlaps. '
                      'Stage costs estimate game-thread CPU from the current CSV and adjacent frame '
