@@ -2,6 +2,7 @@
 import unittest
 from pathlib import Path
 from tests import test_queue_wring_control_fixture as control_fixture
+from tests.support.queue_lifecycle import load_queue_lifecycle
 
 
 class WringIntentFixtureTests(unittest.TestCase):
@@ -72,9 +73,7 @@ player.getPrimaryHandItem=function()return nil end
 profile={intentAction={character=player,action={}},controlEvidence={intent={events={}}},controls=C}
 tracks={};returnTracks={};ids=state.ids
 """)
-        modules = root / 'PZSurvivorToolkit/42/media/lua'
-        lua.execute('package.path = ... .. ";" .. package.path', str(modules / 'shared/?.lua'))
-        lifecycle=lua.execute((modules/'client/PZSurvivorToolkit/ActionQueueLifecycle.lua').read_text())
+        lifecycle = load_queue_lifecycle(lua)
         begin_callback=lua.execute('return function(action,phase)\n'+begin+'\nend')
         finish_callback=lua.execute('return function(action,phase,succeeded)\n'+finish+'\nend')
         callbacks=lua.table_from({'begin':begin_callback,'finish':finish_callback})

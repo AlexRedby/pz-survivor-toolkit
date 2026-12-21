@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from tests.lua_fixture_events import OFFLINE_FIXTURE_EVENTS
+from tests.support.queue_lifecycle import load_queue_lifecycle
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -1159,7 +1160,7 @@ class FitnessAdapterTests(unittest.TestCase):
             end
         """)
         lua.globals().T=lua.globals().PZSurvivorToolkit
-        lua.execute((ROOT/'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua').read_text())
+        load_queue_lifecycle(lua)
         lua.execute('assert(operationsDependencyLoads==1)')
         lua.execute(next(line for line in source.splitlines() if line.startswith('local function multiCase(')).replace('local function ','function ',1))
         lua.execute("negativeCase=function(id)return id=='storage-walk-away'or id=='storage-peer-pickup'end")
@@ -2141,7 +2142,7 @@ class FitnessAdapterTests(unittest.TestCase):
             assert(not pcall(fixture.finishNativeIsolation,state,authority),'queue disappearance fabricated cleanup')
             F=fixture;O=observer;T=PZSurvivorToolkit;command={};case=function()return state.case end
         """)
-        lua.execute((ROOT/'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua').read_text())
+        load_queue_lifecycle(lua)
         lua.execute('assert(operationsDependencyLoads==1)')
         source=(ROOT/'tests/native_queue/fitness/client/ZZFitnessQueue.lua').read_text()
         start=source.index('local function sampleDurationStop(action)')

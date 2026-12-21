@@ -9,6 +9,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from queue_checks.adapters import food
 from queue_checks import scenarios
 from tests import test_queue_food as fixtures
+from tests.support.queue_lifecycle import load_queue_lifecycle
 
 
 def family_evidence(case, index, mode):
@@ -256,7 +257,7 @@ PZSurvivorToolkit={Settings={actionQueue=function()return true end}}
 isClient=function()return host end
 ISTimedActionQueue={queues={}}
 """)
-                lua.globals().Lifecycle = lua.execute((ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueLifecycle.lua').read_text())
+                lua.globals().Lifecycle = load_queue_lifecycle(lua)
                 lua.globals().FullFixture = lua.execute((ROOT / 'tests/native_queue/food/shared/QueueFoodFull.lua').read_text())
                 lua.execute("package.preload.QueueFoodFull=function()return FullFixture end")
                 lua.globals().Full = lua.execute((ROOT / 'tests/native_queue/food/client/QueueFoodFullClient.lua').read_text())
