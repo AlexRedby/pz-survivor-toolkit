@@ -388,6 +388,18 @@ object CartShoppingWheels {
         return f.get(buffer)
     }
 
+    internal fun verifiedRanges(xyz: FloatArray, elements: IntArray): Array<IntArray>? {
+        val start = System.nanoTime()
+        val known = CartShoppingLayout.match(xyz, elements)
+        val runs = known ?: partition(xyz, elements) ?: return null
+        val checkUs = (System.nanoTime() - start) / 1000
+        val layout = if (known != null) "ordered" else "geometry"
+        println(
+            "[PZToolkitJavaPatches] Shopping cart wheels verified: ${runs.size} original index ranges, layout=$layout checkUs=$checkUs",
+        )
+        return runs
+    }
+
     private fun mesh(buffer: VertexBufferObject): Array<IntArray>? {
         val cached = meshes[buffer]
         if (cached != null) return cached.runs
@@ -412,11 +424,7 @@ object CartShoppingWheels {
                 raw.getFloat(i * 32 + j * 4)
             val elements = field(buffer, "elements") as IntArray?
             if (elements != null && elements.size == h.numElements)
-                runs = partition(vertices, elements)
-            if (runs != null)
-                println(
-                    "[PZToolkitJavaPatches] Shopping cart wheels verified: ${runs.size} original index ranges",
-                )
+                runs = verifiedRanges(vertices, elements)
         } catch (error: Exception) {
             if (!errorLogged) {
                 errorLogged = true
