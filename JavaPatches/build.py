@@ -192,6 +192,7 @@ CHECKS = {'net.alexredby.pztoolkitjavapatches.ItemClassCompatibilityChecks': 'IT
           'net.alexredby.pztoolkitjavapatches.CartGroundingTest': 'CART_GROUNDING_PASS',
           'net.alexredby.pztoolkitjavapatches.CartShoppingTest': 'CART_SHOPPING_PASS',
           'net.alexredby.pztoolkitjavapatches.CartShoppingWheelsTest': 'CART_SHOPPING_WHEELS_PASS',
+          'net.alexredby.pztoolkitjavapatches.CartShoppingLayoutChecks': 'CART_SHOPPING_LAYOUT_PASS',
           'net.alexredby.pztoolkitjavapatches.CartTransitionTest': 'CART_TRANSITION_PASS',
           'net.alexredby.pztoolkitjavapatches.CartTransitionMathTest': 'PASS cart transition world/actor roundtrips',
           'net.alexredby.javapatchfixture.CartBootstrapCheck': 'CART_BOOTSTRAP_PASS'}
@@ -249,6 +250,7 @@ EXPLICIT_ONLY_CHECKS = {'net.alexredby.pztoolkitjavapatches.AnimalMeatDelegateCh
                         'net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks',
                         'net.alexredby.pztoolkitjavapatches.WashFixSourceChecks',
                         'net.alexredby.pztoolkitjavapatches.GridScanChecks',
+                        'net.alexredby.pztoolkitjavapatches.CartShoppingLayoutChecks',
                         'net.alexredby.pztoolkitjavapatches.WashWaterRuleChecks',
                         'net.alexredby.pztoolkitjavapatches.QueueOwnershipChecks',
                         'net.alexredby.pztoolkitjavapatches.QueueHandEventFactsChecks',
