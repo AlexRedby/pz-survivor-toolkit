@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.219
+
+- In single-player with the queue editor off, feeding a carried animal from a worn bag now finishes before the next meal starts. A full animal skips the second meal without playing the feeding sound or holding up the next command.
+
 ### 0.2.218
 
 - When you select another tire while holding a borrowed pump, the pump stays in hand for the next inflation and returns to its original bag after the last use.
@@ -2666,6 +2670,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.63
+
+- Updated the exact Toolkit 0.2.219 queue policy check for the shared completion rule.
 
 ### 0.2.62
 

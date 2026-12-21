@@ -82,6 +82,76 @@ local function observeFeeds(state,evidence)
     }))
 end
 
+local function observeAdjacentFeeds(state,evidence)
+    evidence.finished={}
+    evidence.adjacentPhases={}
+    local function phaseName(action,phase)
+        if phase~='perform' and (isClient() or phase~='complete') then return end
+        if action==state.body then return 'first-'..phase end
+        if action==state.nextBody then return 'second-'..phase end
+        if action==state.tail and phase=='perform' then return 'tail-perform' end
+    end
+    assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-adjacent-carried-feeds',{
+        begin=function(action,phase)
+            local name=phaseName(action,phase)
+            if name=='first-perform' or name=='second-perform' then
+                local holder,animal=F.holder(state.player,state.ids)
+                assert(holder==state.holder and animal==state.animal and action.animal==animal
+                    and action.food==state.food and action.action and action:isStarted())
+                -- Feed.start marks the branch that runs stock.start, which
+                -- blocks the animal and starts the feeding sound.
+                local witness={luaTime=action.maxTime,nativeTime=action.action:getTime(),
+                    startedMeal=action.startedMeal==true,sound=action.sound~=nil}
+                if name=='first-perform' then
+                    evidence.firstStart=witness
+                else
+                    evidence.secondStart=witness
+                    -- SP has already run the first complete callback. Host
+                    -- replicates stats, inventory and XP independently of Done.
+                    if not isClient() then evidence.second=F.snapshot(state) end
+                end
+            end
+            return name~=nil
+        end,
+        finish=function(action,phase,ok)
+            local name=phaseName(action,phase)
+            if not name then return end
+            assert(ok,'adjacent feed or independent walk failed at '..name)
+            table.insert(evidence.adjacentPhases,name)
+            if name=='first-complete' then
+                state.first=F.snapshot(state)
+                assert(F.firstPaid(state.ids,state.first),'SP first completion did not settle the meal')
+            end
+            if phase==(isClient() and 'perform' or 'complete') then
+                if action==state.body then table.insert(evidence.finished,1) end
+                if action==state.nextBody then table.insert(evidence.finished,2) end
+            end
+            if name=='tail-perform' then
+                local at,square=state.ids.placement,state.player:getSquare()
+                evidence.tailArrived=action.result==BehaviorResult.Succeeded
+                    and square:getX()==at.x and square:getY()==at.y and square:getZ()==at.z
+            end
+        end,
+    }))
+    if not isClient() then return end
+    -- Capture in the verified Started dispatch, even if a one-tick native
+    -- action finishes before the next fixture tick. Retain the exact receipt
+    -- so its Completed can be checked after the queue has advanced.
+    local ack=require 'PZSurvivorToolkit/ActionQueueAcknowledgements'
+    state.receipts={}
+    state.onFeedStarted=function(module,command,args)
+        if module~='PZSurvivorToolkitActions' or command~='State' or type(args)~='table'
+            or args.state~='started' or args.kind~=state.body.Type or args.player~=state.player:getOnlineID() then return end
+        for _,action in ipairs({state.body,state.nextBody})do
+            local record=ack.capture(action)
+            if record and record.state=='started' and record.transaction==args.transaction and record.token==args.token then
+                state.receipts[action]=record
+            end
+        end
+    end
+    Events.OnServerCommand.Add(state.onFeedStarted)
+end
+
 local function observeMilkCompletion(state,evidence)
     -- Require Toolkit's listener before ours so the receipt has been settled
     -- in this same dispatch, before any subsequent stat packet or tick.
@@ -198,22 +268,24 @@ function C.produce(state,evidence)
     ISTimedActionQueue.add(ISWalkToTimedAction:new(p,getSquare(at.x-1,at.y,at.z)))
     state.body,evidence.denial=queueFeed(state,q,food)
     if ids.initialHunger then
-        -- Queue both requests before any debit. Observe the surviving item
-        -- during a real walk, before the next feed has a native action.
-        local walk=ISWalkToTimedAction:new(p,getSquare(at.x,at.y,at.z))
-        ISTimedActionQueue.add(walk)
-        state.between=walk
+        -- Both menu choices happen before the first payment.
+        if ids.case~=F.adjacent then
+            local walk=ISWalkToTimedAction:new(p,getSquare(at.x,at.y,at.z))
+            ISTimedActionQueue.add(walk)
+            state.between=walk
+        end
         if ids.nextId then state.secondFood=assert(p:getInventory():getItemWithID(ids.nextId)) end
         state.nextBody,evidence.nextDenial=queueFeed(state,q,state.secondFood or food)
         assert(not state.body.action and state.nextBody~=state.body)
         if isClient() and ids.case==Supplies.milkLeftCase then observeMilkCompletion(state,evidence) end
     end
     if ids.bagId or ids.nextId then
-        local tailX=ids.initialHunger and at.x-1 or at.x
+        local tailX=ids.initialHunger and ids.case~=F.adjacent and at.x-1 or at.x
         state.tail=ISWalkToTimedAction:new(p,getSquare(tailX,at.y,at.z))
         ISTimedActionQueue.add(state.tail)
     end
-    if ids.initialHunger or ids.bagId then observeFeeds(state,evidence) end
+    if ids.case==F.adjacent then observeAdjacentFeeds(state,evidence)
+    elseif ids.initialHunger or ids.bagId then observeFeeds(state,evidence) end
     return {producer='onFeedAnimalFood',bodyType=state.body.Type,tailQueued=true}
 end
 
@@ -271,7 +343,7 @@ function C.tick(state,evidence,queue)
     if body==state.body then
         evidence.usedTool=body.food:getID()
         evidence.usedAnimal=animal:getAnimalID()
-    elseif not evidence.second then
+    elseif not evidence.second and state.ids.case~=F.adjacent then
         assert(state.first and evidence.usedTool,'no food debit observed before second feed')
         evidence.second=F.snapshot(state)
         if state.secondFood then evidence.usedSecond=body.food:getID() end
@@ -296,8 +368,17 @@ function C.done(state,evidence)
     evidence.terminals={}
     for i,body in ipairs({state.body,state.nextBody})do
         local status=ack.observe(body,state.receipts and state.receipts[body])
-        if status=='started' then return false end
+        if status=='started' or not status and state.ids.case==F.adjacent then return false end
         evidence.terminals[i]=status or false
+    end
+    if state.ids.case==F.adjacent then
+        assert(evidence.terminals[1]=='completed' and evidence.terminals[2]=='completed',
+            'the adjacent Host feeds did not both receive accepted completion')
+        -- Wait for the owner's inventory, stats and XP to catch up independently.
+        local current=F.snapshot(state)
+        if not F.firstPaid(state.ids,current) then return false end
+        state.first=current
+        Events.OnServerCommand.Remove(state.onFeedStarted)
     end
 end
 return C

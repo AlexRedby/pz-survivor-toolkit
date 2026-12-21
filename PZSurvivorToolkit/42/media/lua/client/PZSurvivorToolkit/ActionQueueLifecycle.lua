@@ -89,6 +89,10 @@ local function enabled(action)
     local fire = Toolkit.ActionQueueFire
     return Toolkit.Settings and Toolkit.Settings.actionQueue() or media and media.tracks(action)
         or fire and fire.ownsDisabledKindling and fire.ownsDisabledKindling(action)
+        -- In SP perform can start the next meal before complete charges
+        -- this one. Wait for the same native completion with the editor off.
+        or action and action.Type == "PZSurvivorToolkitFeedFromBag" and PZSurvivorToolkitFeedFromBag
+            and getmetatable(action) == PZSurvivorToolkitFeedFromBag and not isClient()
 end
 
 local function owned(queue, action)

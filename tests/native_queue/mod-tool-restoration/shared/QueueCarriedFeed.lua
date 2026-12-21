@@ -4,7 +4,9 @@ local Supplies=require 'QueueCarriedFeedSupplies'
 local preflight=require 'QueuePreflight'
 local F={seed='animal-feed-carried-seed',reload='animal-feed-carried-reload'}
 F.lost='animal-feed-carried-bag-lost'
+F.adjacent='animal-feed-carried-bag-adjacent'
 local bagFeed,repeatBag='animal-feed-carried-bag','animal-feed-carried-bag-repeat'
+local function repeatBagCase(case) return case==repeatBag or case==F.adjacent end
 
 function F.holder(player,ids)
     local holder=player:getPrimaryHandItem()
@@ -35,7 +37,7 @@ function F.snapshot(state,exactStats)
         row.contents=source:getItems():size()
         row.inBag=food and food:getContainer()==source and food:getFullType()=='Base.Carrots'
             and source:getItemById(ids.toolId)==food or false
-        if ids.case==F.lost or ids.case==repeatBag then row.husbandry=p:getXp():getXP(Perks.Husbandry) end
+        if ids.case==F.lost or repeatBagCase(ids.case) then row.husbandry=p:getXp():getXP(Perks.Husbandry) end
         if ids.case==F.lost then
             row.inRoot=food and food:getContainer()==root and root:getItemWithID(ids.toolId)==food
                 and food:getFullType()=='Base.Carrots' or false
@@ -72,17 +74,17 @@ function F.prepare(p,case,at,proof)
         Supplies.seed(p,ids)
     else
         local bag
-        if case==bagFeed or case==repeatBag or case==F.lost then bag=assert(root:AddItem('Base.Bag_Schoolbag')) end
+        if case==bagFeed or repeatBagCase(case) or case==F.lost then bag=assert(root:AddItem('Base.Bag_Schoolbag')) end
         local source=bag and bag:getItemContainer() or root
         local food=assert(source:AddItem('Base.Carrots'))
         if isServer() then sendAddItemToContainer(root,bag or food) end
         ids.toolId=food:getID()
         if bag then ids.bagId=bag:getID() end
-        if case=='animal-feed-carried-repeat' or case==repeatBag then
+        if case=='animal-feed-carried-repeat' or repeatBagCase(case) then
             -- At .54 hunger the hen eats .06 of a fresh .08 carrot.
             -- Replaying just the .02 remainder would leave her hungry.
             -- Seed only before pickup. Never refill hunger between the two feeds.
-            ids.initialHunger=case==repeatBag and .54 or .36
+            ids.initialHunger=repeatBagCase(case) and .54 or .36
         end
     end
     Animals.seedTarget(p,ids)
@@ -90,7 +92,7 @@ function F.prepare(p,case,at,proof)
     ids.baseline=F.snapshot(state)
     if ids.initialHunger then
         -- Observe the first debit independently on SP / Host authority.
-        -- The owner also snapshots it while the second action is pending.
+        -- The owner takes a separate snapshot in its own completion flow.
         state.observeDebit=function()
             local current=F.snapshot(state)
             if F.firstPaid(ids,current) then
@@ -107,7 +109,7 @@ end
 function F.firstPaid(ids,row)
     if Supplies.isCase(ids.case) then return Supplies.firstPaid(ids,row) end
     return row.carrier and row.food and row.food>ids.baseline.food and row.fed
-        and (ids.case~=repeatBag or row.husbandry>ids.baseline.husbandry)
+        and (not repeatBagCase(ids.case) or row.husbandry>ids.baseline.husbandry)
 end
 
 function F.resolve(p,ids)

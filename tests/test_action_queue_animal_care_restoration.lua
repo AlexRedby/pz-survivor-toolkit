@@ -342,6 +342,30 @@ for _,client in ipairs({false,true})do
             return b.list({'Vegetables'})
         end
     end
+    if not client then
+        local function pair(editor)
+            -- SP can call StartAction for the next row from inside perform, before
+            -- the engine calls complete on the first row. No walk separates these.
+            local b,_,hen=carriedFixture(false,fromBag,editor)
+            local q,p=b.queue,b.player
+            q:resetQueue()
+            local sounds=0
+            p.playSound=function()sounds=sounds+1;return 9 end
+            p.StartAction=function(_,native)b.start(native:getTable())end
+            local choose=b.env.AnimalContextMenu.onFeedAnimalFood
+            choose(p,hen,b.tool)
+            choose(p,hen,b.tool)
+            local first,second=q.queue[1],q.queue[2]
+            assert(q.current==first and first.startedMeal and not second.action and sounds==1)
+            b.dispatch(first,'perform')
+            assert(q.current==second and b.feedings==1 and b.tool.food==-.1)
+            assert(not second.startedMeal and sounds==1 and not b.blocked and second:getDuration()==1,
+                'the full animal started a second feeding timer or sound')
+            b.dispatch(second,'perform')
+            assert(not q.current and b.feedings==1 and b.tool.food==-.1 and not b.blocked)
+        end
+        pair(true);pair(false)
+    end
     for _,editor in ipairs({true,false})do
         local b,carrier,hen,feed=carriedFixture(client,fromBag,editor)
         local pack=b.source:getContainingItem()

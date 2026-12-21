@@ -94,7 +94,7 @@ def supply_fixture(case, *, host, editor):
 
 class AnimalRestorationReceipts(unittest.TestCase):
     def test_carried_bag_keeps_the_selected_food_and_both_hands(self):
-        for case in animal.BAGS:
+        for case in (animal.BAG_FEED, animal.BAG_REPEAT, animal.BAG_LOST):
             repeat = case == animal.BAG_REPEAT
             before = dict(case=case, carrier=False, animal=False, fed=False, tool=7, food=-.08,
                           bag=23, contents=1, inBag=True, worn=False)
@@ -145,6 +145,80 @@ class AnimalRestorationReceipts(unittest.TestCase):
                     self.assertFalse(animal.result_errors(ids, dict(result, food=-.0199, husbandry=2), authority=authority))
                     bad = dict(result, first=dict(first, inBag=False))
                     self.assertTrue(animal.result_errors(ids, bad, authority=authority))
+
+    def test_adjacent_bag_feeds_require_one_payment_and_skip_before_native_meal_start(self):
+        case = animal.BAG_ADJACENT
+        walk, feed = 'ISWalkToTimedAction', 'PZSurvivorToolkitFeedFromBag'
+        before = dict(case=case, carrier=False, animal=False, fed=False, tool=7, food=-.08,
+                      bag=23, contents=1, inBag=True, worn=False, husbandry=0)
+        picked = dict(before, carrier=31, animal=27, worn=True)
+        first = dict(picked, fed=True, food=-.02, husbandry=1)
+        after = dict(first, first=first)
+        first_start = dict(luaTime=150, nativeTime=150, startedMeal=True, sound=True)
+        skip = dict(luaTime=1, nativeTime=1, startedMeal=False, sound=False)
+        for host in (False, True):
+            with self.subTest(host=host):
+                ids = dict(case=case, baseline=before, toolId=7, targetId=27, bagId=23, host=host, initialHunger=.54)
+                phases = ('perform',) if host else ('perform', 'complete')
+                observed = [f'{action}-{phase}' for action in ('first', 'second') for phase in phases] + ['tail-perform']
+                authority = dict(after, authority=True)
+                row = dict(case=case, before=before, picked=picked, after=after, authority=authority,
+                           producer='onFeedAnimalFood', bodyType=feed, bodyDuration=150,
+                           menu='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp',
+                           bodyProgress=True, tailProgress=True, tailArrived=True, usedAnimal=27, usedTool=7,
+                           editor=True, denial='edit_unknown', nextDenial='edit_unknown', finished=[1, 2],
+                           diagnostics=dict(transfers=[]), actions=[dict(type=t) for t in (walk, feed, feed, walk)],
+                           adjacentPhases=observed, firstStart=first_start, secondStart=skip)
+                if host:
+                    row['terminals'] = ['completed', 'completed']
+                else:
+                    row['second'] = first
+                selection = dict(cases=[case], kind='mp' if host else 'sp', mode='toolkit', clients=1,
+                                 languages=['EN'], mods=adapter.MODS, options={'mp_host': host})
+                adapter.validate(selection)
+                with self.assertRaises(ValueError):
+                    adapter.validate(dict(selection, cases=[case, animal.BAG_REPEAT]))
+                self.assertEqual([], animal.seed_errors(ids))
+                self.assertEqual([], animal.evidence_errors(row, ids, selection))
+                extra_walk = [dict(type=t) for t in (walk, feed, walk, feed, walk)]
+                for change in (dict(actions=extra_walk), dict(adjacentPhases=observed[1:]),
+                               dict(tailArrived=False), dict(firstStart=dict(first_start, startedMeal=False)),
+                               *(dict(secondStart=dict(skip, **bad)) for bad in (
+                                   dict(luaTime=150), dict(nativeTime=150), dict(startedMeal=True),
+                                   dict(sound=True), dict(nativeTime=True)))):
+                    self.assertTrue(animal.evidence_errors(dict(row, **change), ids, selection), change)
+                if host:
+                    self.assertTrue(animal.evidence_errors(dict(row, terminals=['completed', 'rejected']), ids, selection))
+                else:
+                    self.assertTrue(animal.evidence_errors(dict(row, second=picked), ids, selection))
+                for is_authority in (False, True):
+                    result = dict(after, authority=is_authority)
+                    self.assertEqual([], animal.result_errors(ids, result, authority=is_authority))
+                    for change in (dict(food=-.0199), dict(husbandry=2), dict(food=-.0199, husbandry=2)):
+                        self.assertTrue(animal.result_errors(ids, dict(result, **change), authority=is_authority))
+                with tempfile.TemporaryDirectory() as directory:
+                    def write(role, records):
+                        (Path(directory) / (role + '-launch.log')).write_text(''.join(
+                            common.PREFIX + name + ' ' + json.dumps(value) + '\n' for name, value in records))
+
+                    authority_log = [('PREPARED', ids), ('AUTHORITY', authority)]
+                    completion = ('COMPLETE', dict(cases=[case]))
+                    if host:
+                        write('server', authority_log)
+                        authority_log = []
+                    write('client1', [*authority_log, ('EVIDENCE', row), completion])
+                    self.assertEqual([], common.verify(directory, selection, {})['issues'])
+
+                    # The owner may sample after both ACKs, so compare its
+                    # observed debit/XP to the separately sampled authority.
+                    wrong_payment = dict(first, husbandry=2)
+                    wrong_after = dict(wrong_payment, first=wrong_payment)
+                    wrong = dict(row, after=wrong_after)
+                    if not host:
+                        wrong['second'] = wrong_payment
+                    write('client1', [*authority_log, ('EVIDENCE', wrong), completion])
+                    self.assertIn(f'{case}: Owner and authority physical receipts differ',
+                                  common.verify(directory, selection, {})['issues'])
 
     def test_carried_feed_requires_the_entire_exact_fresh_carrot(self):
         case = animal.CARRIED_FEED
