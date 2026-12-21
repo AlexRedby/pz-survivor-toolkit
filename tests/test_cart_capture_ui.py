@@ -14,6 +14,26 @@ ENTITY = GAME/'media/lua/client/Entity/ISEntityUI.lua'
 NEAT_CONTEXT_MENU = Path(os.environ['PZ_NEAT_BUILDING_CONTEXT_MENU']) if os.environ.get('PZ_NEAT_BUILDING_CONTEXT_MENU') else None
 LUA = shutil.which('luajit')
 
+# These checks start after fixture admission and own their event bus.
+CAPTURE_MODULES = r'''
+    local preflight = {
+        onTick=function(events, fn) events.OnTick.Add(fn) end,
+        removeTick=function(events, fn) events.OnTick.Remove(fn) end,
+    }
+    function require(name)
+        if name=='QueuePreflight' then return preflight end
+        assert(name=='ISUI/ISUIHandler' or name=='Entity/ISEntityUI' or name=='ISUI/ISPanel'
+            or name=='neat_building/nb_modoptions' or name=='SaucedCarts/Core' or name=='SaucedCarts/CartVisuals', name)
+    end
+    function getCore()
+        return {isTutorial=function() return false end,getGameMode=function() return 'Sandbox' end,
+            getScreenHeight=function() return 900 end}
+    end
+    layoutReads=0
+    GameFile={ENTITY_LAYOUT={lines=function() layoutReads=layoutReads+1;return {} end}}
+    function iter(lines) return ipairs(lines) end
+'''
+
 
 @unittest.skipUnless(LUA and NATIVE.is_file() and ENTITY.is_file(), 'Requires LuaJIT and native ISUIHandler.lua (PZ_GAME)')
 class CaptureUIChecks(unittest.TestCase):
@@ -30,7 +50,7 @@ class CaptureUIChecks(unittest.TestCase):
             Keyboard={KEY_F5=63,KEY_F6=64,KEY_F7=65,KEY_F8=66,KEY_F9=67}
             local callbacks={}
             Events={}
-            for _,name in ipairs({'OnGameStart','OnTick','OnMainMenuEnter','OnPostSave'}) do
+            for _,name in ipairs({'OnGameStart','OnTick','OnMainMenuEnter','OnPostSave','OnElectricityChanged'}) do
                 local values={};callbacks[name]=values
                 Events[name]={Add=function(fn) values[#values+1]=fn end,
                     Remove=function(fn) for i=#values,1,-1 do if values[i]==fn then table.remove(values,i) end end end}
@@ -53,17 +73,11 @@ class CaptureUIChecks(unittest.TestCase):
             function isIngameState() return true end
             function cartLabCaptureUIVisible() return nativeVisible end
             function cartLabCaptureUIRender(value) renderHidden=value;renderCalls=renderCalls+1 end
-            function require(name) assert(name=='ISUI/ISUIHandler' or name=='Entity/ISEntityUI') end
-            function getCore() return {getGameMode=function() return 'Sandbox' end} end
-            function getFileReader(name,create)
-                assert(name=='entityLayout.ini' and create)
-                return {readLine=function() return nil end,close=function() end}
-            end
             local finished=true
             local player={hasTimedActions=function() return timed end}
             function equip() error('UI toggle must not change cart/equipment') end
         '''
-        script=setup+'\ndofile('+json.dumps(str(NATIVE))+')\ndofile('+json.dumps(str(ENTITY))+')\n'
+        script=CAPTURE_MODULES+setup+'\ndofile('+json.dumps(str(NATIVE))+')\ndofile('+json.dumps(str(ENTITY))+')\n'
         script+=f'config.hideUI={"nil" if hide is None else str(hide).lower()};bindingConflict={str(bound).lower()}\n'
         script+='function loadCaptureUI()\n'+helper+'\nend\nloadCaptureUI()\n'+key_handler+'\n'+initial+'\n'+checks
         result=subprocess.run([LUA,'-'],input=script,text=True,capture_output=True)
@@ -126,22 +140,19 @@ class CaptureUIEntityInitializationChecks(unittest.TestCase):
         setup = r'''
             CartMotionConfig={disposable=true,cartType='SaucedCarts.ShoppingCart'}
             local player={getPlayerNum=function() return 0 end,getPrimaryHandItem=function() return nil end,
-                setGodMod=function() end,setNoClip=function() end,hasTimedActions=function() return true end}
+                setGodMod=function() end,hasTimedActions=function() return true end}
+            function player:setNoClip(...)
+                assert(self==player and select('#',...)==1 and (...)==false,'setNoClip expects one false argument')
+                self.noClip=false
+            end
             function getPlayer() return player end
             function getSpecificPlayer(num) assert(num==0);return player end
             function getWorld() return {getWorld=function() return 'CartTestArea' end} end
             function isClient() return false end
             function isServer() return false end
             function isIngameState() return true end
-            function require(name) end
-            function getCore() return {getGameMode=function() return 'Sandbox' end,getScreenHeight=function() return 900 end} end
-            layoutReads=0
-            function getFileReader(name,create)
-                assert(name=='entityLayout.ini' and create);layoutReads=layoutReads+1
-                return {readLine=function() return nil end,close=function() end}
-            end
             Events={}
-            for _,name in ipairs({'OnTick','OnMainMenuEnter','OnKeyPressed','OnPlayerUpdate','OnPostSave','OnGameStart'}) do
+            for _,name in ipairs({'OnTick','OnMainMenuEnter','OnKeyPressed','OnPlayerUpdate','OnPostSave','OnGameStart','OnElectricityChanged'}) do
                 Events[name]={Add=function() end,Remove=function() end}
             end
             function table.wipe(values) for key in pairs(values) do values[key]=nil end end
@@ -176,6 +187,7 @@ class CaptureUIEntityInitializationChecks(unittest.TestCase):
             end}
         '''
         checks = r'''
+            assert(getPlayer().noClip==false,'bootstrap must keep collision enabled')
             assert(CartLabCaptureUIHidden and renderHidden and not nativeVisible)
             assert(layoutReads==1 and ISEntityUI.players and not ISEntityUI.players[0])
             assert(ISWorldObjectContextMenu.createMenu==originalWrapper,'bootstrap must retain installed menu handler')
@@ -185,7 +197,7 @@ class CaptureUIEntityInitializationChecks(unittest.TestCase):
             assert(layoutReads==1,'repeated capture toggles must preserve loaded layout')
             assert(ISWorldObjectContextMenu.createMenu(0,expectedObjects,50,50,false)=='native-menu' and menuCalls==2)
         '''
-        script = setup
+        script = CAPTURE_MODULES + setup
         for path in (ENTITY, NATIVE, NEAT_CONTEXT_MENU):
             script += '\ndofile(' + json.dumps(str(path)) + ')\n'
         script += 'local originalWrapper=ISWorldObjectContextMenu.createMenu\n'

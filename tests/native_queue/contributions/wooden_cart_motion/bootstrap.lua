@@ -72,7 +72,8 @@ if config.authoredClip~=nil then player:setVariable('ToolkitWoodCartClipPilot',c
 local clips={['SaucedCarts.ShoppingCart']='Toolkit_ShoppingCart_Pickup',['SaucedWheelbarrow.WheelbarrowMetal']='Toolkit_MetalCart_Pickup'}
 local authoredClip=clips[expectedCart] or 'Toolkit_WoodCart_Pickup'
 if config.authoredClip~=false then assert(cartLabClipInfo(authoredClip)~='missing','Authored cart clip missing: '..authoredClip) end
-player:setGodMod(true);player:setNoClip(false,true)
+player:setGodMod(true)
+player:setNoClip(false)
 local cart=player:getPrimaryHandItem()
 local finished=true
 cartLabDrive(-1);cartLabGait(0);setGameSpeed(1)
