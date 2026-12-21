@@ -135,7 +135,7 @@ object BuildChecks {
             ),
             "fixture server grid",
         )
-        connection = unsafe.allocateInstance(Connection::class.java) as Connection
+        connection = socketFreeConnection(unsafe, Connection::class.java)
         connection.bytes = ByteBuffer.allocate(4096)
         connection.messages = ArrayList()
         val engine = unsafe.allocateInstance(UdpEngine::class.java) as UdpEngine

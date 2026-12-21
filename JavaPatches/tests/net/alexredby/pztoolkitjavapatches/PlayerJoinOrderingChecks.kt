@@ -53,11 +53,9 @@ object PlayerJoinOrderingChecks {
         fun <T> bare(type: Class<T>): T = type.cast(unsafe.allocateInstance(type))
         val injury = PacketType.PlayerInjuries
         val connected = PacketType.ConnectedPlayer
-        fun connection() = bare(Connection::class.java).also {
-            it.frames = mutableListOf()
-            NativeFixtureAccess.set(it, "packets", hashMapOf(injury to PlayerInjuriesPacket()))
-            NativeFixtureAccess.set(it, "hashes", HashMap<Any, Any>())
-        }
+        fun connection() = socketFreeConnection(
+            unsafe, Connection::class.java, injury to PlayerInjuriesPacket(),
+        ).also { it.frames = mutableListOf() }
         fun actor(id: Short) = bare(Actor::class.java).also {
             it.onlineId = id
             it.ai = bare(NetworkPlayerAI::class.java)

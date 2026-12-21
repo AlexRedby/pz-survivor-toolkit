@@ -48,7 +48,7 @@ object QueueManagerChecks {
     private fun player(id: Short): IsoPlayer =
         (unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer).apply { onlineId = id }
     private fun connection(vararg players: IsoPlayer): Connection =
-        (unsafe.allocateInstance(Connection::class.java) as Connection).apply {
+        socketFreeConnection(unsafe, Connection::class.java).apply {
             this.players = arrayOf(*players)
             bytes = ByteBuffer.allocate(1024)
         }

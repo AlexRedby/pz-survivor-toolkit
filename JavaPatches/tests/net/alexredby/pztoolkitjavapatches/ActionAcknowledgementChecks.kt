@@ -121,14 +121,10 @@ object ActionAcknowledgementChecks {
         type.getDeclaredField(name).apply { isAccessible = true }
 
     private fun connection(): Connection {
-        val result = unsafe.allocateInstance(Connection::class.java) as Connection
+        val result = socketFreeConnection(unsafe, Connection::class.java)
         result.bytes = ByteBuffer.allocate(8192)
         result.messages = ArrayList()
         result.order = ArrayList()
-        require(
-            Accessor.trySet(result, "limits", HashMap<Any, Any>()),
-            "fixture connection packet limits",
-        )
         return result
     }
 

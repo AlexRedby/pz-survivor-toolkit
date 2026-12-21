@@ -1,9 +1,5 @@
 # Toolkit maintenance plan
 
-## Java Patches compatibility on Build 42.23
-
-- [ ] Give the constructor-free packet test connections one native rate-limit initialization path. Keep real validation and check client sends, server responses and radio state.
-
 ## Build 42.23 compatibility
 
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.

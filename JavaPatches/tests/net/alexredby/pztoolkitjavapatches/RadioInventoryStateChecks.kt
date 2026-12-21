@@ -65,9 +65,8 @@ object RadioInventoryStateChecks {
     }
 
     private fun connection(): Connection =
-        (unsafe.allocateInstance(Connection::class.java) as Connection).apply {
+        socketFreeConnection(unsafe, Connection::class.java).apply {
             packets = ArrayList()
-            set(this, zombie.network.PacketsCache::class.java, "limits", HashMap<Any, Any>())
             set(this, UdpConnection::class.java, "fullyConnected", true)
             set(this, UdpConnection::class.java, "players", arrayOfNulls<IsoPlayer>(4))
         }

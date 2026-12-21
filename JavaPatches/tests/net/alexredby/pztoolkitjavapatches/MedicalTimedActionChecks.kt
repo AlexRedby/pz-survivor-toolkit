@@ -292,7 +292,7 @@ object MedicalTimedActionChecks {
         GameServer.server = true
         GameClient.client = false
         GameServer.IDToPlayerMap.put(19.toShort(), doctor)
-        incomingConnection = unsafe.allocateInstance(Connection::class.java) as Connection
+        incomingConnection = socketFreeConnection(unsafe, Connection::class.java)
         incomingConnection.players = arrayOf(doctor, null, null, null)
         incomingConnection.bytes = ByteBuffer.allocate(1024)
         LuaManager.env.rawset("ISBaseTimedAction", LuaManager.platform.newTable())
@@ -357,7 +357,7 @@ object MedicalTimedActionChecks {
         existing.testArgs = oldArgs
         val actions = field(ActionManager::class.java, "actions").get(null) as Queue<Any>
         actions.add(existing)
-        val connection = unsafe.allocateInstance(Connection::class.java) as Connection
+        val connection = socketFreeConnection(unsafe, Connection::class.java)
         connection.bytes = ByteBuffer.allocate(1024)
         stale.processServer(PacketTypes.PacketType.NetTimedAction, connection)
         require(acknowledgements == 1 && constructors == 0, "native Reject acknowledgement lost")

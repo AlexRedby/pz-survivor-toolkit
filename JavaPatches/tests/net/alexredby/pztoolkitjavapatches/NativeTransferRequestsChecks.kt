@@ -366,10 +366,8 @@ object NativeTransferRequestsChecks {
         val destination = ItemContainer("crate", null, secondActor)
         val item = LuaManager.env.rawget("FirstItem") as InventoryItem
         fun connection(): Connection =
-            (unsafe.allocateInstance(Connection::class.java) as Connection).apply {
+            socketFreeConnection(unsafe, Connection::class.java).apply {
                 bytes = ByteBuffer.allocate(4096)
-                // Unsafe skips PacketsCache construction. Keep native send rate checks active.
-                NativeFixtureAccess.set(this, "limits", HashMap<PacketTypes.PacketType, java.util.Deque<Long>>())
                 GameClient.connection = this
                 nativeQueue.clear()
             }
@@ -968,17 +966,15 @@ object NativeTransferRequestsChecks {
             }
             override fun cancelPacket() = error("native physical fixture unexpectedly canceled transport")
         }
-        val wire = unsafe.allocateInstance(ServerConnection::class.java) as ServerConnection
-        // Unsafe avoids opening RakNet; initialize this socket double's recording state.
+        val removeType = PacketTypes.PacketType.RemoveInventoryItemFromContainer
+        val removeHandler = field(PacketTypes.PacketType::class.java, "handler").get(removeType) as Class<*>
+        val wire = socketFreeConnection(
+            unsafe, ServerConnection::class.java,
+            removeType to (removeHandler.getDeclaredConstructor().newInstance() as zombie.network.packets.INetworkPacket),
+        )
         field(ServerConnection::class.java, "bytes").set(wire, ByteBuffer.allocate(4096))
         field(ServerConnection::class.java, "packetTypes").set(wire, ArrayList<Short>())
         field(ServerConnection::class.java, "terminal").set(wire, ArrayList<Transaction.TransactionState>())
-        val removeType = PacketTypes.PacketType.RemoveInventoryItemFromContainer
-        val removeHandler = field(PacketTypes.PacketType::class.java, "handler").get(removeType) as Class<*>
-        field(zombie.network.PacketsCache::class.java, "packets").set(wire,
-            hashMapOf(removeType to removeHandler.getDeclaredConstructor().newInstance()))
-        field(zombie.network.PacketsCache::class.java, "hashes").set(wire, HashMap<Any, Any>())
-        field(zombie.network.PacketsCache::class.java, "limits").set(wire, HashMap<Any, Any>())
         fun player(id: Short): IsoPlayer {
             val value = unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer
             value.onlineId = id

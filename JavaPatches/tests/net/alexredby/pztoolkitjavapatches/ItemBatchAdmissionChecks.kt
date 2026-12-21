@@ -492,7 +492,7 @@ object ItemBatchAdmissionChecks {
         val c = item(nestedSource, 1f)
         val d = item(nestedSource, 1f)
         val inner = packet(entry(c, nestedDestination), entry(d, nestedDestination))
-        val nestedConnection = unsafe.allocateInstance(Connection::class.java) as Connection
+        val nestedConnection = socketFreeConnection(unsafe, Connection::class.java)
         nestedConnection.players = connection.players
         nestedConnection.bytes = ByteBuffer.allocate(1024)
         b.onWeight = {
@@ -604,7 +604,7 @@ object ItemBatchAdmissionChecks {
         player.cheats = zombie.characters.PlayerCheats()
         field(zombie.iso.IsoObject::class.java, "ecsComponentMap")
             .set(player, HashMap<Any?, Any?>())
-        connection = unsafe.allocateInstance(Connection::class.java) as Connection
+        connection = socketFreeConnection(unsafe, Connection::class.java)
         connection.players = arrayOf(player)
         connection.bytes = ByteBuffer.allocate(1024)
         ServerOptions.getInstance().safehouseAllowLoot.setValue(true)
