@@ -349,6 +349,8 @@ class BuildChecks(unittest.TestCase):
                     'net.alexredby.pztoolkitjavapatches.QueueOwnershipChecks',
                     'net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks',
                     'net.alexredby.pztoolkitjavapatches.WashFixSourceChecks',
+                    'net.alexredby.pztoolkitjavapatches.GridScanChecks',
+                    'net.alexredby.pztoolkitjavapatches.CartShoppingLayoutChecks',
                     'net.alexredby.pztoolkitjavapatches.QueueHandEventFactsChecks',
                     'net.alexredby.pztoolkitjavapatches.HandEventRecipeSourceChecks'}
         self.assertEqual(build.EXPLICIT_ONLY_CHECKS, workshop)
@@ -371,7 +373,8 @@ class BuildChecks(unittest.TestCase):
                     self.assertEqual(compilations, [])
 
     def test_workshop_source_check_remains_explicitly_selectable(self):
-        for name in ('DamnLibraryBatteryRecipeChecks', 'WashWaterRuleChecks', 'QueueOwnershipChecks'):
+        for name in ('DamnLibraryBatteryRecipeChecks', 'WashWaterRuleChecks', 'QueueOwnershipChecks',
+                     'GridScanChecks', 'CartShoppingLayoutChecks'):
             with self.subTest(name=name):
                 self.run_build('--check', '--test', name)
                 self.assertEqual([call.args[0][-1] for call in self.java_calls()],
