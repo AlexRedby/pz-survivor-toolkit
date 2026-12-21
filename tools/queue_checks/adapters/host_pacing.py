@@ -146,9 +146,9 @@ _COST_STAGES = {'cell', 'bake', 'chunk', 'network', 'zombie_packet', 'zombie_fre
                 'zombie_reuse', 'character_callbacks', 'zombie_callbacks'}
 
 
-def _outside_cpu_budget(window, next_start):
-    """Maximum time in the swap that might not be game-thread CPU."""
-    budget = window['end_ns'] - window['start_ns']
+def _stage_cpu_min(window, next_start, calls):
+    """Bound CPU in each game step without assigning its pauses to another step."""
+    total = 0
     for step in window['frame_steps']:
         start, cpu = step['start_ns'], step['frame_cpu_ns']
         # Main.Frame reads CPU after each wall timestamp. The next frame's
@@ -156,17 +156,23 @@ def _outside_cpu_budget(window, next_start):
         if cpu is None or start not in next_start:
             continue
         slack = next_start[start] - start - cpu
-        if slack >= 0:
-            budget -= max(0, step['overlap_ns'] - slack)
-    return budget
+        if slack < 0:
+            continue
+        lo = max(start, window['start_ns'])
+        hi = min(step['end_ns'], window['end_ns'])
+        # Serial calls share the step's possible off-CPU time only once.
+        covered = sum(max(0, min(b, hi) - max(a, lo)) for a, b in calls)
+        total += max(0, covered - slack)
+    return total
 
 
-def _add_cost(group, name, duration, overlap, cpu):
+def _add_cost(group, name, start, end, overlap, cpu):
     cost = group.setdefault(name, dict(calls=0, clipped_calls=0, missing_cpu_calls=0,
-                                       overlap_ns=0, cpu_max_ns=0))
+                                       overlap_ns=0, cpu_max_ns=0, intervals=[]))
+    cost['intervals'].append((start, end))
     cost['calls'] += 1
     cost['missing_cpu_calls'] += cpu < 0
-    cost['clipped_calls'] += overlap < duration
+    cost['clipped_calls'] += overlap < end - start
     cost['overlap_ns'] += overlap
     # Stage CPU reads enclose the wall interval. Even a complete call only
     # gives an upper estimate here. Missing clocks leave the full overlap.
@@ -212,18 +218,16 @@ def replay_stage_costs(stages, windows, timings, expected_counts=None):
         last_end[name] = b
         for window, overlap in _overlaps(costs, a, b):
             cpu = int(row.get('cpu_ns', -1))
-            _add_cost(window['inclusive'], name, b - a, overlap, cpu)
+            _add_cost(window['inclusive'], name, a, b, overlap, cpu)
             if name == 'bake':
-                _add_cost(window['bake_flags'], _bake_flag(row), b - a, overlap, cpu)
+                _add_cost(window['bake_flags'], _bake_flag(row), a, b, overlap, cpu)
     if expected_counts is not None and counts != expected_counts:
         raise ValueError('Stage counts by kind differ from the original capture')
     for window, peak in zip(windows, costs):
-        # A given stage can spend the swap's entire slack only once, even
-        # if it runs many times. Never add nested stages to their parents.
-        budget = _outside_cpu_budget(window, next_start)
+        # Never add nested stages to their parents.
         for group in (peak['inclusive'], peak['bake_flags']):
             for cost in group.values():
-                cost['cpu_min_ns'] = max(0, cost['overlap_ns'] - budget)
+                cost['cpu_min_ns'] = _stage_cpu_min(window, next_start, cost.pop('intervals'))
                 if cost['cpu_min_ns'] > cost['cpu_max_ns']:
                     # Conflicting estimates. Keep the wall limit only.
                     cost.update(cpu_min_ns=0, cpu_max_ns=cost['overlap_ns'], clock_conflict=True)

@@ -502,7 +502,7 @@ class HostDrivingTests(unittest.TestCase):
     def test_replay_bounds_clip_serial_calls_without_combining_nested_stages(self):
         # CPU reads fit between consecutive frame starts, including the gap.
         timings = [dict(channel='game', start_ns=a, end_ns=b, cpu_start_ns=0, cpu_end_ns=c)
-                   for a, b, c in [(115, 150, 33), (151, 160, -1)]]
+                   for a, b, c in [(119, 149, 29), (151, 160, -1)]]
         timings += [dict(channel='swap', phase='2', start_ns=a, end_ns=b, speed_kmh=70)
                     for a, b in [(80, 100), (100, 120), (120, 150)]]
         windows = host_pacing.summarize(timings)['slowest_fast']
@@ -518,6 +518,9 @@ class HostDrivingTests(unittest.TestCase):
         self.assertEqual(early['inclusive']['character_callbacks']['cpu_min_ns'], 0)
         self.assertNotIn('zombie_callbacks', early['inclusive'])
         self.assertEqual(late['inclusive']['zombie_fresh']['cpu_max_ns'], 24)
+        # Reuse has no CPU counter. Five units are in the step, three may
+        # be off CPU and the gap contributes nothing to the lower bound.
+        self.assertEqual(late['inclusive']['zombie_reuse']['cpu_min_ns'], 2)
         self.assertEqual(late['inclusive']['zombie_reuse']['cpu_max_ns'], 6)
         self.assertIsNone(windows[0]['inclusive_stages']['zombie_fresh']['full_cpu_ns'])
         with self.assertRaisesRegex(ValueError, 'Overlapping'):
@@ -540,6 +543,24 @@ class HostDrivingTests(unittest.TestCase):
         self.assertEqual(flags['unknown']['missing_cpu_calls'], 1)
         self.assertEqual(cost['inclusive']['bake']['cpu_max_ns'], 19)
         self.assertEqual(host_pacing.replay_stage_costs(rows, [], []), (len(rows), []))
+
+    def test_replay_confines_pauses_to_the_step_containing_each_call(self):
+        # The first step has at most one unit of slack. The second can stall
+        # throughout its draw and the third has no usable CPU clock.
+        timings = [dict(channel='game', start_ns=a, end_ns=b, cpu_start_ns=0, cpu_end_ns=cpu)
+                   for a, b, cpu in [(90, 119, 29), (120, 145, 4), (150, 175, -1), (180, 190, 5)]]
+        timings += [dict(channel='swap', phase='2', start_ns=a, end_ns=b, speed_kmh=70)
+                    for a, b in [(85, 100), (100, 160)]]
+        windows = host_pacing.summarize(timings)['slowest_fast']
+        rows = [dict(stage='bake', start_ns=a, end_ns=b, cpu_ns=cpu, dirty_mask=mask)
+                for a, b, cpu, mask in [(98, 107, 9, 512), (110, 117, 7, 512),
+                                        (122, 130, 2, 32), (152, 162, -1, 32)]]
+        _, (peak,) = host_pacing.replay_stage_costs(rows, windows, timings)
+        self.assertEqual(peak['inclusive']['bake'],
+                         dict(calls=4, clipped_calls=2, missing_cpu_calls=1, overlap_ns=30,
+                              cpu_min_ns=13, cpu_max_ns=24))
+        self.assertEqual(peak['bake_flags']['create']['cpu_min_ns'], 13)
+        self.assertEqual(peak['bake_flags']['lighting_only']['cpu_min_ns'], 0)
 
     def test_replay_charges_frame_slack_once_and_falls_back_when_clocks_conflict(self):
         windows = [dict(start_ns=100, end_ns=140, inclusive_stages={}, frame_steps=[
