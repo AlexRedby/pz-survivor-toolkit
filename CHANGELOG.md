@@ -2629,6 +2629,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.58
+
+- Fixed a Lua error when a cow flees before Milk All picks its first container. Milking ends with every container intact. A cow startled after selection can still spill the chosen container.
+
 ### 0.2.57
 
 - Updated the exact queue binding for Toolkit 0.2.209 so the compiled checks remain active with the Neat Crafting memory fix.

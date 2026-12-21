@@ -2,11 +2,16 @@ require 'TimedActions/Animals/ISMilkAnimal'
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local C={}
 
+local function inputs(s,bucket,all)
+    if s.ids.reserve then return bucket==nil and all==true end
+    return bucket==s.bucket and all==false
+end
+
 local function find(menu,s,callback)
     local found
     for _,option in ipairs(menu.options)do
         if option.target==s.animal and option.onSelect==callback and option.param1==s.player
-                and option.param2==s.bucket and option.param3==false then
+                and inputs(s,option.param2,option.param3)then
             assert(not found,'duplicate milking menu entry')
             found=option
         end
@@ -29,16 +34,27 @@ function C.open(s)
     local option=assert(find(menu,s,callback),'no exact native milking menu entry')
     assert(not option.notAvailable and not p:hasFullInventory(),'milking disabled')
     assert(not s.menu and not s.bucket:getFluidContainer():isFull(),'milking offer lacks free capacity')
+    if s.reserve then
+        local list=p:getInventory():getAvailableFluidContainer(s.ids.vessel.fluid)
+        assert(list:size()==2 and list:get(0)==s.bucket and list:get(1)==s.reserve,
+            'unexpected Milk All candidates or order')
+        local offer={case=s.ids.case,first=list:get(0):getID(),second=list:get(1):getID(),
+            all=option.param3,unselected=option.param2==nil}
+        print('[ANIMAL_TERMINAL] ALL_MENU '..require('QueueHealthEvents').encode(offer))
+    end
     s.menu=menu
     s.option=option
 end
 
 function C.enqueue(s)
-    if s.ids.case~='milk-no-room' then C.open(s)end
+    if not s.menu then C.open(s)end
     local p,a=s.player,s.animal
     local menu,option=s.menu,s.option
     assert(option and option==find(menu,s,AnimalContextMenu.onMilkAnimal),'milking option changed')
-    if not isClient()then a:getBehavior():setBlockMovement(false)end
+    if s.reserve then
+        local first=p:getInventory():getFirstAvailableFluidContainer(s.ids.vessel.fluid)
+        assert(first==(s.ids.case=='milk-all-missing'and s.reserve or s.bucket),'unexpected first available vessel')
+    end
     s.actions={}
     option.onSelect(option.target,option.param1,option.param2,option.param3)
     menu:hideAndChildren()
@@ -48,9 +64,21 @@ function C.enqueue(s)
     s.approach=actions[1]
     local body=actions[2]
     assert(body and getmetatable(body)==ISMilkAnimal and body.animal==a and body.character==p
-        and body.bucket==s.bucket and body.all==false and body.maxTime==-1 and body.timePerLiter==40,
+        and inputs(s,body.bucket,body.all) and body.maxTime==-1 and body.timePerLiter==40,
         'native milking inputs changed')
     return body
+end
+
+function C.verifyTerminal(s,body)
+    local case=s.ids.case
+    local expected=s.bucket
+    if s.reserve then
+        if isClient() or case=='milk-all-stress'then expected=nil
+        elseif case~='milk-all-full'then expected=s.reserve end
+    end
+    assert(body.animal==s.animal and body.bucket==expected and body.all==(s.reserve~=nil),
+        'milk body changed cow, selection or vessel')
+    return expected and expected:getID() or false
 end
 
 -- Observe even foreign or repeated starts. A full vessel can mask a second

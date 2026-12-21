@@ -74,7 +74,8 @@ function F.prepare(player,caseID,previous,remoteTarget)
  local kind,breedName=milking and 'cow'or'hen',milking and 'holstein'or'rhodeisland'
  local breed=AnimalDefinitions.getDef(kind):getBreedByName(breedName)
  local animal=assert(addAnimal(getCell(),target:getX()+.5,target:getY()+.5,target:getZ(),kind,breed))
- animal:setWild(false);animal:addToWorld();animal:stopAllMovementNow();animal:getBehavior():setBlockMovement(true)
+ animal:setWild(false);animal:addToWorld();animal:stopAllMovementNow()
+ if not milking then animal:getBehavior():setBlockMovement(true)end
  animal:setDebugAcceptance(player,40)
  if not milking then assert(animal:canBePet()and animal:petTimerDone(),'fresh animal pet capability/cooldown unavailable')end
  local book=assert(player:getInventory():AddItem('Base.BookFirstAid1'))
@@ -116,7 +117,8 @@ function F.resolve(player,ids)
  return state
 end
 function F.baseline(state)
- if state.ids.case=='milk-no-room' then require('QueueMilking').fillBeforeSelection(state)end
+ if state.ids.case=='milk-no-room' then require('QueueMilking').fillBeforeSelection(state)
+ elseif state.ids.case=='milk-all-missing' then require('QueueMilking').withdrawBeforeSelection(state)end
  return F.snapshot(state)
 end
 function F.effect(state,value)

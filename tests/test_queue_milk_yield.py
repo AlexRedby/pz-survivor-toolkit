@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from queue_checks.adapters.milk_yield import check, check_fill
+from queue_checks.adapters.milk_yield import check, check_fill, check_withdrawal, match_snapshot
 
 
 YIELD = [(0, .25), (.10000000149011612, .15000000596046448),
@@ -15,17 +15,23 @@ STOP = [(0, 2.049999952316284), (.10000000149011612, 1.9499999284744263),
 STRESS = [(.20000000298023224, .25), (0, .25), (0, .25)]
 
 
-def evidence(case, volumes, locations=None, *, online=1):
-    capacity = 1 if case in ('milk-full', 'milk-no-room') else 10
+def evidence(case, volumes, locations=None, *, online=1, reserve_volumes=None):
+    capacity = 1 if reserve_volumes is not None or case in ('milk-full', 'milk-no-room') else 10
     vessel = dict(id=45, type='Base.WaterBottle' if capacity == 1 else 'Base.Bucket', fluid='CowMilk')
     ids = dict(case=case, vessel=vessel, animal=dict(id=7, online=online, type='cow', breed='holstein'))
     locations = locations if locations is not None else [(True, False)] * len(volumes)
     samples = [
         dict(bucket=45, animal=7, milk=milk, amount=amount, capacity=capacity,
              fluid='CowMilk' if amount else False, primary=amount, full=amount == capacity,
-             root=root, world=world, stress=(100 if case == 'milk-stress' else 0) - index)
+             root=root, world=world, stress=(100 if case in ('milk-stress', 'milk-all-stress') else 0) - index)
         for index, ((amount, milk), (root, world)) in enumerate(zip(volumes, locations, strict=True))
     ]
+    if reserve_volumes is not None:
+        ids['reserve'] = dict(vessel, id=46)
+        for sample, amount in zip(samples, reserve_volumes, strict=True):
+            sample['reserve'] = dict(bucket=46, amount=amount, capacity=capacity,
+                                     fluid='CowMilk' if amount else False, primary=amount,
+                                     full=amount == capacity, root=True, world=False)
     changes = [
         dict(sequence=i, case=case, at=10 if i <= 2 else 29, before=copy.deepcopy(before),
              after=copy.deepcopy(after))
@@ -112,6 +118,105 @@ class PhysicalMilkEvidenceTests(unittest.TestCase):
                     check(ids, baseline, final, changes)
         with self.assertRaises(ValueError):
             check(*evidence('milk-yield', [YIELD[0], YIELD[-1], YIELD[-1]]))
+
+
+def all_evidence(case, rows, *, online=1):
+    return evidence(case, [(first, milk) for first, _, milk in rows],
+                    [(case != 'milk-all-missing', False)] * len(rows), online=online,
+                    reserve_volumes=[reserve for _, reserve, _ in rows])
+
+
+SWITCH = [(.95, 0, .30), (1, 0, .25), (1, .1, .15), (1, .2, .05000000447034836)]
+BOTH_FULL = [(.95, .925, .35), (1, .925, .29999998211860657), (1, 1, .22499999403953552)]
+WITHDRAWN = [(.95, 0, .25), (.95, .1, .15), (.95, .2, .05000000447034836)]
+ALL_STOP = [(.95, 0, 2.05), (1, 0, 2.0), (1, .1, 1.899999976158142)]
+ALL_STRESS = [(.95, 0, .25)]
+
+
+class MilkAllEvidenceTests(unittest.TestCase):
+    def test_native_switch_exhaustion_two_full_withdrawal_cancellation_and_stress(self):
+        for case, rows, liters in (
+            ('milk-all-switch', SWITCH, .25),
+            ('milk-all-full', BOTH_FULL, .125),
+            ('milk-all-missing', WITHDRAWN, .2),
+            ('milk-all-stop', ALL_STOP, .15),
+            ('milk-all-stress', ALL_STRESS, 0),
+        ):
+            for online in (-1, 24):
+                with self.subTest(case=case, online=online):
+                    self.assertAlmostEqual(check(*all_evidence(case, rows, online=online)), liters)
+
+    def test_reserve_requires_a_stable_distinct_bottle_through_replication_and_ledger(self):
+        for key, value in (('bucket', 45), ('capacity', 2), ('fluid', 'Water'),
+                           ('primary', .11), ('root', False), ('world', True), ('full', True)):
+            with self.subTest(field=key):
+                ids, baseline, final, changes = all_evidence('milk-all-switch', SWITCH)
+                client = copy.deepcopy(final)
+                client['vessel']['reserve'][key] = value
+                with self.assertRaises(ValueError):
+                    match_snapshot(client, final, ids)
+                changes[1]['after']['reserve'][key] = changes[2]['before']['reserve'][key] = value
+                final['changes'] = copy.deepcopy(changes)
+                with self.assertRaises(ValueError):
+                    check(ids, baseline, final, changes)
+        ids, baseline, final, changes = all_evidence('milk-all-switch', SWITCH)
+        ids['reserve']['id'] = ids['vessel']['id']
+        with self.assertRaisesRegex(ValueError, 'distinct'):
+            check(ids, baseline, final, changes)
+
+    def test_rejects_reserve_first_multiple_credits_and_wrong_cow_debit(self):
+        reserve_first = [SWITCH[0], (.95, .1, .20000001788139343), *SWITCH[2:]]
+        coalesced = [SWITCH[0], *SWITCH[2:]]
+        wrong_debit = [*SWITCH[:2], (1, .1, .15000002086162567), SWITCH[3]]
+        for rows in (reserve_first, coalesced, wrong_debit):
+            with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, 'ordered vessel credit'):
+                check(*all_evidence('milk-all-switch', rows))
+
+    def test_withdrawal_between_offer_and_selection_preserves_both_amounts(self):
+        ids, baseline, _, _ = all_evidence('milk-all-missing', WITHDRAWN)
+        offered = copy.deepcopy(baseline)
+        offered['vessel']['root'] = True
+        ids['baseline'] = copy.deepcopy(offered)
+        withdrawn = dict(case=ids['case'], before=copy.deepcopy(offered['vessel']),
+                         after=copy.deepcopy(baseline['vessel']))
+        check_withdrawal(ids, offered, withdrawn, baseline)
+        for key, value in (('root', True), ('world', True), ('amount', .94), ('milk', .24)):
+            with self.subTest(field=key):
+                bad = copy.deepcopy(withdrawn)
+                bad['after'][key] = value
+                if key == 'amount':
+                    bad['after']['primary'] = value
+                with self.assertRaises(ValueError):
+                    check_withdrawal(ids, offered, bad, baseline)
+        withdrawn['after']['reserve']['root'] = False
+        with self.assertRaises(ValueError):
+            check_withdrawal(ids, offered, withdrawn, baseline)
+        ids, baseline, final, changes = all_evidence('milk-all-missing', WITHDRAWN)
+        changes[0]['after']['root'] = changes[1]['before']['root'] = True
+        final['changes'] = copy.deepcopy(changes)
+        with self.assertRaises(ValueError):
+            check(ids, baseline, final, changes)
+
+    def test_terminal_conditions_require_the_expected_remaining_supply_and_space(self):
+        for case, rows in (('milk-all-switch', SWITCH[:-1]), ('milk-all-full', BOTH_FULL[:-1]),
+                           ('milk-all-missing', WITHDRAWN[:-1]), ('milk-all-stop', ALL_STOP[:-1])):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                check(*all_evidence(case, rows))
+
+    def test_stress_before_selection_protects_both_vessels_and_needs_no_raw_portion(self):
+        for fields, first in (({'root': False, 'world': True}, True),
+                              ({'root': False}, False),
+                              ({'amount': .1, 'primary': .1, 'fluid': 'CowMilk'}, False)):
+            with self.subTest(fields=fields, first=first):
+                ids, baseline, final, changes = all_evidence('milk-all-stress', ALL_STRESS)
+                vessel = final['vessel'] if first else final['vessel']['reserve']
+                vessel.update(fields)
+                with self.assertRaises(ValueError):
+                    check(ids, baseline, final, changes)
+        ids, baseline, final, changes = all_evidence('milk-all-stress', ALL_STRESS)
+        baseline['vessel']['stress'] = 40.0000001
+        with self.assertRaises(ValueError):
+            check(ids, baseline, final, changes)
 
 
 if __name__ == '__main__':

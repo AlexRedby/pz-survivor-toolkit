@@ -237,6 +237,7 @@ public final class NativeIgnitionSourceChecks {
             LuaManager.RunLua(target, false);
             require(probes.get() == beforeProbes + 1 && scope() == null, "cached RunLua executed again or leaked scope");
         }
+        MilkAnimalStressChecks.check();
         require(scope() == null, "compiler scope leaked");
         System.out.println("NATIVE_IGNITION_SOURCE_CHECKS_PASS (native provider/hash gates, scoped compiler advice, unchanged callbacks and consumed-container differential)");
     }

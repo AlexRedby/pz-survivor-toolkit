@@ -88,7 +88,8 @@ These are implementation and verification gaps, not evidence that every action u
 - [ ] Extend the generated edit oracle and existing scenario matrix to native partial completion, cleanup, replaced resources and delayed/duplicate outcomes. Gate each additional consumable/transfer adapter on exact conservation and at-most-once effects, without enumerating every pair of action names.
 - [ ] Replace remaining generic family-specific dependency denials with exact prerequisite/resource details as those adapters acquire verified effect contracts. Preserve independent edits around genuinely unrelated work.
 
-- [ ] Before registering native milking, agree on the SP queue tail after a paid stop and the stressed All path with no selected vessel. Exercise the actual All menu and competing or lost vessels in SP and Host. Prove exclusive movement release on each peer and preserve manual cancellation without replay.
+- [ ] With the SP editor, continue independent work only after a paid yield exhausts the milk or fills the eligible vessels. Verify stress, supply limits, full vessels, no yield and deliberate cancellation with the editor off and on. Preserve native costs and never replay a portion.
+- [ ] Establish ownership of the milking movement block before adding cleanup or edit permissions. Verify other actors and overlapping movement writers, including the actual Host client and server after completion. Keep unsupported combinations protected.
 
 - [ ] Extend live SP/MP gates for the shared lifecycle to the remaining families: unavailable target, late continuation, exact consumption and independent tail, before replacing their local completion intercepts.
 - [ ] Check the shared outcome protocol with two real MP clients during reset/death/disconnect, byte ID reuse, late and duplicate responses, and network delays; supplement the already completed boundary checks using native Java/Lua fixtures.

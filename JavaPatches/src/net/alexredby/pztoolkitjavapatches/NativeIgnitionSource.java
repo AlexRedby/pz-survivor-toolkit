@@ -19,23 +19,42 @@ public final class NativeIgnitionSource {
     public static final String BBQ_LITERATURE = "media/lua/shared/TimedActions/ISBBQLightFromLiterature.lua";
     public static final String BBQ_KINDLE = "media/lua/shared/TimedActions/ISBBQLightFromKindle.lua";
     public static final List<String> TARGETS = List.of(CAMPFIRE_LITERATURE, BBQ_LITERATURE, BBQ_KINDLE);
-    private record Source(String target, String input, String output, String statement) { }
+    static final String MILK_ANIMAL = "media/lua/shared/TimedActions/Animals/ISMilkAnimal.lua";
+    private static final String MILK_BUCKET_EFFECTS = """
+        \t\t\t-- if the bucket has milk, spill it!
+        \t\t\tself.bucket:getFluidContainer():removeFluid();
+
+        \t\t\t-- put the bucket on the ground
+        \t\t\tself.character:getInventory():Remove(self.bucket);
+        \t\t\tsendRemoveItemFromContainer(self.character:getInventory(), self.bucket);
+        \t\t\tself.animal:getSquare():AddWorldInventoryItem(self.bucket, 0,0,0);
+        \t\t\tself.character:getInventory():setDrawDirty(true);
+        """;
+
+    private record Source(String target, String input, String output, String statement, String replacement) { }
     private static final List<Source> SOURCES = List.of(
-        new Source(CAMPFIRE_LITERATURE,
+        ignitionSource(CAMPFIRE_LITERATURE,
             "6a7c32dbe71434a2809ce91d45a3d0967cc95a652436b907f6c6b1c59d052ad0",
             "7c52dfebee12e7a6badf744f7d75f7520875000bd5385e5883e3b5b9ef02107d",
             "\tself.item:getContainer():setDrawDirty(true);"),
-        new Source(BBQ_LITERATURE,
+        ignitionSource(BBQ_LITERATURE,
             "3728a9716d6db59e25825c8679ac734a01800e5d10fc812c17f7b7ac9fdf9fdc",
             "8892605eabfac8a1bb04ef4ce6972be79748856dae51bdbec1ec2b6bbf7c4648",
             "\tself.item:getContainer():setDrawDirty(true)"),
-        new Source(BBQ_KINDLE,
+        ignitionSource(BBQ_KINDLE,
             "877d91a27f0afe74aeb29f5957b0aaaccc905956cf3344fb0b67fa4e8ecc0a1d",
             "930c5b2ce588ffeed31cebd10de3850046058d9b7cfbcce2cd068f96cc277693",
-            "\t\tself.item:getContainer():setDrawDirty(true);")
+            "\t\tself.item:getContainer():setDrawDirty(true);"),
+        new Source(MILK_ANIMAL,
+            "ffafa34e76fd2ed00aa5149b8c91a85a0361d7123c235fe8061aa2e1b03a19a3",
+            "32ee0e73b6e830653f79be8ee00170aefc352040315e3aadb9548cb70fd00016",
+            MILK_BUCKET_EFFECTS,
+            "\t\t\tif not (self.all == true and self.bucket == nil) then\n"
+                + MILK_BUCKET_EFFECTS.replace("\t\t\t", "\t\t\t\t")
+                + "\t\t\tend\n")
     );
     private static final List<String> LOAD_TARGETS = List.of(CAMPFIRE_LITERATURE, BBQ_LITERATURE, BBQ_KINDLE, GroundSackSource.TARGET,
-        PumpFuelSource.TARGET, NeatPlacementSource.TARGET);
+        PumpFuelSource.TARGET, NeatPlacementSource.TARGET, MILK_ANIMAL);
     private static final int MAX_SOURCE_CHARS = 128 * 1024;
     public static final boolean SUPPORTED =
         BytecodeSupport.supports("zombie/Lua/LuaManager.class", "4c4bbedbee887fc6a0d9d53e99f9933cc4a3eed26f2200f91c0ff2d48b3196d8")
@@ -98,17 +117,22 @@ public final class NativeIgnitionSource {
         if (GroundSackSource.TARGET.equals(target)) return GroundSackSource.transformSource(target, source);
         for (Source known : SOURCES) {
             if (!known.target.equals(target) || !known.input.equals(sha256(source))) continue;
-            String before = known.statement;
+            String newline = source.contains("\r\n") ? "\r\n" : "\n";
+            String before = known.statement.replace("\n", newline);
             int at = source.indexOf(before);
             if (at < 0 || source.indexOf(before, at + before.length()) >= 0) return source;
-            String indent = before.substring(0, before.indexOf("self"));
-            String newline = source.contains("\r\n") ? "\r\n" : "\n";
-            String after = indent + "local container = self.item:getContainer()" + newline
-                + indent + "if container then container:setDrawDirty(true) end";
+            String after = known.replacement.replace("\n", newline);
             String result = source.substring(0, at) + after + source.substring(at + before.length());
             return known.output.equals(sha256(result)) ? result : source;
         }
         return source;
+    }
+
+    private static Source ignitionSource(String target, String input, String output, String statement) {
+        String indent = statement.substring(0, statement.indexOf("self"));
+        return new Source(target, input, output, statement,
+            indent + "local container = self.item:getContainer()\n"
+                + indent + "if container then container:setDrawDirty(true) end");
     }
 
     private static String sha256(String source) {

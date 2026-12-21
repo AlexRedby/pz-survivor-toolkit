@@ -16,7 +16,10 @@ from .. import placement
 from .tv_controls import MODS
 
 CASES = ['pet-success', 'pet-cancel', 'pet-invalid']
-MILK_CASES = ['milk-yield', 'milk-full', 'milk-no-room', 'milk-stop', 'milk-stress']
+MILK_ALL_CASES = ['milk-all-switch', 'milk-all-full', 'milk-all-missing', 'milk-all-stop', 'milk-all-stress']
+MILK_CASES = ['milk-yield', 'milk-full', 'milk-no-room', 'milk-stop', *MILK_ALL_CASES, 'milk-stress']
+MILK_CANCEL = ('milk-stop', 'milk-all-stop')
+MILK_PRESELECT = {'milk-no-room': 'FILLED', 'milk-all-missing': 'WITHDRAWN'}
 PREFIX = '[ANIMAL_TERMINAL] '
 
 
@@ -288,11 +291,18 @@ def check_milking(row, selection, prepared, baseline, verified, changes):
     for value in (ids['baseline'], row['baseline'], baseline):
         _milk_snapshot(value, ids)
         assert value['book']['pages'] == value['book']['itemPages'] == book['initial']
-        assert value['vessel']['root'] is True and value['vessel']['world'] is False and value['changes'] == []
-        if value is not ids['baseline'] or case != 'milk-no-room':
+        offered = value is ids['baseline']
+        assert value['vessel']['root'] is (offered or case != 'milk-all-missing')
+        assert value['vessel']['world'] is False and value['changes'] == []
+        if not offered or case not in MILK_PRESELECT:
             milk_yield.match_snapshot(value, baseline, ids)
+    if case in MILK_ALL_CASES:
+        assert ids['reserve']['id'] != book['id']
     final = verified['final']
     liters = milk_yield.check(ids, baseline, final, changes)
+    assert baseline['blocked'] is False and row['baseline']['blocked'] is False, 'Cow was blocked before selection'
+    if case in ('milk-stress', 'milk-all-stress'):
+        assert baseline['sawRunning'] is False and final['sawRunning'] is True, 'Missing native flee after stress'
     assert final['blocked'] is False, 'Authority cow movement still blocked at settlement'
     client_blocked = row['clientFinal']['blocked']
     assert mp or client_blocked is False
@@ -318,7 +328,14 @@ def check_milking(row, selection, prepared, baseline, verified, changes):
     assert [s['phase'] for s in samples] == ['allocated', 'started'] + [s['phase'] for s in body['finishes']]
     assert body['allocatedAt'] <= samples[0]['at'] <= samples[1]['at'] <= terminal['at']
     assert body['startedAt'] <= samples[1]['at']
-    interrupted = case == 'milk-stop'
+    last = ids['vessel']['id']
+    if case in MILK_ALL_CASES:
+        if mp or case == 'milk-all-stress':
+            last = False
+        elif case != 'milk-all-full':
+            last = ids['reserve']['id']
+    assert type(body['lastBucket']) is type(last) and body['lastBucket'] == last
+    interrupted = case in MILK_CANCEL
     preserved = mp and not interrupted
     assert ('performEnteredAt' in body) is preserved
     _reading(row, mp, preserved)
@@ -335,7 +352,7 @@ def check_milking(row, selection, prepared, baseline, verified, changes):
     else:
         assert body['ack'] is False and body['terminal'] is False and not body['finishes']
         assert type(body['milkTicks']) is int
-        assert body['milkTicks'] == (1 if case == 'milk-stress' else len(changes) + int(not interrupted))
+        assert body['milkTicks'] == (1 if case in ('milk-stress', 'milk-all-stress') else len(changes) + int(not interrupted))
         assert terminal['snapshot']['changes'] == changes
         milk_yield.match_snapshot(terminal['snapshot'], final, ids)
         assert all(body['startedAt'] <= change['at'] <= terminal['at'] for change in changes)
@@ -343,8 +360,11 @@ def check_milking(row, selection, prepared, baseline, verified, changes):
         stop = terminal['intervention']
         assert stop['kind'] == 'ISTimedActionQueue.clear' and body['startedAt'] <= stop['at'] <= terminal['at']
         _milk_snapshot(stop['snapshot'], ids)
-        assert stop['snapshot']['vessel']['amount'] > 0
-        assert stop['snapshot']['vessel']['amount'] == final['vessel']['amount'], 'Milk was issued again after stop'
+        at_stop = stop['snapshot']['vessel']
+        assert at_stop['amount'] > 0 and at_stop['amount'] == final['vessel']['amount'], 'Milk was issued again after stop'
+        if case == 'milk-all-stop':
+            assert at_stop['reserve']['amount'] > 0
+            assert at_stop['reserve']['amount'] == final['vessel']['reserve']['amount'], 'Extra portion after switch and stop'
     else:
         assert terminal['intervention'] is False
     return dict(effectsVerified=True, authoritative=True, cleanupVerified=not client_blocked, authorityMovementReleased=True,
@@ -356,20 +376,27 @@ def _milk_ledger(text, authority, results, mp):
     from . import milk_yield
     # Compare only within a single log. Server and client clocks need not agree.
     expected_authority, expected_client, entries, begins = [], [], [], []
+    menus, offers, preparations = [], [], []
     for row in results:
         case = row['id']
         expected_authority.append('PREPARED')
-        if case == 'milk-no-room':
+        if case in MILK_ALL_CASES:
+            expected_client.append('ALL_MENU')
+            menus.append(dict(case=case, first=row['ids']['vessel']['id'], second=row['ids']['reserve']['id'],
+                              all=True, unselected=True))
+        if case in MILK_PRESELECT:
             expected_client.append('OFFERED')
-            expected_authority.append('FILLED')
+            expected_authority.append(MILK_PRESELECT[case])
+            preparations.extend(['OFFERED', MILK_PRESELECT[case]])
+            offers.append(row)
         expected_authority.append('BASELINE')
         expected_authority.extend(['MILK'] * len(row['receipt']['final']['changes']))
         expected_authority.append('VERIFIED')
         expected_client.extend(['ENQUEUED', 'BEGIN'])
         begins.append((case, 'body'))
-        if case == 'milk-stop':
+        if case in MILK_CANCEL:
             expected_client.append('CANCEL')
-        if mp and case != 'milk-stop':
+        if mp and case not in MILK_CANCEL:
             begins.append((case, 'tail'))
             expected_client.extend(['NATIVE_PERFORM', 'BEGIN', 'TERMINAL'])
             entries.append(dict(case=case, at=row['commands']['body']['performEnteredAt']))
@@ -381,8 +408,8 @@ def _milk_ledger(text, authority, results, mp):
     def phases(log, markers):
         return re.findall(re.escape(PREFIX) + '(' + '|'.join(markers) + ') ', log)
 
-    server_markers = ('PREPARED', 'FILLED', 'BASELINE', 'MILK', 'VERIFIED')
-    client_markers = ('OFFERED', 'ENQUEUED', 'BEGIN', 'CANCEL', 'TERMINAL', 'NATIVE_PERFORM', 'STARTS')
+    server_markers = ('PREPARED', *MILK_PRESELECT.values(), 'BASELINE', 'MILK', 'VERIFIED')
+    client_markers = ('ALL_MENU', 'OFFERED', 'ENQUEUED', 'BEGIN', 'CANCEL', 'TERMINAL', 'NATIVE_PERFORM', 'STARTS')
     assert [(e['case'], e['name']) for e in raw(text, 'BEGIN')] == begins, 'Wrong native action order'
     assert raw(text, 'STARTS') == [
         dict(case=row['id'], walk='ISWalkToTimedActionF', body='ISMilkAnimal', reader='ISReadABook')
@@ -393,11 +420,13 @@ def _milk_ledger(text, authority, results, mp):
     if mp:
         assert not phases(text, server_markers) and not phases(authority, client_markers), 'Wrong milking role'
     else:
-        assert phases(text, ('OFFERED', 'FILLED')) in ([], ['OFFERED', 'FILLED'])
-    offered, filled = raw(text, 'OFFERED'), raw(authority, 'FILLED')
-    if offered:
-        row = next(r for r in results if r['id'] == 'milk-no-room')
-        milk_yield.check_fill(row['ids'], offered[0], filled[0], row['authorityBaseline'])
+        assert phases(text, ('OFFERED', *MILK_PRESELECT.values())) == preparations
+    assert json.dumps(raw(text, 'ALL_MENU'), sort_keys=True) == json.dumps(menus, sort_keys=True), 'Unexpected Milk All offer'
+    for row, offered in zip(offers, raw(text, 'OFFERED'), strict=True):
+        case = row['id']
+        [changed] = raw(authority, MILK_PRESELECT[case])
+        check = milk_yield.check_fill if case == 'milk-no-room' else milk_yield.check_withdrawal
+        check(row['ids'], offered, changed, row['authorityBaseline'])
     changes = raw(authority, 'MILK')
     assert not raw(authority, 'XP')
     assert changes == [change for row in results for change in row['receipt']['final']['changes']], 'Milk observations differ'
@@ -469,7 +498,7 @@ def verify(root, selection, catalog):
         assert sorted(json.dumps(v,sort_keys=True) for v in raw(text,'CALLBACK')) == sorted(json.dumps(v,sort_keys=True) for v in expected_callbacks), 'raw native callback evidence differs'
         assert sorted(json.dumps(v,sort_keys=True) for v in raw(text,'DURATION')) == sorted(json.dumps(v,sort_keys=True) for v in expected_durations), 'raw native duration observations differ'
         assert sorted(json.dumps(v,sort_keys=True) for v in raw(text,'ACK')) == sorted(json.dumps(v,sort_keys=True) for v in expected_acks), 'raw correlated Host receipt evidence differs'
-        assert raw(text,'CANCEL') == [row['terminal']['intervention'] for row in results if row['id'] in ('pet-cancel', 'milk-stop')]
+        assert raw(text,'CANCEL') == [row['terminal']['intervention'] for row in results if row['id'] in ('pet-cancel', *MILK_CANCEL)]
     except (AssertionError, KeyError, TypeError, ValueError, OverflowError, OSError) as error:
         return dict(issues=['Invalid animal terminal evidence: '+(str(error) or 'schema differs')], outcomes=[])
     for i,row in enumerate(results):

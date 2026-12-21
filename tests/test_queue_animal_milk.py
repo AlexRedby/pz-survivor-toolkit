@@ -35,6 +35,10 @@ class AnimalSelectionTests(unittest.TestCase):
                       'milk-stop,milk-yield', 'milk-stop,milk-stop'):
             with self.subTest(cases=cases), self.assertRaises(ValueError):
                 animal.validate(self.select(cases))
+        for kind in ('sp', 'mp'):
+            all_cases = self.select(','.join(animal.MILK_ALL_CASES), kind=kind)
+            animal.validate(all_cases)
+            self.assertEqual(all_cases['cases'], animal.MILK_ALL_CASES)
         actions = animal.definitions()['animal-terminal']['scenario_actions']
         self.assertEqual(list(actions), ['native-pet'])
         for contract in actions['native-pet']['checks'].values():

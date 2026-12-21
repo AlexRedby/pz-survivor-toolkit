@@ -173,10 +173,10 @@ local function afterTerminal()
  local value=snap()
  if milking then
   assert(row.started and not getPlayer():getCharacterActions():contains(body.action),'milk body did not start or remains active')
-  assert(body.animal==state.animal and body.bucket==state.bucket,'milk body changed cow or vessel')
+  row.lastBucket=milking.verifyTerminal(state,body)
   row.nativeRemoved=true
   if not isClient()then row.milkTicks=assert(body.lastTimer)end
-  preserved=isClient() and case()~='milk-stop'
+  preserved=isClient() and not intervention
  end
  -- On Host, report the client movement flag separately. Verify always
  -- requires the authority to release the animal.
@@ -223,19 +223,22 @@ require('QueuePreflight').onTick(Events,function()
   elseif phase=='placing'or phase=='mp-placement'then request('Prepare')
   elseif phase=='prepared'and ids then
    if not state then state=F.resolve(player,ids);if not state then return end end
-   if case()=='milk-no-room' then
+   if case()=='milk-no-room'or case()=='milk-all-missing' then
     milking.open(state)
     raw('OFFERED',snap())
    end
    phase='baseline';request('Baseline')
   elseif phase=='baseline'and authorityBaseline then
    if case()=='milk-no-room'and not state.bucket:getFluidContainer():isFull()then return end
+   if case()=='milk-all-missing'and player:getInventory():getItemById(ids.vessel.id)then return end
    if not player:tooDarkToRead()then enqueue()end
   elseif phase=='running'then
    local row=tracks[body]
-   if case()=='milk-stop' and row.started and(not isClient()or ack[body])and not intervention then
+   if (case()=='milk-stop'or case()=='milk-all-stop')and row.started and(not isClient()or ack[body])and not intervention then
     local current=snap()
-    if current.vessel.amount>baseline.vessel.amount then
+    local before,after=baseline.vessel,current.vessel
+    if state.reserve then before,after=before.reserve,after.reserve end
+    if after.amount>before.amount then
      intervention={kind='ISTimedActionQueue.clear',at=now(),snapshot=current}
      raw('CANCEL',intervention);ISTimedActionQueue.clear(player)
     end
