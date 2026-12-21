@@ -189,6 +189,33 @@ assert(#records==64 and records[1].blocker=='ISInventoryTransferAction' and reco
 records[1].reason='changed';assert(policy.getDiagnostics()[1].reason=='move_dependent')
 policy.setDiagnostics(false);assert(#policy.getDiagnostics()==0)
 
+-- Policy must authenticate Neat's per-pickup and per-return stops without
+-- keeping their captured objects alive after the transfer leaves the queue.
+if type(collectgarbage)=='function' and not NativeFilenameOfClosure then
+    local retired=setmetatable({}, {__mode='v'})
+    local function stop(source, owner)
+        local factory=assert(loadstring('local owner=...; return function() return owner end','@fixture/'..source))
+        return factory(owner)
+    end
+    local function prepare()
+        local panel={}
+        local pickup=f.action(ISInventoryTransferAction)
+        local putback=f.action(ISInventoryTransferAction,{onCompleteFunc=function()end})
+        local original=putback.stop
+        pickup.stop=stop('NC_VanillaInputTransfer.lua',panel)
+        putback.stop=stop('ActionQueueNeatCraft.lua',putback)
+        assert(policy.matchesNeatTransferBinding(pickup,pickup.stop))
+        assert(policy.matchesTransferCompletionBinding(putback,putback.onCompleteFunc,putback.stop,original))
+        assert(not policy.matchesTransferCompletionBinding(putback,putback.onCompleteFunc,putback.stop,pickup.stop))
+        pickup.stop=putback.stop
+        assert(not policy.matchesNeatTransferBinding(pickup,pickup.stop),'foreign pickup stop accepted')
+        retired.panel,retired.putback=panel,putback
+    end
+    prepare()
+    collectgarbage('collect')
+    assert(not retired.panel and not retired.putback,'Neat stop origin retained its panel or finished return')
+end
+
 -- Battery insertion consumes the selected battery, including replicated replacements.
 f.native('shared/TimedActions/ISConnectCarBatteryToChargerAction.lua')
 policy.installContracts()

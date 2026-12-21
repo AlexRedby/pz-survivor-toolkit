@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.209
+
+- Stopped the queue's source cache from keeping Neat Crafting panels and finished tool returns in memory after a transfer.
+
 ### 0.2.208
 
 - Restored the WashFix safeguard on Build 42.23. If washing fails, later washes use their own water requirements again.
@@ -2624,6 +2628,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.57
+
+- Updated the exact queue binding for Toolkit 0.2.209 so the compiled checks remain active with the Neat Crafting memory fix.
 
 ### 0.2.56
 

@@ -77,6 +77,7 @@ class NeatNativeReturnTests(unittest.TestCase):
                 return self.lua.table(readLine=lambda _: next(lines, None), close=lambda _: None)
 
             self.lua.globals().neatSourceReader = source_reader
+            self.lua.execute("function getFilenameOfClosure(fn) return debug.getinfo(fn, 'S').source end")
             self.lua.globals().neatProof = self.lua.execute(
                 (ROOT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua').read_text()
             )
@@ -127,6 +128,10 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
     # metadata, live bindings and queue integration are still modeled here.
     adapter_bootstrap = True
     setUp = NeatNativeReturnTests.setUp
+
+    def test_native_pickup_stop_is_released_after_cancel(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterReleasesPickupStop(source.read_text())
 
     def test_adapter_binds_native_single_and_enrolls_continuation_before_reader(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'

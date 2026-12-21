@@ -641,7 +641,7 @@ function Policy.matchesTransferCompletionBinding(action, callback, wrappedStop, 
     return snapshot ~= nil and snapshot.class == ISInventoryTransferAction
         and type(callback) == "function" and action.onCompleteFunc == callback
         and (not wrappedStop or action.stop == wrappedStop and snapshot.methods.stop == originalStop
-            and Proof.closure(wrappedStop, "ActionQueueNeatCraft.lua"))
+            and Proof.closure(wrappedStop, "ActionQueueNeatCraft.lua", "transient"))
         and nativeMatches(action, snapshot, false, callback, wrappedStop)
 end
 
@@ -654,7 +654,7 @@ function Policy.matchesNeatTransferBinding(action, stop, placedPickup)
     if floorPickup and (not action.srcContainer or action.srcContainer:getType() ~= "floor"
         or action.destContainer ~= action.character:getInventory()) then return false end
     return snapshot ~= nil and snapshot.class == ISInventoryTransferAction
-        and action.stop == stop and Proof.closure(stop, "NC_VanillaInputTransfer.lua")
+        and action.stop == stop and Proof.closure(stop, "NC_VanillaInputTransfer.lua", "transient")
         and nativeMatches(action, snapshot, floorPickup, nil, stop)
 end
 

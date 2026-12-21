@@ -195,7 +195,7 @@ local function enrollAction(batch, action, cleanupOnly)
     if kind == "ISInventoryTransferAction" then
         local item = action.item
         if getmetatable(action) ~= ISInventoryTransferAction or not item or not batch.resources.items[item:getID()]
-            or action.destContainer ~= batch.root or not Proof.closure(action.stop, transferSource)
+            or action.destContainer ~= batch.root or not Proof.closure(action.stop, transferSource, "transient")
             or batch.allCompatible and not allPickupSource(batch, action.srcContainer, item)
             or action.onCompleteFunc or action.onStartFunc or action.onCancelFunc then return false end
     elseif kind == pendingType then

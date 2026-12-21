@@ -1734,6 +1734,32 @@ function adapterShelfReturnDeferral(source)
  local returns=settle(f)
  assert(#returns==2 and f.bag.items[1]==f.bagTool and f.bag.items[2]==f.placed)
 end
+-- Observe the Workshop stop itself. The loaded adapter and the proof cache
+-- must both survive while the first transfer is released.
+function adapterReleasesPickupStop(source)
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local previous=adapterProof.closure
+ adapterProof.closure=function(fn,name,lifetime)
+  if name=='NC_VanillaInputTransfer.lua'then return neatProof.closure(fn,name,lifetime)end
+  return previous(fn,name,lifetime)
+ end
+ local retired=setmetatable({},{__mode='v'})
+ local function cancel()
+  local f=NeatNativeFixture.startOrdinarySingle()
+  local transfer=assert(f.transfers[1])
+  assert(behavior.matches(transfer))
+  retired.stop=transfer.stop
+  -- Model the engine discarding the stopped chain.
+  f.player.queue.queue={}
+  transfer:stop()
+  assert(transfer.stopCalls==1 and f.panel.stops==1 and f.panel.stopAll,
+   'the native transfer and panel must each stop once')
+ end
+ cancel()
+ collectgarbage('collect')
+ assert(not retired.stop,'Workshop pickup stop outlived its queue')
+end
+
 function adapterSingleBehavior(source)
  local behavior=NeatNativeFixture.installAdapter(source)
  -- Late Quartermaster wrappers belong to the UI dispatch, not the action owner.
