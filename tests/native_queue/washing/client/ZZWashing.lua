@@ -26,17 +26,23 @@ local function caseEditor()
 end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function emit(row)row.suite='washing';row.kind=config.kind;row.mode=config.mode;row.actor='client1';JSON.emit(row)end
-local function request(command)
- if isClient()then sendClientCommand('WashingTest',command,{case=case()});return end
+local function request(command,args)
+ args=args or {};args.case=case()
+ if isClient()then sendClientCommand('WashingTest',command,args);return end
  if command=='Prepare'then
   authorityState=F.prepare(getPlayer(),case(),previousAuthority);previousAuthority=nil;ids=authorityState.ids
   print('[WASHING_TEST] PREPARED '..JSON.encode(ids))
+ elseif command=='RemoveSoap'then run.removalReceipt=F.removeSoap(authorityState,args.firstId,args.secondId)
  else authority=assert(F.verify(authorityState));print('[WASHING_TEST] VERIFIED '..JSON.encode(authority))end
 end
 Events.OnServerCommand.Add(function(module,command,value)
  if module~='WashingTest'then return end
  assert(command~='Failed',value.error)
- if command=='Prepared'then ids=value elseif command=='Verified'then authority=value end
+ if command=='Prepared'then ids=value elseif command=='Verified'then authority=value
+ elseif command=='SoapRemoved'then
+  assert(run and run.removalRequested and not run.removalReceipt and value.case==case(),'unexpected soap removal receipt')
+  run.removalReceipt=value
+ end
 end)
 local function observeCleanTransfer(action)
  if not run or not run.bandage or action.Type~='ISInventoryTransferAction'or not action.item or action.character~=getPlayer()then return end
@@ -121,6 +127,39 @@ T.ActionQueueOperations.deferCompletion=function(q,action)
  if result and run and run.seen[action]then run.localDeferrals=run.localDeferrals+1;local row=run.seen[action].row;row.privateDeferrals=(row.privateDeferrals or 0)+1 end
  return result
 end
+-- Only the lost-soap case needs to hold between the real return and next pickup.
+-- The local probe submits no network action and leaves both transfer callbacks intact.
+local SoapRemovalWait
+local function queueRemovalWait(action)
+ if run.removalWait or case()~='borrowed-batch-lost'or action.item:getID()~=run.menu.inputIds[1] then return end
+ local q=queue();local index=q:indexOf(action);local returning=q.queue[index+1];local nextPickup=q.queue[index+2]
+ assert(index==1 and returning and returning.Type=='ISInventoryTransferAction'and returning.item==action.item
+  and returning.srcContainer==state.root and returning.destContainer==state.source
+  and nextPickup and nextPickup.Type=='ISInventoryTransferAction'and nextPickup.item:getID()==run.menu.inputIds[2]
+  and nextPickup.srcContainer==state.source and nextPickup.destContainer==state.root,'no gap between native return and pickup')
+ if not SoapRemovalWait then
+  SoapRemovalWait=ISBaseTimedAction:derive('WashingTestSoapRemovalWait')
+  function SoapRemovalWait:isValid()return run and run.removalWait==self end
+  function SoapRemovalWait:waitToStart()return not run.removalObserved end
+ end
+ local wait=SoapRemovalWait:new(action.character);wait.maxTime=1
+ run.removalWait=wait;table.insert(q.queue,index+2,wait)
+end
+local function serviceSoapRemoval()
+ if not run.removalWait or queue().current~=run.removalWait then return end
+ local firstId,secondId=run.menu.inputIds[1],run.menu.inputIds[2]
+ if not run.removalRequested then
+  assert(#run.progression==3 and run.progression[3].kind=='return'and run.progression[3].id==firstId,
+   'soap removal began before native return or after the second pickup')
+  run.removalRequested=true;request('RemoveSoap',{firstId=firstId,secondId=secondId})
+ end
+ local receipt=run.removalReceipt
+ if receipt and not run.removalObserved and not state.root:getItemById(ids.soap.id)then
+  assert(receipt.authorityAbsent and receipt.actorId==ids.actorId and receipt.id==ids.soap.id
+   and receipt.firstId==firstId and receipt.secondId==secondId,'soap removal receipt identity differs')
+  run.removalObserved={id=receipt.id,firstId=firstId,secondId=secondId,afterSteps=#run.progression}
+ end
+end
 local function observe()
  for _,action in ipairs(queue().queue)do
   local previous=run.seen[action]
@@ -132,7 +171,18 @@ local function observe()
  local current=queue().current
  for action,entry in pairs(run.seen)do
   if current==action and action:isStarted()and action:getJobDelta()>0 then
-   entry.row.progress=true
+   local r=entry.row
+   if not r.progress and run.progression then
+    if r.kind=='ISWashClothing'then
+     r.noSoap=action.noSoap;r.duration=action:getDuration();r.durationModifier=action:adjustMaxTime(100)/100
+     r.nativeMaxTime=action.maxTime;r.nativeTime=action.action:getTime()
+     run.progression[#run.progression+1]={id=r.id,kind='wash'}
+     queueRemovalWait(action)
+    elseif r.kind=='ISInventoryTransferAction'then
+     run.progression[#run.progression+1]={id=r.id,kind=r.pickup and 'pickup'or 'return'}
+    end
+   end
+   r.progress=true
    if action.Type=='ISInventoryTransferAction'and isClient()and action.transactionId and action.transactionId~=0 then
     local duration=getItemTransactionDuration(action.transactionId)
     if duration>1 then entry.row.transactionDuration=duration end
@@ -155,7 +205,8 @@ local function soapList(value)
  if (type(value)=='table'or type(value)=='userdata')and value.size and value.get then
   shape='java-list';for i=0,value:size()-1 do entries[#entries+1]=value:get(i)end
  elseif type(value)=='table'then shape='lua-table';for _,item in ipairs(value)do entries[#entries+1]=item end end
- local r={shape=shape,count=#entries,items={},ownOnly=#entries==1 and entries[1]==state.soap}
+ local ownOnly=state.soap and #entries==1 and entries[1]==state.soap or not state.soap and #entries==0
+ local r={shape=shape,count=#entries,items={},ownOnly=ownOnly}
  for i,item in ipairs(entries)do
   if i>16 then r.truncated=true;break end
   if instanceof(item,'InventoryItem')then r.items[#r.items+1]={id=item:getID(),kind=item:getFullType(),uses=item:getCurrentUses()}
@@ -216,6 +267,7 @@ local function dispatch(player)
   localDeferrals=0,lateSourceActions=0,tailProgress=false,returnsBeforeRead=false,
   originalTailStarted=false,reset=false}
  F.checkSources(case(),run)
+ if F.isBatch(case())then run.progression={}end
  for _,meta in ipairs(ids.garments)do run.allowed[meta.id]=true end
  if ids.bandage then run.allowed[ids.bandage.id]=true end
  if mixedCase(case())then
@@ -235,7 +287,8 @@ local function dispatch(player)
  assert(selected,'real flat WashFix clothing menu option missing; expectedNoSoap='..tostring(F.noSoap(case()))..' tree='..JSON.encode(tree))
  local selectedNoSoap=option.param5;if run.mixed then selectedNoSoap=option.param4 end
  run.menu={method='WS.WMI_BuildWashMenu+ISContextMenu.onMouseUp',callback=tostring(option.onSelect),
-  exactArguments=true,noSoap=selectedNoSoap,requested=#ids.garments,bagWorn=true,inputIds={},soapId=state.soap:getID(),soapUses=state.soap:getCurrentUses(),soapList=soaps,
+  exactArguments=true,noSoap=selectedNoSoap,requested=#ids.garments,bagWorn=true,inputIds={},
+  soapId=state.soap and state.soap:getID(),soapUses=state.soap and state.soap:getCurrentUses()or 0,soapList=soaps,
   choice=run.mixed and 'mixed-all'or F.noSoap(case())and 'bag-aggregate'or 'bag-individual'}
  if run.mixed then run.menu.washYourself=option.param3.washYourself;run.menu.cleanBandages=option.param3.cleanBandages end
  if run.bandage then
@@ -325,6 +378,7 @@ local function finish()
   localDeferrals=run.localDeferrals,tailProgress=run.tailProgress,returnsBeforeRead=run.returnsBeforeRead,
   originalTailStarted=run.originalTailStarted,reset=run.reset,resetProof=run.resetProof,lateSourceActions=run.lateSourceActions,
   lateObservedMs=run.resetAt and getTimestampMs()-run.resetAt or 0,waitsObserved=waits}
+ row.progression=run.progression;row.removalObserved=run.removalObserved
  if run.mixed then row.bodyEvidence=Body.finish(run.bodyRun,authority,F);row.mixed=true end
  if run.bandage then row.bandageMode=true;row.newBandageTransfers=run.newBandageTransfers end
  row.actualResources=assert(F.verify({player=getPlayer(),root=state.root,sink=state.sink,case=case(),ids=ids}))
@@ -365,7 +419,10 @@ require('QueuePreflight').onTick(Events,function()
    if bodyCase(case())then Body=Body or require 'QueueWashingBody';run=Body.start(player,state,ids,enabled);F.checkSources(case(),run)else dispatch(player)end
    phase='running';since=getTimestampMs();idle=0;return
   elseif phase=='running'then
-   if run.body then Body.tick(run)else observe();if run.mixed then Body.observe(run.bodyRun);cancelAfterBody(player)else cancelAfterPickup(player)end end
+   if run.body then Body.tick(run)else
+    observe();serviceSoapRemoval()
+    if run.mixed then Body.observe(run.bodyRun);cancelAfterBody(player)else cancelAfterPickup(player)end
+   end
    if idle>=10 and #queue().queue==0 and not player:hasTimedActions()then
     assert(not(F.isCancel(case())or case()=='body-cancel'or case()=='mixed-reset-after-body'or case()=='bandage-reset-after-body')or run.reset,'washing reset was never exercised')
     if run.resetAt and getTimestampMs()-run.resetAt<3000 then return end

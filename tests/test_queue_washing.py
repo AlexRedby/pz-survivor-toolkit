@@ -14,21 +14,26 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from queue_checks.adapters import washing
 
 
-def evidence(cancel=False, kind='sp', mode='toolkit', single=False):
-    case = 'cancel-after-pickup' if cancel else 'borrowed-single-soap' if single else 'borrowed-batch'
-    no_soap = not cancel and not single
+def evidence(cancel=False, kind='sp', mode='toolkit', single=False, case=None):
+    case = case or ('cancel-after-pickup' if cancel else 'borrowed-single-soap' if single else 'borrowed-batch')
+    cancel, batch = case == 'cancel-after-pickup', case in washing.BATCH_CASES
+    soap = dict(id=30, kind='Base.Soap2', uses=1 if case == 'borrowed-batch-partial' else 20)
+    if case == 'borrowed-batch-empty':
+        soap = dict(uses=0)
+    soap_ids = [soap['id']] if 'id' in soap else []
     selection = dict(suite='washing', cases=[case], kind=kind, mode=mode, clients=1, languages=['EN'],
                      mods=list(washing.MODS), options={'mp_host': True} if kind == 'mp' else {})
     sink = dict(x=1, y=2, z=0, objectIndex=1, sprite='location_business_office_generic_01_49', entity='Base.WaterDispenser', ownerToken=case + ':client1:1', amount=15, capacity=15,
                 moved=True, usesExternalWaterSource=False, canBeWaterPiped=True,inputLocked=True)
     garments = [dict(id=100 + i, kind=kind, blood=7.5, dirt=5, wetness=0, transforming=False,
                      parts=[dict(index=0, blood=.15, dirt=.1), dict(index=1, blood=0, dirt=0)],
-                     requiredWater=5, requiredSoap=1) for i, kind in enumerate(washing.GARMENTS[:1 if cancel or single else 2])]
+                     requiredWater=5, requiredSoap=1) for i, kind in enumerate(washing.GARMENTS[:2 if batch else 1])]
     prep = dict(case=case, p4Absent=True, waterRuleVerified=True, actorId=1, bagId=10, bagType='Base.Bag_ALICEpack_Army', book=20,
-                soap=dict(id=30, kind='Base.Soap2', uses=20), sink=sink, garments=garments,
-                allIds=sorted([10, 20, 30, 999] + [v['id'] for v in garments]))
+                soap=soap, sink=sink, garments=garments,
+                allIds=sorted([10, 20, 999, *soap_ids] + [v['id'] for v in garments]))
     actual, records = [], []
-    for before in garments:
+    for index, before in enumerate(garments):
+        no_soap = case == 'borrowed-batch-empty' or index == 1 and case in ('borrowed-batch-partial', 'borrowed-batch-lost')
         value = {k: copy.deepcopy(v) for k, v in before.items() if k not in ('requiredWater', 'requiredSoap')}
         value.update(rootCount=int(cancel), sourceCount=int(not cancel), totalCount=1)
         if not cancel:
@@ -43,22 +48,39 @@ def evidence(cancel=False, kind='sp', mode='toolkit', single=False):
                     dict(copy.deepcopy(common), kind='ISInventoryTransferAction', progress=not cancel,
                          pickup=False, returned=True, transactionDuration=50 if not cancel else None)]
         wash = records[-2]
+        if batch:
+            wash.update(durationModifier=1, nativeMaxTime=wash['duration'], nativeTime=int(wash['duration']))
         if mode == 'native': records[-1].update(behavior='native.ISInventoryTransferAction',sourceProof=True)
         if not cancel and mode == 'toolkit':
             wash['begin'] = dict(perform=1, complete=int(kind == 'sp'), stop=0)
             wash['finish'] = copy.deepcopy(wash['begin'])
-    receipt = dict(case=case, actorId=1, bagId=10, bagType=prep['bagType'], bagRootCount=1, soap=dict(prep['soap'],
-                   uses=20 - (0 if cancel or no_soap else len(garments)), rootCount=1, totalCount=1),
+    retained = bool(soap_ids) and case not in ('borrowed-batch-partial', 'borrowed-batch-lost')
+    soap_uses = soap['uses'] - (0 if cancel else len(garments)) if retained else 0
+    receipt = dict(case=case, actorId=1, bagId=10, bagType=prep['bagType'], bagRootCount=1,
+                   soap=dict(soap, uses=soap_uses, rootCount=int(retained), totalCount=int(retained)),
                    sink=dict(source=sink, amount=15 - (0 if cancel else len(garments) * 5), fluidAmount=15 - (0 if cancel else len(garments) * 5), pureWater=True,
                              moved=True, usesExternalWaterSource=False, canBeWaterPiped=True,inputLocked=True),
-                   garments=actual, bookId=20, tailRead=True, allIds=prep['allIds'])
-    row = dict(status='passed', p4Absent=True, waterRuleVerified=True, sourceMethodsUnchanged=True, localDeferrals=0, tailProgress=True, tailIndependent=True, lateSourceActions=0,
+                   garments=actual, bookId=20, tailRead=True,
+                   allIds=[v for v in prep['allIds'] if retained or v not in soap_ids])
+    row = dict(status='passed', editor=mode=='toolkit', p4Absent=True, waterRuleVerified=True, sourceMethodsUnchanged=True, localDeferrals=0, tailProgress=True, tailIndependent=True, lateSourceActions=0,
                reset=cancel, originalTailStarted=not cancel, returnsBeforeRead=not cancel, records=records,
                menu=dict(method='WS.WMI_BuildWashMenu+ISContextMenu.onMouseUp', callback='function: native',
-                         exactArguments=True, noSoap=no_soap, requested=len(garments), bagWorn=True,inputIds=[v['id'] for v in garments],soapId=30,soapUses=20,
-                         soapList=dict(shape='lua-table',count=1,ownOnly=True,items=[copy.deepcopy(prep['soap'])]),
-                         choice='bag-aggregate' if no_soap else 'bag-individual'),
+                         exactArguments=True, noSoap=batch, requested=len(garments), bagWorn=True, inputIds=[v['id'] for v in garments],
+                         soapUses=soap['uses'], soapList=dict(shape='lua-table', count=len(soap_ids), ownOnly=True,
+                                                            items=[copy.deepcopy(soap)] if soap_ids else []),
+                         choice='bag-aggregate' if batch else 'bag-individual'),
                actualResources=copy.deepcopy(receipt), lateObservedMs=3200 if cancel else 0, waitsObserved=0)
+    if soap_ids:
+        row['menu']['soapId'] = soap['id']
+    if batch:
+        row['progression'] = [dict(id=g['id'], kind=phase) for g in garments for phase in ('pickup', 'wash', 'return')]
+    if case == 'borrowed-batch-partial':
+        receipt['depletedUses'] = 0
+    if case == 'borrowed-batch-lost':
+        first, second = [g['id'] for g in garments]
+        receipt['soapRemoval'] = dict(case=case, actorId=1, id=soap['id'], kind=soap['kind'], remainingUses=soap['uses'] - 1,
+                                      firstId=first, secondId=second, sourceBagId=10, waterAmount=10, authorityAbsent=True)
+        row['removalObserved'] = dict(id=soap['id'], firstId=first, secondId=second, afterSteps=3)
     if cancel:
         row['resetProof'] = dict(method='ISTimedActionQueue.clear', id=100, rootObserved=True, progress=.1,
                                  beforeGeneration=1, afterGeneration=2, freshGeneration=2,
@@ -416,17 +438,17 @@ print('actual body selector passed')
         result=subprocess.run([shutil.which('luajit'),'-',str(ROOT/'tests/native_queue/washing/client/QueueWashingBody.lua')],input=script,text=True,capture_output=True)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
-    def test_mixed_selection_checks_all_six_cases_in_one_log(self):
+    def test_clothing_and_body_cases_in_one_log(self):
         for kind in ('sp', 'mp'):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp); cases=list(washing.CLOTHING_CASES+washing.BODY_CASES)
                 context=dict(suite='washing',kind=kind,mode='toolkit',actor='client1')
-                rows=[dict(event='setup',cases=cases,expected=6,queueEnabled=True,nativeDurations=True)]; raw=[]
+                rows=[dict(event='setup',cases=cases,expected=len(cases),queueEnabled=True,nativeDurations=True)]; raw=[]
                 for case in cases:
-                    d=body_evidence(case,kind) if case in washing.BODY_CASES else evidence(case=='cancel-after-pickup',kind,single=case=='borrowed-single-soap')
+                    d=body_evidence(case,kind) if case in washing.BODY_CASES else evidence(kind=kind,case=case)
                     _,row,prep,receipt=d
                     rows.append(dict(row,event='case',id=case));raw += [('PREPARED',prep),('VERIFIED',receipt)]
-                rows.append(dict(event='complete',cases=cases,expected=6,performed=6,failed=0,skipped=0))
+                rows.append(dict(event='complete',cases=cases,expected=len(cases),performed=len(cases),failed=0,skipped=0))
                 text='\n'.join('[QUEUE_CHECK] '+json.dumps(dict(v,**context))for v in rows)+'\n[WASHING_TEST] COMPLETE\n'
                 authority='\n'.join('[WASHING_TEST] '+k+' '+json.dumps(v)for k,v in raw)
                 (root/'client1-launch.log').write_text(text+('\n'+authority if kind=='sp'else''))
@@ -808,11 +830,56 @@ local state=fixture(false);state.verifiedReceipt=nil;assert(not pcall(M.cleanup,
                         elif change == 'soap-id': bad[1]['menu']['soapList']['items'][0]['id'] += 1
                         elif change == 'soap-count': bad[1]['menu']['soapList']['count'] = 2
                         elif change == 'soap-cost':
-                            bad[3]['soap']['uses'] = 20 if single else 18;self.sync(bad)
+                            bad[3]['soap']['uses'] = 20;self.sync(bad)
                         elif not single:
-                            bad[1]['records'][1]['duration'] = 187.5
+                            bad[1]['records'][1]['duration'] = 800
                         else: continue
                         self.assertTrue(washing.check_case(*bad))
+
+    def test_batch_uses_live_soap_even_when_menu_says_no_soap(self):
+        for case in washing.BATCH_CASES:
+            for kind in ('sp', 'mp'):
+                for editor in (True, False):
+                    with self.subTest(case=case, kind=kind, editor=editor):
+                        evidence_row = evidence(kind=kind, mode='toolkit' if editor else 'native', case=case)
+                        self.assertEqual([], washing.check_case(*evidence_row))
+                        if not editor:
+                            selection, row, _, _ = evidence_row
+                            selection['mode'] = 'toolkit'
+                            selection['options']['washing_editor_off_cases'] = [case]
+                            washing.validate(selection)
+                            self.assertEqual([], washing.check_case(*evidence_row))
+                            row['editor'] = True
+                            self.assertTrue(washing.check_case(*evidence_row))
+                            row['editor'] = False
+                        bad = copy.deepcopy(evidence_row)
+                        bad[1]['records'][4]['noSoap'] = not bad[1]['records'][4]['noSoap']
+                        self.assertTrue(washing.check_case(*bad))
+        bad = evidence(case='borrowed-batch-partial')
+        bad[1]['records'][4].update(nativeTime=187, nativeMaxTime=187.5)
+        self.assertTrue(washing.check_case(*bad))
+        bad = evidence(case='borrowed-batch-partial')
+        bad[3].pop('depletedUses');self.sync(bad)
+        self.assertTrue(washing.check_case(*bad))
+        bad = evidence(case='borrowed-batch-empty')
+        bad[1]['menu']['soapId'] = 30
+        self.assertTrue(washing.check_case(*bad))
+
+    def test_lost_soap_requires_replication_after_exact_paid_return_before_next_pickup(self):
+        for change in ('wrong-soap', 'wrong-remaining-uses', 'wrong-first-item', 'unexpected-water',
+                       'unreplicated', 'too-late', 'reordered-pickup'):
+            with self.subTest(change=change):
+                bad = evidence(kind='mp', case='borrowed-batch-lost')
+                row, receipt = bad[1], bad[3]
+                if change == 'wrong-soap': receipt['soapRemoval']['id'] += 1
+                elif change == 'wrong-remaining-uses': receipt['soapRemoval']['remainingUses'] -= 1
+                elif change == 'wrong-first-item': receipt['soapRemoval']['firstId'] += 1
+                elif change == 'unexpected-water': receipt['soapRemoval']['waterAmount'] -= 5
+                elif change == 'unreplicated': row.pop('removalObserved')
+                elif change == 'too-late': row['removalObserved']['afterSteps'] = 4
+                else: row['progression'][2], row['progression'][3] = row['progression'][3], row['progression'][2]
+                self.sync(bad)
+                self.assertTrue(washing.check_case(*bad))
 
     @unittest.skipUnless(shutil.which('luajit'), 'LuaJIT is required for actual observer delegation check')
     def test_actual_reset_observer_rejects_late_actions_and_preserves_native_results(self):
@@ -1028,7 +1095,7 @@ print('actual native menu shape/flag selection passed')
             with self.subTest(key=key): self.assertTrue(washing.check_case(*d))
 
     def logs(self, root, kind, mode):
-        data = [evidence(cancel, kind, mode, single=single) for cancel, single in ((False, False), (False, True), (True, False))]
+        data = [evidence(kind=kind, mode=mode, case=case) for case in washing.CLOTHING_CASES]
         selection = dict(data[0][0], cases=list(washing.CLOTHING_CASES))
         context = dict(suite='washing', kind=kind, mode=mode, actor='client1')
         rows = [dict(event='setup', cases=washing.CLOTHING_CASES, expected=len(data), queueEnabled=mode == 'toolkit', nativeDurations=True)]

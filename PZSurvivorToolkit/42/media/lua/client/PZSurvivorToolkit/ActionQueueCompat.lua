@@ -12,6 +12,7 @@ local TidyIntent = require "PZSurvivorToolkit/ActionQueueTidyIntent"
 local WashWaterRule = require "PZSurvivorToolkit/WashWaterRule"
 local washWaterMatches = WashWaterRule and WashWaterRule.matchesComplete
 local washWaterComplete
+local BagSoap = require "PZSurvivorToolkit/WashBagSoap"
 local Compat = {}
 Toolkit.ActionQueueCompat = Compat
 local records = {}
@@ -534,18 +535,19 @@ local function clothingMenuSelection(args)
     if type(data.regularItems) ~= "table" or not data.cleanBandages and #data.regularItems + (data.washYourself and 1 or 0) < 2 then return end
     return data.regularItems, data
 end
-local function clothingMenuOrigin(callback, character, sink, args)
+local function clothingMenuOrigin(callback, character, sink, args, label)
     if not Proof.closure(callback, "WMI_WashingSubmenus.lua") or not instanceof(character, "IsoGameCharacter")
         or not instanceof(sink, "IsoObject") or args[1] ~= sink then return end
     local selected, aggregate = clothingMenuSelection(args)
     if type(selected) ~= "table" or getmetatable(selected) then return end
+    local bagGroup = not aggregate and BagSoap.group(label, selected)
     local count, inputs, ordinary = 0, {}, not aggregate or not aggregate.cleanBandages
     for key, item in pairs(selected) do
         if type(key) ~= "number" or key < 1 or key % 1 ~= 0 or key > #selected
             or not instanceof(item, "InventoryItem") or not item.getItemAfterCleaning then return end
         local after = item:getItemAfterCleaning()
         local clothing = instanceof(item, "Clothing") and (after == nil or after == "")
-        if not aggregate and not clothing then return end
+        if not aggregate and not clothing and not bagGroup then return end
         if not clothing then ordinary = false end
         local id, fullType, container = item:getID(), item:getFullType(), item:getContainer()
         if inputs[id] or not container then return end
@@ -556,7 +558,7 @@ local function clothingMenuOrigin(callback, character, sink, args)
     -- No regular items means every native approach keeps prior work; do not declare replacement.
     return {capability = ordinary and washClothingCapability or washBatchCapability, character = character, sink = sink,
         root = character:getInventory(), inputs = inputs, arguments = args, selected = selected,
-        aggregate = aggregate, washYourself = aggregate and aggregate.washYourself,
+        bagGroup = bagGroup, aggregate = aggregate, washYourself = aggregate and aggregate.washYourself,
         cleanBandages = aggregate and aggregate.cleanBandages, transfers = {}}
 end
 local function clothingMenuMatches(origin, args, preparationOnly)
@@ -598,9 +600,46 @@ local function clothingSourceAction(origin, action, class)
     return true
 end
 
+-- WMI creates a wash after pickup. Refresh this instance again at begin,
+-- before Java takes its duration and serializes noSoap for the server.
+local function watchBagWash(pickup, action, class)
+    if action.begin ~= class.begin or class.begin ~= ISBaseTimedAction.begin
+        or not BagSoap.matches(pickup, action) then return end
+    BagSoap.refresh(action, action.soaps)
+    local pending = true
+    action.begin = function(self, ...)
+        if pending and self == action then
+            pending = false
+            local record = records[self]
+            if class == ISWashClothing and getmetatable(self) == class and ownerUnchanged("WashFix")
+                and sourceClassUnchanged("WashFix", class, classes.WashFix[class])
+                and (not record or matches(self, record)) and BagSoap.matches(pickup, self) then
+                BagSoap.refresh(self, pickup.root:getSoapList(nil, true))
+                if record then record.fields.soaps = self.soaps end
+            end
+        end
+        return class.begin(self, ...)
+    end
+    return true
+end
+
+-- Keep this separate from queue ownership. Native-only batches also pass
+-- through the real WashFix transfer, its optional retry and the wash.
+local function followBag(context, action, class)
+    if not context.bagGroup and not context.bagPickup then return end
+    local pickup = context.bagPickup
+    if pickup and class == ISWashClothing then
+        return nil, watchBagWash(pickup, action, class)
+    end
+    if not Proof.closure(action.onCompleteFunc, "WMI_WashingSubmenus.lua", "transient")
+        or type(action.onCompleteArgs) ~= "table" or action.onCompleteArgs[1] ~= action then return end
+    if context.bagGroup and class == ISInventoryTransferAction then return BagSoap.pickup(context.bagGroup, action) end
+    if pickup and class.Type == "WMI_WaitForInvUpdate" and action.wmiTransferAction == pickup.transfer then return pickup end
+end
+
 local scoped
-local function adopt(action)
-    local context = sourceScope
+local function adopt(action, nativeContext)
+    local context = nativeContext or sourceScope
     if not context then return end
     -- Verified Toolkit dispatchers already own their scope and lifecycle. A
     -- foreign producer may enqueue them, but must not replace their executor.
@@ -608,8 +647,23 @@ local function adopt(action)
     local class = getmetatable(action)
     local baseline = classes[context.id] and classes[context.id][class]
     local clothing = baseline and context.id == "WashFix" and clothingSourceAction(context.washOrigin, action, class)
-    if not baseline or not sourceClassUnchanged(context.id, class, baseline, clothing) or action.onStartFunc or action.onCancelFunc
-        or action.retriggerLastAction or action.onFailFunc or action.additionalTest then return end
+    if not baseline or action.onStartFunc or action.onCancelFunc or action.retriggerLastAction
+        or action.onFailFunc or action.additionalTest then return end
+    local trusted = sourceClassUnchanged(context.id, class, baseline, clothing)
+    -- A mixed selection can use the reviewed late transfer constructor for
+    -- soap choice without inheriting the clothing editor's permissions.
+    if not trusted and not (context.bagGroup and class == ISInventoryTransferAction
+        and sourceClassUnchanged(context.id, class, baseline, true)) then return end
+    local bagPickup, dynamicSoap = followBag(context, action, class)
+    if nativeContext or not trusted then
+        if bagPickup then
+            local callback = action.onCompleteFunc
+            action.onCompleteFunc = function(...)
+                return scoped({id = "WashFix", bagPickup = bagPickup, native = true}, callback, ...)
+            end
+        end
+        return
+    end
     Operations.adopt(action, context.token)
     if records[action] then return end
     local queue = ISTimedActionQueue.getTimedActionQueue(action.character)
@@ -618,7 +672,7 @@ local function adopt(action)
         id = context.id, target = context.target, fields = {}, itemIdentities = {}, owner = context.owner,
         primary = action.primary, twoHands = action.twoHands, alwaysTurnOn = action.alwaysTurnOn,
         reason = action.reason, fromHotbar = action.fromHotbar, hotbar = action.hotbar,
-        opaque = context.opaque,
+        opaque = context.opaque, bagPickup = bagPickup, dynamicSoap = dynamicSoap,
         settlement = context.settlement, obligation = Settlement.obligation(context)}
     if clothing then
         record.washOrigin = context.washOrigin
@@ -691,7 +745,7 @@ end
 
 scoped = function(context, callback, ...)
     if not context.token and not ownerUnchanged(context.id) then return callback(...) end
-    local nativeMenu = not context.token and not Toolkit.Settings.actionQueue()
+    local nativeMenu = context.native or not context.token and not Toolkit.Settings.actionQueue()
     if nativeMenu and context.id ~= "WashFix" then return callback(...) end
     local previous = sourceScope
     if not nativeMenu then sourceScope = context end
@@ -699,30 +753,38 @@ scoped = function(context, callback, ...)
         ISTimedActionQueue.addAfter, ISTimedActionQueue.queueActions
     local addOption = ISContextMenu and ISContextMenu.addOption
     local function valid() return ownerUnchanged(context.id) and (not context.token or live(context)) end
-    if not nativeMenu then
-        ISTimedActionQueue.add = function(action)
-            if not valid() then return end
-            if adopt(action) == false then return end
-            return add(action)
+    if not nativeMenu or context.bagGroup or context.bagPickup then
+        local function receive(action)
+            if nativeMenu then
+                if valid() then adopt(action, context) end
+                return true
+            end
+            return valid() and adopt(action) ~= false
         end
-        ISTimedActionQueue.addAfter = function(previousAction, action)
-            if not valid() then return end
-            if previousAction then action.toolkitQueueOperation = previousAction.toolkitQueueOperation end
-            if adopt(action) == false then return end
-            return addAfter(previousAction, action)
+        ISTimedActionQueue.add = function(action)
+            if not receive(action) then return end
+            return add(action)
         end
         table.insert = function(target, ...)
             local args = pack(...)
             local action = args[args.n]
             local queue = type(action) == "table" and action.character and ISTimedActionQueue.queues[action.character]
             if queue and target == queue.queue then
-                if not valid() then return end
-                if adopt(action) == false then return end
+                if not receive(action) then return end
+                if nativeMenu then return insert(target, unpack(args, 1, args.n)) end
                 local results = pack(insert(target, unpack(args, 1, args.n)))
                 Operations.invalidateTitle(action)
                 return unpack(results, 1, results.n)
             end
             return insert(target, unpack(args, 1, args.n))
+        end
+    end
+    if not nativeMenu then
+        ISTimedActionQueue.addAfter = function(previousAction, action)
+            if not valid() then return end
+            if previousAction then action.toolkitQueueOperation = previousAction.toolkitQueueOperation end
+            if adopt(action) == false then return end
+            return addAfter(previousAction, action)
         end
         ISTimedActionQueue.queueActions = function(character, callback, ...)
             if not valid() then return end
@@ -733,12 +795,15 @@ scoped = function(context, callback, ...)
         ISContextMenu.addOption = function(menu, label, target, callback, ...)
             if callback then
                 local original, sink = callback, select(1, ...)
-                local origin = clothingMenuOrigin(original, target, sink, pack(...))
+                local origin = clothingMenuOrigin(original, target, sink, pack(...), label)
                 callback = function(...)
                     return Operations.run(function(...)
                         local context = {id = "WashFix", target = instanceof(sink, "IsoObject") and sink or nil}
                         if ownerUnchanged("WashFix") and clothingMenuMatches(origin, pack(...), true) then
-                            if origin.capability == washClothingCapability and clothingMenuMatches(origin, pack(...)) then context.washOrigin = origin end
+                            if clothingMenuMatches(origin, pack(...)) then
+                                if origin.capability == washClothingCapability then context.washOrigin = origin end
+                                if origin.bagGroup then context.bagGroup = origin end
+                            end
                             local approach = Toolkit.ActionQueueApproach
                             if origin.aggregate and approach and approach.runNativeBatch then
                                 return approach.runNativeBatch(origin.character, scoped, context, original, ...)
@@ -777,6 +842,8 @@ local function inspect(action)
         end
     end
     if action.sink then result.targets[action.sink] = true end
+    -- The resource set is already open during pickup and replication waits.
+    if record.bagPickup or record.dynamicSoap then result.knownInputs = false end
     if record.class == ISWashClothing and action.soaps then
         if not instanceof(action.soaps, "List") then return end
         result.dynamicInputs = {}

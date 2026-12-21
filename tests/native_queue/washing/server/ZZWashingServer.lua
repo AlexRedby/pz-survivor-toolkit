@@ -10,7 +10,13 @@ Events.OnClientCommand.Add(function(module,command,player,args)
   if command=='Prepare'then
    assert(not state);player:setGhostMode(true);state=F.prepare(player,args.case,previous);previous=nil
    print('[WASHING_TEST] PREPARED '..JSON.encode(state.ids));sendServerCommand(player,module,'Prepared',state.ids)
-  else assert(command=='Verify'and state and state.player==player and not pending,'unexpected washing request');pending=getTimestampMs()end
+  else
+   assert(state and state.player==player and not pending,'unexpected washing request')
+   if command=='RemoveSoap'then
+    local receipt=F.removeSoap(state,args.firstId,args.secondId)
+    sendServerCommand(player,module,'SoapRemoved',receipt)
+   else assert(command=='Verify','unexpected washing request');pending=getTimestampMs()end
+  end
  end)
  if not ok then print('[QUEUE_TEST] FAIL washing authority '..tostring(problem));sendServerCommand(player,module,'Failed',{error=tostring(problem)})end
 end)

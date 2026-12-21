@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.211
+
+- When washing a batch of clothes from equipped bags with WashFix, use the remaining soap and continue without it once it runs out or disappears. Each garment uses the wash time for the soap available when it starts.
+
 ### 0.2.210
 
 - With the queue editor on in single-player, the next independent command continues after milking runs out of milk or fills the available containers. A real yield is required. Manual stops and startled cows still interrupt the queue.
@@ -2632,6 +2636,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.59
+
+- Updated the exact Toolkit 0.2.211 source check to keep compiled queue checks active with the WashFix change.
 
 ### 0.2.58
 

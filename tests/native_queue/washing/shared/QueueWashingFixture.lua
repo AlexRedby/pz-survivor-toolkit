@@ -12,7 +12,10 @@ local function count(c,id)local n=0;for _,v in ipairs(all(c))do if v:getID()==id
 local function itemIds(c)local r={};for _,v in ipairs(all(c))do r[#r+1]=v:getID()end;table.sort(r);return r end
 function F.isMixed(case)return mixedCase(case)end
 function F.isCancel(case)return case=='cancel-after-pickup'end
-function F.noSoap(case)return case=='borrowed-batch'end
+function F.isBatch(case)
+ return case=='borrowed-batch'or case=='borrowed-batch-partial'or case=='borrowed-batch-empty'or case=='borrowed-batch-lost'
+end
+function F.noSoap(case)return F.isBatch(case)end
 function F.snapshot(item)
  local covered=assert(BloodClothingType.getCoveredParts(item:getBloodClothingType()))
  local r={id=item:getID(),kind=item:getFullType(),blood=item:getBloodLevel(),dirt=item:getDirtiness(),wetness=item:getWetness(),parts={},transforming=false}
@@ -113,6 +116,12 @@ local function cleanup(s)
   assert(not verified[value.id]and value.totalCount==1 and(value.rootCount==1 and value.sourceCount==0 or value.rootCount==0 and value.sourceCount==1),'previous garment receipt endpoint invalid')
   verified[value.id]=value
  end
+ local rootIds={s.ids.bagId,s.ids.book}
+ local soapId=s.ids.soap.id
+ if soapId then
+  assert(receipt.soap.id==soapId and count(s.root,soapId)==receipt.soap.totalCount,'previous soap identity or count changed')
+  if receipt.soap.rootCount==1 then rootIds[#rootIds+1]=soapId end
+ end
  local bandageId,bandageKind;if bandageCase(s.case)then bandageId,bandageKind=bandageFixture().cleanup(s)end
  local allowed={};for _,meta in ipairs(s.ids.garments)do allowed[meta.id]=meta.kind end
  if bandageId then allowed[bandageId]=bandageKind end
@@ -129,7 +138,7 @@ local function cleanup(s)
   if item:getContainer()==s.root then s.root:Remove(item);if isServer()then sendRemoveItemFromContainer(s.root,item)end end
  end
  if bandageId then bandageFixture().removeRoot(s,bandageId)end
- for _,id in ipairs({s.ids.bagId,s.ids.soap.id,s.ids.book})do
+ for _,id in ipairs(rootIds)do
   local item=assert(s.root:getItemById(id));assert(item:getContainer()==s.root and not s.player:isEquipped(item),'previous root item changed')
   s.root:Remove(item);if isServer()then sendRemoveItemFromContainer(s.root,item)end
  end
@@ -139,12 +148,12 @@ local function cleanup(s)
 end
 function F.prepare(player,case,previous)
  if bodyCase(case)then if previous then cleanup(previous)end;return bodyFixture().prepare(player,case,F)end
- assert(case=='borrowed-batch'or case=='borrowed-single-soap'or F.isCancel(case),'unknown washing case')
+ assert(F.isBatch(case)or case=='borrowed-single-soap'or F.isCancel(case),'unknown washing case')
  if previous then cleanup(previous)end
  local root=player:getInventory();local s={player=player,root=root,case=case}
  s.sink,s.sinkSpec=sink(player,case)
  local bag=assert(root:AddItem(F.bagType));local source=bag:getItemContainer();local garments={}
- for _,kind in ipairs(case=='borrowed-batch'and {'Base.Tshirt_DefaultTEXTURE_TINT','Base.Shirt_FormalWhite'}or {'Base.Tshirt_DefaultTEXTURE_TINT'})do
+ for _,kind in ipairs(F.isBatch(case)and {'Base.Tshirt_DefaultTEXTURE_TINT','Base.Shirt_FormalWhite'}or {'Base.Tshirt_DefaultTEXTURE_TINT'})do
   local item=assert(source:AddItem(kind));assert(instanceof(item,'Clothing'))
   local parts=assert(BloodClothingType.getCoveredParts(item:getBloodClothingType()));assert(parts:size()>0)
   for j=0,parts:size()-1 do item:setBlood(parts:get(j),j==0 and .15 or 0);item:setDirt(parts:get(j),j==0 and .10 or 0)end
@@ -154,23 +163,37 @@ function F.prepare(player,case,previous)
   assert(meta.blood>0 and meta.dirt>0 and meta.requiredWater>0 and meta.requiredSoap==1,'dirty clothing seed differs')
   garments[#garments+1]=meta
  end
- local soap=assert(root:AddItem('Base.Soap2'));local book=assert(root:AddItem('Base.BookCarpentry1'))
+ local soap,soapSeed
+ if case=='borrowed-batch-empty'then soapSeed={uses=0}
+ else
+  soap=assert(root:AddItem('Base.Soap2'))
+  if case=='borrowed-batch-partial'then
+   soap:setCurrentUses(1)
+   assert(soap:getCurrentUses()==1 and soap:isDisappearOnUse() and not soap:isKeepOnDeplete(),'Soap2 depletion rules changed')
+  else assert(soap:getCurrentUses()>#garments,'fixture lacks soap uses')end
+  soapSeed={id=soap:getID(),kind=soap:getFullType(),uses=soap:getCurrentUses()}
+ end
+ s.soap=soap
+ local book=assert(root:AddItem('Base.BookCarpentry1'))
  book:setAlreadyReadPages(book:getNumberOfPages()-1);player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  local water=0;for _,meta in ipairs(garments)do water=water+meta.requiredWater end
- assert(soap:getCurrentUses()>#garments and s.sink:getFluidAmount()>water,'fixture lacks washing resources')
+ assert(s.sink:getFluidAmount()>water,'fixture lacks washing water')
  s.ids={case=case,actorId=player:getOnlineID(),bagId=bag:getID(),bagType=bag:getFullType(),sink=s.sinkSpec,
-  garments=garments,soap={id=soap:getID(),kind=soap:getFullType(),uses=soap:getCurrentUses()},book=book:getID(),allIds=itemIds(root)}
+  garments=garments,soap=soapSeed,book=book:getID(),allIds=itemIds(root)}
  if isServer()then
-  sendAddItemToContainer(root,bag);sendAddItemToContainer(root,soap);sendAddItemToContainer(root,book)
+  sendAddItemToContainer(root,bag);if soap then sendAddItemToContainer(root,soap)end;sendAddItemToContainer(root,book)
   s.sink:transmitCompleteItemToClients();s.sink:transmitModData();s.sink:sendSyncEntity(nil)
  end
  return s
 end
 function F.resolve(player,ids)
  if bodyCase(ids.case)then return bodyFixture().resolve(player,ids,F)end
- local root=player:getInventory();local bag=root:getItemById(ids.bagId);local soap=root:getItemById(ids.soap.id);local book=root:getItemById(ids.book);local obj=F.resolveSink(ids.sink)
- if not obj or not bag or bag:getFullType()~=ids.bagType or bag:getContainer()~=root or not soap or not book
-  or soap:getContainer()~=root or soap:getCurrentUses()~=ids.soap.uses or math.abs(obj:getFluidAmount()-ids.sink.amount)>.00001
+ local root=player:getInventory();local bag=root:getItemById(ids.bagId);local soap=ids.soap.id and root:getItemById(ids.soap.id)
+ local book=root:getItemById(ids.book);local obj=F.resolveSink(ids.sink)
+ if ids.soap.id and (not soap or soap:getContainer()~=root or soap:getFullType()~=ids.soap.kind
+  or soap:getCurrentUses()~=ids.soap.uses or count(root,ids.soap.id)~=1)then return end
+ if not obj or not bag or bag:getFullType()~=ids.bagType or bag:getContainer()~=root or not book
+  or math.abs(obj:getFluidAmount()-ids.sink.amount)>.00001
   or not obj:getFluidContainer():isPureFluid(Fluid.Water)or math.abs(obj:getFluidContainer():getAmount()-obj:getFluidAmount())>.00001 then return end
  local source=bag:getItemContainer()
  for _,meta in ipairs(ids.garments)do
@@ -180,13 +203,50 @@ function F.resolve(player,ids)
  end
  return {root=root,bag=bag,source=source,soap=soap,book=book,sink=obj}
 end
+function F.removeSoap(s,firstId,secondId)
+ assert(s.case=='borrowed-batch-lost'and not s.soapRemoval and firstId~=secondId,'unexpected soap removal')
+ local ids,root=s.ids,s.root
+ local bag=assert(root:getItemById(ids.bagId));local source=bag:getItemContainer()
+ local first,second=root:getItemById(firstId),root:getItemById(secondId)
+ local before={}
+ for _,g in ipairs(ids.garments)do before[g.id]=g end
+ assert(s.player:isEquipped(bag)and bag:getContainer()==root and bag:getFullType()==ids.bagType
+  and count(root,ids.bagId)==1 and first and second and before[firstId]and before[secondId]
+  and first:getContainer()==source and second:getContainer()==source and root:getItemById(ids.soap.id)==s.soap
+  and count(root,firstId)==1 and count(root,secondId)==1 and count(root,ids.soap.id)==1,'soap loss missed the two original garments')
+ local a,b=F.snapshot(first),F.snapshot(second)
+ assert(a.blood==0 and a.dirt==0 and math.abs(b.blood-before[secondId].blood)<.00001
+  and math.abs(b.dirt-before[secondId].dirt)<.00001,'soap removal missed the between-washes boundary')
+ for i,part in ipairs(a.parts)do
+  assert(part.blood==0 and part.dirt==0 and part.index==before[firstId].parts[i].index,'first wash was not complete')
+ end
+ for i,part in ipairs(b.parts)do
+  local original=before[secondId].parts[i]
+  assert(part.index==original.index and math.abs(part.blood-original.blood)<.00001
+   and math.abs(part.dirt-original.dirt)<.00001,'second wash had already changed clothing')
+ end
+ local soap=s.soap;local uses,water=soap:getCurrentUses(),s.sink:getFluidAmount()
+ assert(soap:getContainer()==root and soap:getFullType()==ids.soap.kind and uses==ids.soap.uses-1 and uses>0
+  and F.resolveSink(ids.sink)==s.sink and math.abs(water-(ids.sink.amount-before[firstId].requiredWater))<.00001,
+  'soap removal did not observe exactly one paid wash')
+ root:Remove(soap);if isServer()then sendRemoveItemFromContainer(root,soap)end
+ assert(not root:getItemById(ids.soap.id)and count(root,ids.soap.id)==0,'authority retained removed soap')
+ s.soapRemoval={case=s.case,actorId=s.player:getOnlineID(),id=ids.soap.id,kind=ids.soap.kind,remainingUses=uses,
+  firstId=firstId,secondId=secondId,sourceBagId=bag:getID(),waterAmount=water,authorityAbsent=true}
+ return s.soapRemoval
+end
 function F.verify(s)
  if bodyCase(s.case)then return bodyFixture().verify(s,F)end
- local ids,root=s.ids,s.root;local bag=root:getItemById(ids.bagId);local soap=root:getItemById(ids.soap.id);local book=root:getItemById(ids.book)
- if not bag or bag:getContainer()~=root or not soap or soap:getContainer()~=root or not book or book:getContainer()~=root
-  or F.resolveSink(ids.sink)~=s.sink then return nil,'washing owned root resources absent'end
+ local ids,root=s.ids,s.root;local bag=root:getItemById(ids.bagId);local soap=ids.soap.id and root:getItemById(ids.soap.id)
+ local book=root:getItemById(ids.book)
+ local absent=s.case=='borrowed-batch-empty'or s.case=='borrowed-batch-lost'or s.case=='borrowed-batch-partial'
+ if not bag or bag:getContainer()~=root or not book or book:getContainer()~=root or F.resolveSink(ids.sink)~=s.sink
+  or absent and soap or not absent and (not soap or soap:getContainer()~=root) then return nil,'washing owned root resources differ'end
+ if s.case=='borrowed-batch-partial'and s.soap and s.soap:getCurrentUses()~=0 then return nil,'Soap2 disappeared without native depletion'end
  local r={case=s.case,actorId=s.player:getOnlineID(),bagId=bag:getID(),bagType=bag:getFullType(),bagRootCount=count(root,bag:getID()),
-  soap={id=soap:getID(),kind=soap:getFullType(),uses=soap:getCurrentUses(),rootCount=soap:getContainer()==root and 1 or 0,totalCount=count(root,soap:getID())},
+  soap={id=ids.soap.id,kind=soap and soap:getFullType()or ids.soap.kind,uses=soap and soap:getCurrentUses()or 0,
+   rootCount=soap and 1 or 0,totalCount=ids.soap.id and count(root,ids.soap.id)or 0},
+  soapRemoval=s.soapRemoval,depletedUses=s.case=='borrowed-batch-partial'and s.soap and s.soap:getCurrentUses()or nil,
   sink={source=ids.sink,amount=s.sink:getFluidAmount(),fluidAmount=s.sink:getFluidContainer():getAmount(),pureWater=s.sink:getFluidContainer():isPureFluid(Fluid.Water),
    moved=s.sink:isMovedThumpable(),usesExternalWaterSource=s.sink:getUsesExternalWaterSource(),canBeWaterPiped=s.sink:getModData().canBeWaterPiped,inputLocked=s.sink:getFluidContainer():isInputLocked()},
   garments={},bookId=book:getID(),tailRead=book:getAlreadyReadPages()==book:getNumberOfPages(),allIds=itemIds(root)}

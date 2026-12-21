@@ -6,7 +6,8 @@ import re
 
 from . import craft
 
-CLOTHING_CASES = ['borrowed-batch', 'borrowed-single-soap', 'cancel-after-pickup']
+BATCH_CASES = ['borrowed-batch', 'borrowed-batch-partial', 'borrowed-batch-empty', 'borrowed-batch-lost']
+CLOTHING_CASES = BATCH_CASES + ['borrowed-single-soap', 'cancel-after-pickup']
 BODY_CASES = ['body-full', 'body-water-limited', 'body-cancel']
 MIXED_CASES = ['mixed-all', 'mixed-reset-after-body']
 BANDAGE_CASES = ['bandage-all', 'bandage-reset-after-body']
@@ -113,8 +114,16 @@ def clothing(value):
 def prepared(value, case):
     if not isinstance(value, dict) or value.get('case') != case or case not in CASES:
         return False
-    count = 2 if case == 'borrowed-batch' or case in MIXED_CASES else 1
+    count = 2 if case in BATCH_CASES + MIXED_CASES else 1
     sink, soap, garments = value.get('sink'), value.get('soap'), value.get('garments')
+    if case == 'borrowed-batch-empty':
+        if not same(soap, dict(uses=0)):
+            return False
+    elif (not isinstance(soap, dict) or type(soap.get('id')) is not int or soap.get('kind') != 'Base.Soap2'
+          or type(soap.get('uses')) is not int
+          or (soap['uses'] != 1 if case == 'borrowed-batch-partial' else soap['uses'] <= count)):
+        return False
+    soap_ids = [soap['id']] if 'id' in soap else []
     return (type(value.get('actorId')) is int and type(value.get('bagId')) is int
             and value.get('bagType') == 'Base.Bag_ALICEpack_Army' and type(value.get('book')) is int
             and isinstance(sink, dict) and all(type(sink.get(k)) is int for k in ('x', 'y', 'z', 'objectIndex'))
@@ -124,8 +133,6 @@ def prepared(value, case):
             and all(number(sink.get(k)) and sink[k] > 0 for k in ('amount', 'capacity'))
             and same(sink['amount'], sink['capacity']) and sink['amount'] < 10000
             and matches(sink, dict(moved=True, usesExternalWaterSource=False, canBeWaterPiped=True, inputLocked=True))
-            and isinstance(soap, dict) and type(soap.get('id')) is int and soap.get('kind') == 'Base.Soap2'
-            and type(soap.get('uses')) is int and soap['uses'] > count
             and type(garments) is list and len(garments) == count
             and [v.get('kind') for v in garments if isinstance(v, dict)] == GARMENTS[:count]
             and all(clothing(v) and v['blood'] > 0 and v['dirt'] > 0 and v['wetness'] == 0
@@ -136,8 +143,8 @@ def prepared(value, case):
                     for v in garments)
             and sink['amount'] > sum(v['requiredWater'] for v in garments)
             and ids(value.get('allIds')) and value['allIds'] == sorted(value['allIds'])
-            and ids([value['bagId'], value['book'], soap['id'], *[v['id'] for v in garments]])
-            and set([value['bagId'], value['book'], soap['id'], *[v['id'] for v in garments]]) <= set(value['allIds']))
+            and ids([value['bagId'], value['book'], *soap_ids, *[v['id'] for v in garments]])
+            and {value['bagId'], value['book'], *soap_ids, *[v['id'] for v in garments]} <= set(value['allIds']))
 
 
 def body_snapshot(value):
@@ -418,33 +425,56 @@ def check_case(selection, row, prep, receipt):
     if not prepared(prep, case):
         return ['Washing native preparation/identity/resource envelope differs']
     cancel, enabled = prep['case'] == 'cancel-after-pickup', editor_enabled(selection, prep['case'])
-    no_soap = prep['case'] == 'borrowed-batch'
+    batch = case in BATCH_CASES
+    initial_soap = prep['soap']
+    menu = row.get('menu')
     issues = []
     def fail(reason):
         issues.append(reason + ': ' + prep['case'])
+    if batch and row.get('editor') is not enabled:
+        fail('Live washing editor setting differs')
     if (not matches(row, dict(status='passed', sourceMethodsUnchanged=True, localDeferrals=0, tailProgress=True, tailIndependent=True,
                              lateSourceActions=0, reset=cancel, originalTailStarted=not cancel,
                              returnsBeforeRead=not cancel))
-            or not matches(row.get('menu'), dict(method='WS.WMI_BuildWashMenu+ISContextMenu.onMouseUp',
-                    exactArguments=True, noSoap=no_soap, requested=len(prep['garments']), bagWorn=True,
-                    soapId=prep['soap']['id'],soapUses=prep['soap']['uses'],choice='bag-aggregate' if no_soap else 'bag-individual'))
-            or not isinstance(row.get('menu', {}).get('callback'), str)):
+            or not matches(menu, dict(method='WS.WMI_BuildWashMenu+ISContextMenu.onMouseUp',
+                    exactArguments=True, noSoap=batch, requested=len(prep['garments']), bagWorn=True,
+                    soapUses=initial_soap['uses'], choice='bag-aggregate' if batch else 'bag-individual'))
+            or menu.get('soapId') != initial_soap.get('id')
+            or not isinstance(menu.get('callback'), str)):
         fail('Real native menu, callbacks, tail or reset contract differs')
-    menu = row.get('menu')
     input_ids = menu.get('inputIds') if isinstance(menu, dict) else None
     if not ids(input_ids) or sorted(input_ids) != sorted(v['id'] for v in prep['garments']):
         fail('Native flat menu selected another physical clothing batch')
     soaps = menu.get('soapList') if isinstance(menu, dict) else None
+    expected_menu_soap = [initial_soap] if 'id' in initial_soap else []
     if (not isinstance(soaps, dict) or soaps.get('shape') not in ('lua-table', 'java-list')
-            or not matches(soaps, dict(count=1, ownOnly=True, items=[prep['soap']])) or soaps.get('truncated')):
+            or not matches(soaps, dict(count=len(expected_menu_soap), ownOnly=True, items=expected_menu_soap))
+            or soaps.get('truncated')):
         fail('Actual native soap-list argument shape or exact items differ')
-    if (not matches(receipt, dict(case=prep['case'], actorId=prep['actorId'], bagId=prep['bagId'], bagType=prep['bagType'],
-                                  bagRootCount=1, bookId=prep['book'], tailRead=True, allIds=prep['allIds']))
+    gone = case in ('borrowed-batch-partial', 'borrowed-batch-lost')
+    final_ids = [item_id for item_id in prep['allIds'] if not gone or item_id != initial_soap['id']]
+    if (not matches(receipt, dict(case=case, actorId=prep['actorId'], bagId=prep['bagId'], bagType=prep['bagType'],
+                                  bagRootCount=1, bookId=prep['book'], tailRead=True, allIds=final_ids))
             or not matches(row, {k: v for k, v in receipt.items() if k != 'case'})):
         fail('Native authority identity, conservation or reader receipt differs')
-    expected_soap = prep['soap']['uses'] - (0 if cancel or no_soap else sum(v['requiredSoap'] for v in prep['garments']))
-    if not matches(receipt.get('soap'), dict(id=prep['soap']['id'], kind='Base.Soap2', uses=expected_soap, rootCount=1, totalCount=1)):
-        fail('Actual soap uses differ from native covered-part charges')
+    retained = bool(expected_menu_soap) and not gone
+    soap_uses = initial_soap['uses'] - (0 if cancel else sum(v['requiredSoap'] for v in prep['garments'])) if retained else 0
+    if not same(receipt.get('soap'), dict(initial_soap, uses=soap_uses, rootCount=int(retained), totalCount=int(retained))):
+        fail('Actual soap uses or membership differ from native covered-part charges')
+    if case == 'borrowed-batch-partial' and not same(receipt.get('depletedUses'), 0):
+        fail('Authority did not observe the original Soap2 reach zero uses')
+    if case == 'borrowed-batch-lost' and ids(input_ids) and len(input_ids) == 2:
+        first_id, second_id = input_ids
+        first = next((v for v in prep['garments'] if v['id'] == first_id), None)
+        if (not first or not same(receipt.get('soapRemoval'), dict(case=case, actorId=prep['actorId'],
+                id=initial_soap['id'], kind=initial_soap['kind'], remainingUses=initial_soap['uses'] - 1,
+                firstId=first_id, secondId=second_id, sourceBagId=prep['bagId'],
+                waterAmount=prep['sink']['amount'] - first['requiredWater'], authorityAbsent=True))
+                or not same(row.get('removalObserved'), dict(id=initial_soap['id'], firstId=first_id,
+                        secondId=second_id, afterSteps=3))):
+            fail('Soap loss lacked exact paid-wash boundary, authority receipt or client replication')
+    elif 'soapRemoval' in receipt or 'removalObserved' in row:
+        fail('Unexpected soap removal outside the declared loss scenario')
     expected_water = prep['sink']['amount'] - (0 if cancel else sum(v['requiredWater'] for v in prep['garments']))
     if not matches(receipt.get('sink'), dict(source=prep['sink'], amount=expected_water, fluidAmount=expected_water, pureWater=True,
                                             moved=True, usesExternalWaterSource=False, canBeWaterPiped=True, inputLocked=True)):
@@ -468,7 +498,7 @@ def check_case(selection, row, prep, receipt):
     else:
         # Wetness dries naturally between client and server observations.
         for key, value in receipt.items():
-            if key != 'garments' and not same(local.get(key), value):
+            if key not in ('garments', 'soapRemoval', 'depletedUses') and not same(local.get(key), value):
                 fail('Client and server resources disagree')
         observed = local.get('garments')
         if type(observed) is not list or len(observed) != len(garments) or not all(clothing(v) for v in observed):
@@ -499,6 +529,9 @@ def check_case(selection, row, prep, receipt):
             fail('Original one-tick inventory wait binding or native boundary differs')
     if [v.get('id') for v in washes] != input_ids:
         fail('Native washes missing, duplicated or reordered')
+    if batch and ids(input_ids) and not same(row.get('progression'),
+            [dict(id=item_id, kind=phase) for item_id in input_ids for phase in ('pickup', 'wash', 'return')]):
+        fail('Native progress did not follow each pickup, wash and original-container return')
     for r in records:
         if not matches(r, dict(methodsUnchanged=True)):
             fail('Original native washing source methods changed')
@@ -520,11 +553,19 @@ def check_case(selection, row, prep, receipt):
         if not enabled and not same(begin, dict(perform=0, complete=0, stop=0)):
             fail('Shared washing lifecycle was claimed without enabled family ownership')
     original_by_id = {v['id']: v for v in prep['garments']}
-    for r in washes:
+    for index, r in enumerate(washes):
         before = original_by_id.get(r.get('id'))
         if before is None:
             fail('Foreign native wash action');continue
+        no_soap = (case == 'borrowed-batch-empty'
+                   or index > 0 and case in ('borrowed-batch-partial', 'borrowed-batch-lost'))
         raw_duration = max(100, min(800, min(500, (before['blood'] + before['dirt']) * 15) * (5 if no_soap else 1)))
+        if batch:
+            duration, modifier, maximum, native = (r.get(k) for k in ('duration', 'durationModifier', 'nativeMaxTime', 'nativeTime'))
+            if (not all(number(v) and v > 0 for v in (duration, modifier, maximum, native))
+                    or not same(duration, raw_duration * modifier) or type(native) is not int
+                    or native != int(maximum) or not math.isclose(maximum, duration * modifier, rel_tol=.05, abs_tol=1)):
+                fail('Native Java time did not use this garment’s soap mode')
         if (not matches(r, dict(progress=True, inputRoot=True, noSoap=no_soap, bloodAmount=before['blood'], dirtAmount=before['dirt']))
                 or not number(r.get('duration')) or r['duration'] < raw_duration
                 or not matches(r.get('begin'), dict(perform=int(enabled and not cancel), complete=int(enabled and not cancel and selection['kind'] == 'sp')))):
@@ -587,7 +628,7 @@ def verify(root, selection, catalog):
     evidence = {'limits': [
         'Ordinary non-transforming Clothing from a genuinely worn bag through the public WashFix flat menu; finite native sink, soap and same-ID endpoints.',
         'waitsObserved counts only naturally observed one-tick inventory waits; zero does not establish delayed-replication coverage.',
-        'The real bag aggregate retains WashFix noSoap=true even with soap present; it cleans without consuming soap at native no-soap cost. The individual completed case independently covers actual soap consumption.',
+        'Bag aggregates use the unchanged WashFix menu callback. Each native wash records the live soap mode and Java duration, and the authority verifies consumption, depletion or explicit removal and the final endpoints.',
         'After native clear only the fresh independent reader may run. Dirty items must stay where the reset found them.',
         'Mixed cases check paid body effects before washing clothes. Bandage cases also require a new favorite clean ID in the original bag on completion.',
         'Body cases exercise the real Yourself menu with dirty body parts, worn makeup, limited water and native reset.']}

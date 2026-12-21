@@ -35,7 +35,7 @@ internal object QueueBindingCompiler {
     }
 
     private const val COMPAT_SHA =
-        "42b741f65bf9778f40bb9cddd5b8529ba46fb8487d152dd3189faded4c291651"
+        "f109186903e19465711c5e23231f845635e7fddc2e42f3406a30deefb61fe6ed"
     private const val POLICY_SHA =
         "426fd24a796e55502c86181efc26240480dabbc1c57b1b2d6997054bd4afe4a6"
     private const val CARTS_SHA = "9d913340f5906372f610f10ce73c3bfb24fee1aa999fcf5392c559da5dc4f3ff"

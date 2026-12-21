@@ -164,7 +164,14 @@ local evolvedSource=read(NativeActionRoot .. '/shared/TimedActions/ISAddItemInRe
 assert(loadstring(assert(evolvedSource:match('(function ISAddItemInRecipe:isValidStart%(%).-\nend)'))))()
 ISWashClothing.new = function(self, character, sink, item, blood, dirt, noSoap)
     local action = ISBaseTimedAction.new(self, character)
-    action.sink, action.item, action.noSoap, action.soaps = sink, item, noSoap, character:getInventory():getSoapList(); return action
+    action.sink, action.item, action.noSoap, action.soaps = sink, item, noSoap, character:getInventory():getSoapList()
+    action.maxTime = action:getDuration()
+    return action
+end
+ISWashClothing.getDuration = function(self) return self.noSoap and 750 or 150 end
+do
+    local source=read(NativeActionRoot .. '/shared/TimedActions/ISWashClothing.lua')
+    assert(loadstring(assert(source:match('(function ISWashClothing.GetSoapRemaining.-\nend)')),'@ISWashClothing.lua'))()
 end
 ISWashClothing.complete = function() consumed = consumed + 1; return true end
 ISWashClothing.GetRequiredWater = function() return 1 end
@@ -336,7 +343,7 @@ require = function(module)
     if module == 'PZSurvivorToolkit/ActionQueueSettlement' then
         return PZSurvivorToolkit.ActionQueueSettlement or dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueSettlement.lua')
     end
-    if module == "PZSurvivorToolkit/ActionQueueMembership" or module == "PZSurvivorToolkit/ActionQueueNeatCraft" then
+    if module == "PZSurvivorToolkit/WashBagSoap" or module == "PZSurvivorToolkit/ActionQueueMembership" or module == "PZSurvivorToolkit/ActionQueueNeatCraft" then
         return assert(loadfile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. module .. ".lua"))()
     end
     if module == 'PZSurvivorToolkit/QuartermasterCraftContainers' then
@@ -735,10 +742,10 @@ do
   local value=item(container or bag,id);value.class='Clothing';return value
  end
  local function producer(action)return select(2,definitions.inspect(action))end
- local function choose(callback,args,mutate)
+ local function choose(callback,args,mutate,label)
   menu.options={}
   compat.fixtureScoped({id='WashFix'},function()
-   menu:addOption('Wash fixture',player,callback,unpack(args,1,args.n))
+   menu:addOption(label or 'Wash fixture',player,callback,unpack(args,1,args.n))
   end)
   local option=menu.options[1]
   if mutate then mutate(option)end
@@ -748,6 +755,62 @@ do
   return queue.queue[1]
  end
  reset()
+ do
+  local originalList,originalEquipped,originalBag=inventory.getSoapList,player.isEquipped,bag.getContainingItem
+  local worn=item(inventory,28602);worn.class='InventoryContainer';worn.getInventory=function()return bag end
+  bag.getContainingItem=function()return worn end
+  player.isEquipped=function(_,candidate)return candidate==worn end
+  local soap=item(inventory,28600);soap.class='DrainableComboItem';soap.getCurrentUses=function(self)return self.uses end
+  local available
+  local function issued(editor,label,stock,retry,change,spareBag)
+   reset();enabled=editor;soap.uses=stock;available=true
+   local selected=garment(28601)
+   if spareBag then selected.class='InventoryContainer' end
+   local pickup=choose(WS.WMI_TestOriginalWashCallback,{n=6,sink,{}, {selected},nil,true,nil},nil,label)
+   if editor and change then assert(definitions.inspect(pickup).knownInputs==false,'late soap choice omitted during pickup')end
+   local observed
+   inventory.getSoapList=function(_,_,atStart)
+    if atStart then
+     assert(not observed and queue.queue[1].item==selected and change,'unexpected soap refresh')
+     observed=queue.queue[1]
+     change(observed)
+    end
+    return list(available and {soap} or {})
+   end
+   pickup.fixtureDelay=retry;pickup:perform()
+   if retry then
+    assert(queue.queue[1].Type=='WMI_WaitForInvUpdate')
+    if editor then assert(definitions.inspect(queue.queue[1]).knownInputs==false,'retry lost pending soap choice')end
+    selected.container=inventory;inventory.values={selected};queue.queue[1]:perform()
+   end
+   local wash=queue.queue[1]
+   assert((not change or observed==wash) and wash.Type=='ISWashClothing'and wash.item==selected and queue.queue[2].destContainer==bag)
+   if not editor then assert(not definitions.inspect(wash))
+   elseif spareBag then assert(producer(wash)~='compat.wash-clothing','spare bag inherited ordinary garment rights')
+   else assert(producer(wash)=='compat.wash-clothing')end
+   return wash
+  end
+  for _,editor in ipairs({true,false})do
+   local group='ContextMenu_All IGUI_PlayerStats_Type (1/2)'
+   local wash=issued(editor,group,1,true,function(action)
+    assert(not action.noSoap and action.maxTime==150,'last dose was ignored after a bag inventory retry')
+    available=false
+   end)
+   assert(wash.noSoap and wash.maxTime==750 and wash.soaps:size()==0,'missing soap kept its fast duration or stale list')
+   wash=issued(editor,'IGUI_ItemCat_Clothing (1/1)',0,false,function(action)
+    assert(action.noSoap and action.maxTime==750,'spent soap enabled a fast wash')
+    if editor then assert(definitions.inspect(action).knownInputs==false,'late soap choice claimed complete input coverage')end
+    soap.uses=1
+   end)
+   assert(not wash.noSoap and wash.maxTime==150 and wash.soaps:get(0)==soap,'freshly reachable dose not selected')
+   wash=issued(editor,group,1,false,function(action)assert(not action.noSoap)end,true)
+   assert(not wash.noSoap and wash.maxTime==150,'spare bag in the clothing category lost its last dose')
+   wash=issued(editor,'ContextMenu_WashClothing',1)
+   assert(wash.noSoap and wash.maxTime==750,'an individual choice became a bag batch')
+  end
+  inventory.getSoapList,player.isEquipped,bag.getContainingItem=originalList,originalEquipped,originalBag
+  reset()
+ end
  local value=garment(28001);local pickup=wash(value);local later=tail()
  assert(producer(pickup)=='compat.wash-clothing','reviewed clothing pickup must select shared completion producer')
  local origin=assert(compat.fixtureRegistries[1][pickup].washOrigin)
