@@ -450,6 +450,7 @@ class HostDrivingTests(unittest.TestCase):
         path.write_text(json.dumps(report))
         pacing = data['evidence']['timing']['client']['swap_pacing']
         replay = matching.diagnose(self.root)
+        self.assertEqual(replay['render_handoff']['status'], 'unavailable')
         self.assertTrue(replay['slowest_sustained'])
         self.assertEqual([(x['start_ns'], x['end_ns']) for x in replay['stage_costs']],
                          [(x['start_ns'], x['end_ns']) for x in replay['slowest_sustained']])
