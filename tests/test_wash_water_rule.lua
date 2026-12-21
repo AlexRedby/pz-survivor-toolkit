@@ -107,6 +107,69 @@ local function setup(options)
         startupSafe = startupSafe, startupReason = startupReason,
         inheritedIndex = inheritedIndex, inheritedDerive = inheritedDerive}
 end
+-- Run the real covered-parts loop. A selected bar may leave the actor's
+-- inventory before complete(), even though the original list still holds it.
+local function soapList(rows)
+    return {class = 'List', size = function() return #rows end,
+        get = function(_, i) return rows[i + 1] end,
+        add = function(_, bar) rows[#rows + 1] = bar end,
+        contains = function(_, bar)
+            for _, value in ipairs(rows) do if value == bar then return true end end
+            return false
+        end}
+end
+local function bar(uses)
+    return {class = 'DrainableComboItem', uses = uses,
+        hasComponent = function() return false end, getCurrentUses = function(self) return self.uses end,
+        UseAndSync = function(self) self.uses = self.uses - 1 end}
+end
+local function washWithSoap(options, stains, original, current)
+    local f = setup(options)
+    local action = f.action
+    local item, snapshot = action.item, soapList(original)
+    action.character:getInventory().getSoapList = function(_, list, fluids)
+        assert(not list and fluids)
+        return soapList(current)
+    end
+    action.noSoap, action.soaps = false, snapshot
+    item.class = options.bag and 'InventoryContainer' or 'Clothing'
+    item.getBloodClothingType = function() return item.class end
+    item.getBlood = function(_, part) return part <= stains and .1 or 0 end
+    item.getDirt = function() return .1 end
+    local washed = {}
+    item.setBlood = function(_, part, value) assert(value == 0); washed[part] = true end
+    item.setDirt, item.setWetness, item.setDirtiness = function() end, function() end, function() end
+    ComponentType = {FluidContainer = 'FluidContainer'}
+    BloodClothingType = {getCoveredParts = function() return soapList({1, 2}) end}
+    ArrayList = {new = function() return soapList({}) end}
+    local expectedWater = action.wmiWaterOverride or f.water(item)
+    local ok, result = pcall(action.complete, action)
+    assert(washed[1] and washed[2] and f.effects.water == 1 and action.soaps == snapshot)
+    assert(f.owner.GetRequiredWater == f.water and f.effects.amount == expectedWater)
+    if options.fail then assert(not ok) else assert(ok and result) end
+end
+
+local moved, spare, fresh = bar(4), bar(4), bar(4)
+washWithSoap({unpatched = true, available = 10, override = false}, 1, {moved, spare}, {spare})
+assert(moved.uses == 3 and spare.uses == 4, 'stock source no longer charges moved soap first')
+for _, server in ipairs({false, true}) do
+    local options = {server = server, available = 10, override = false}
+    moved, spare = bar(4), bar(4)
+    washWithSoap(options, 1, {moved, spare}, {fresh, spare})
+    assert(moved.uses == 4 and spare.uses == 3 and fresh.uses == 4, 'wash used a moved or newly added bar')
+    options.bag = true
+    washWithSoap(options, 2, {moved}, {})
+    assert(moved.uses == 4, 'washing an extra bag consumed the missing bar')
+end
+local last = bar(1)
+washWithSoap({available = 10, override = false}, 0, {last}, {last})
+assert(last.uses == 1, 'dirt without blood used soap')
+washWithSoap({available = 10, override = false}, 2, {last}, {last})
+assert(last.uses == 0, 'wash did not consume the last available dose')
+local retained = bar(4)
+washWithSoap({fail = true}, 2, {retained, moved}, {retained})
+assert(moved.uses == 4 and retained.uses == 2, 'failed completion repeated payment or charged a missing bar')
+
 local baseline = setup({unpatched = true, fail = true})
 local ok, failure = pcall(baseline.action.complete, baseline.action)
 assert(not ok and failure == baseline.failure and ISWashClothing.GetRequiredWater ~= baseline.water,

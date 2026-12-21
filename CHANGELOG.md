@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.213
+
+- With WashFix, finishing a wash no longer spends soap that left the character’s reach while washing clothing or a bag. The running timer stays the same.
+
 ### 0.2.212
 
 - Keep Eat Smart goals alongside standard portions in the inventory menu when the queue editor is enabled. Selected food still has its own serving commands.

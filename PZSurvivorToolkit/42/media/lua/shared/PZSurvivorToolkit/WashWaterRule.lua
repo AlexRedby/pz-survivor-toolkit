@@ -66,6 +66,28 @@ function Rule.matchesComplete(callback)
     return unchanged()
 end
 
+-- The constructor takes a snapshot. Keep its order and only let native
+-- completion spend items still eligible for this actor. A later addition
+-- belongs to the next wash.
+local function remainingSoap(action)
+    local soaps, item = action.soaps, action.item
+    if action.noSoap ~= false or action.useSoap ~= methods.useSoap
+        or not (instanceof(item, "Clothing") or instanceof(item, "InventoryContainer"))
+        or not instanceof(soaps, "List") or soaps:size() == 0 then return end
+    local current = action.character:getInventory():getSoapList(nil, true)
+    local filtered
+    for i = 0, soaps:size() - 1 do
+        local soap = soaps:get(i)
+        if current:contains(soap) then
+            if filtered then filtered:add(soap) end
+        elseif not filtered then
+            filtered = ArrayList.new()
+            for j = 0, i - 1 do filtered:add(soaps:get(j)) end
+        end
+    end
+    return filtered
+end
+
 function Rule.install()
     if owner then return unchanged() end
     if Proof.matches ~= matches or Proof.closure ~= closure or Proof.own ~= ownMember then return refused("proof-api-changed") end
@@ -105,14 +127,17 @@ function Rule.install()
         -- WMI completion owns this temporary rule independently of observation
         -- wrappers on the instance's perform/start/stop lifecycle methods.
         if not unchanged() or type(action) ~= "table" or getmetatable(action) ~= owner
-            or action.Type ~= owner.Type or action.complete ~= replacement
-            or not tonumber(action.wmiWaterOverride) then return original(action, ...) end
-        local water = owner.GetRequiredWater
+            or action.Type ~= owner.Type or action.complete ~= replacement then return original(action, ...) end
+        local water = tonumber(action.wmiWaterOverride) and owner.GetRequiredWater
+        local snapshot, filtered = action.soaps, remainingSoap(action)
+        if not water and not filtered then return original(action, ...) end
+        if filtered then action.soaps = filtered end
         local result = pack(pcall(original, action, ...))
+        if filtered and action.soaps == filtered then action.soaps = snapshot end
         if not result[1] then
             -- Only the reviewed WMI temporary closure belongs to this scope.
             -- A foreign callback's replacement must remain untouched.
-            if ISWashClothing == owner and owner.GetRequiredWater ~= water and not seen[owner.GetRequiredWater]
+            if water and ISWashClothing == owner and owner.GetRequiredWater ~= water and not seen[owner.GetRequiredWater]
                 and closure(owner.GetRequiredWater, "WMI_PatchWashClothing.lua") then owner.GetRequiredWater = water end
             error(result[2], 0)
         end
