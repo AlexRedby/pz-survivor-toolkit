@@ -25,7 +25,7 @@ def _publications(games, spans):
         if not start <= cell < done <= ui <= earliest <= end:
             return None
         bounds.append((earliest, end))
-    return bounds
+    return bounds, [frame['cell'] for frame in passes]
 
 
 def _offset(bounds, swaps):
@@ -44,7 +44,83 @@ def _offset(bounds, swaps):
     return lower, upper
 
 
-def estimate(log, timings, spans, peaks):
+# HostDriveStages records the 15 known bits and sets Long.MIN_VALUE for any others.
+_UNKNOWN = -(1 << 63)
+
+
+def _group_flag(flags):
+    if flags & 512:  # DIRTY_CREATE stays identifiable alongside unknown bits.
+        return 'create'
+    if flags < 0:
+        return 'unknown'
+    if flags == 32:
+        return 'lighting_only'
+    if flags == 1024:
+        return 'redraw_only'
+    return 'other'
+
+
+def _sum_cpu(*values):
+    return None if any(v is None or v < 0 for v in values) else sum(values)
+
+
+def _frame_bakes(game, cell, bakes):
+    """Count complete level groups from one frame, even when it started before this swap."""
+    if bakes is None:
+        return dict(status='unavailable', reason='missing_level_columns')
+    start, end = game
+    first = bisect_left(bakes, start, key=lambda row: row[0])
+    stop = bisect_left(bakes, end, key=lambda row: row[0])
+    invalid = dict(status='unavailable', reason='incomplete_bake_groups')
+    if first and bakes[first - 1][1] > start:
+        return invalid
+
+    counts = dict(create=0, lighting_only=0, redraw_only=0, other=0, unknown=0)
+    cpu_by_flag = dict.fromkeys(counts, 0)
+    seen = set()
+    pending = None
+    flags = group_cpu = 0
+    last = cell[0]
+    for a, b, row in bakes[first:stop]:
+        if not last <= a < b <= cell[1]:
+            return invalid
+        last = b
+        try:
+            x, y, z, low, high = (int(row[k]) for k in (
+                'chunk_x', 'chunk_y', 'level', 'fbo_bottom', 'fbo_top'))
+            mask = int(row.get('dirty_mask') or 0)
+            if not (0 < mask < 1 << 15 or 0 <= mask - _UNKNOWN < 1 << 15):
+                mask = _UNKNOWN
+            elapsed = int(row.get('cpu_ns', -1))
+        except (KeyError, TypeError, ValueError):
+            return invalid
+        # B42.23 FBORenderLevels partitions Z into pairs, clipped to the chunk.
+        if not -32 <= low <= z <= high <= 31 or low // 2 != high // 2:
+            return invalid
+        key = (x, y, low // 2)
+        if z == low:
+            if pending is not None or key in seen:
+                return invalid
+            seen.add(key)
+        elif pending != (key, z):
+            return invalid
+        flags |= mask
+        group_cpu = _sum_cpu(group_cpu, elapsed)
+        if z != high:
+            pending = (key, high)
+            continue
+        pending = None
+        label = _group_flag(flags)
+        counts[label] += 1
+        cpu_by_flag[label] = _sum_cpu(cpu_by_flag[label], group_cpu)
+        flags = group_cpu = 0
+    if pending is not None:
+        return invalid
+    return dict(status='complete', levels=stop - first, groups=len(seen), by_flag=counts,
+                cpu_ns=_sum_cpu(*cpu_by_flag.values()), cpu_by_flag_ns=cpu_by_flag)
+
+
+def estimate(log, timings, spans, peaks, *, bakes=None):
     """Use only the validated timing stream. Leave measured peaks and costs untouched."""
     def unavailable(reason):
         return dict(status='unavailable', reason=reason, intervals=[])
@@ -72,9 +148,10 @@ def estimate(log, timings, spans, peaks):
             not start <= a < b == end or (i and start != games[i - 1][1])
             for i, ((a, b), (start, end)) in enumerate(zip(games, cycles))):
         return unavailable('incomplete_clocks')
-    bounds = _publications(games, spans)
-    if not bounds:
+    frames = _publications(games, spans)
+    if not frames:
         return unavailable('incomplete_render_stages')
+    bounds, cells = frames
     k, upper = _offset(bounds, swaps)
     if k < upper:
         return unavailable('ambiguous_order')
@@ -102,10 +179,13 @@ def estimate(log, timings, spans, peaks):
                               publication_ns=[lo, hi], publication_gap_ns=[gap_min, gap_max],
                               publication_to_swap_ns=[end - hi, end - lo],
                               delay_change_ns=[elapsed - gap_max, elapsed - gap_min]))
+        intervals[-1]['frame_bakes'] = _frame_bakes(games[i], cells[i], bakes)
     if not intervals:
         return unavailable('no_complete_pair')
     return dict(status='inferred', swap_index_offset=k, intervals=intervals,
                 note='Assumes uninterrupted FIFO, one swap per game render, one ready slot. '
                      'Only complete pairs are listed. Ranges are [min, max]. Swap interval equals '
                      'publication gap plus the signed change in publication-to-swap delay. '
-                     'Both terms can include waits. Neither measures CPU or GPU cost alone.')
+                     'Both terms can include waits. Neither measures CPU or GPU cost alone. '
+                     'Frame bakes cover the submitted game render. Groups count complete sets '
+                     'of levels sharing chunk bounds. CPU time covers the level calls only.')

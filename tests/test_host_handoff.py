@@ -17,7 +17,7 @@ class HandoffTests(unittest.TestCase):
               ('render', 27, 39), ('cell', 28, 29),
               ('render', 65, 81), ('cell', 66, 70), ('ui_render', 71, 75)]
 
-    def estimate(self, swaps, stages=None, log=None, *, omit_cycle=None):
+    def estimate(self, swaps, stages=None, log=None, *, omit_cycle=None, bakes=()):
         rows = [dict(channel='game', phase='2', start_ns=a, end_ns=b) for a, b in self.steps]
         rows.extend(dict(channel='game_interval', phase='2', start_ns=self.steps[i-1][1] if i else -2,
                          end_ns=b) for i, (a, b) in enumerate(self.steps) if i != omit_cycle)
@@ -25,9 +25,66 @@ class HandoffTests(unittest.TestCase):
         peaks = [dict(start_ns=a, end_ns=b) for a, b in zip(swaps, swaps[1:])]
         events = (dict(stage=name, start_ns=a, end_ns=b, cpu_ns=-1)
                   for name, a, b in (self.stages if stages is None else stages))
-        spans = []
-        host_pacing.replay_stage_costs(events, [], rows, render_spans=spans)
-        return host_handoff.estimate(self.log if log is None else log, rows, spans, peaks)
+        spans, levels = [], [] if bakes is not None else None
+        host_pacing.replay_stage_costs([*events, *(bakes or ())], [], rows, render_spans=spans, bakes=levels)
+        return host_handoff.estimate(self.log if log is None else log, rows, spans, peaks, bakes=levels)
+
+    def test_submitted_levels_are_distinct_from_work_in_the_same_swap_interval(self):
+        # Game two builds before S0. Game three also starts before S0 and finishes after it.
+        def bake(start, z, lo, hi, flag, x=10):
+            return dict(stage='bake', start_ns=start, end_ns=start + 1, cpu_ns=1,
+                        chunk_x=x, chunk_y=7, level=z, fbo_bottom=lo, fbo_top=hi, dirty_mask=flag)
+        rows = [bake(15, -2, -2, -1, 32), bake(16, -1, -2, -1, 32),
+                bake(17, 0, 0, 0, 1024), bake(18, 1, 1, 1, 1024 | 512, x=11),
+                bake(31, 0, 0, 0, '')]
+        stages = [('cell', 30, 35) if v == ('cell', 28, 29) else v for v in self.stages]
+        for extra in ([], [3]):
+            result = self.estimate(extra + [30, 60, 63, 140], stages, bakes=rows)
+            first, second, last = [p['frame_bakes'] for p in result['intervals']]
+            counts = dict(create=1, lighting_only=1, redraw_only=1, other=0, unknown=0)
+            self.assertEqual(first, dict(status='complete', levels=4, groups=3, cpu_ns=4,
+                                         by_flag=counts, cpu_by_flag_ns=dict(counts, lighting_only=2)))
+            self.assertEqual(second['by_flag']['unknown'], 1)
+            self.assertEqual(last['groups'], 0)
+
+    def test_invalid_groups_do_not_erase_the_frame_clocks(self):
+        base = dict(stage='bake', start_ns=15, end_ns=16, chunk_x=8, chunk_y=2,
+                    level=0, fbo_bottom=0, fbo_top=1, dirty_mask=32, cpu_ns=-1)
+        top = dict(base, start_ns=16, end_ns=17, level=1)
+        cases = [[base], [top], [base, dict(top, chunk_y=1)],
+                 [dict(base, level=1, fbo_bottom=1, fbo_top=2), dict(top, level=2, fbo_bottom=1, fbo_top=2)],
+                 [dict(base, fbo_top=0), dict(top, fbo_bottom=1)],
+                 [dict(base, start_ns=14), top], [dict(base, chunk_x=''), top]]
+        for rows in cases:
+            result = self.estimate([30, 60, 63, 140], bakes=rows)
+            self.assertEqual(result['status'], 'inferred')
+            first, second, _ = result['intervals']
+            self.assertEqual(first['frame_bakes']['status'], 'unavailable')
+            self.assertEqual(second['frame_bakes']['status'], 'complete')
+        valid = self.estimate([30, 60, 63, 140], bakes=[base, dict(top, dirty_mask=1024)])
+        info = valid['intervals'][0]['frame_bakes']
+        self.assertIsNone(info['cpu_ns'])
+        self.assertEqual(info['by_flag']['other'], 1)
+        self.assertIsNone(info['cpu_by_flag_ns']['other'])
+
+    def test_missing_columns_and_partly_known_flags(self):
+        def frame(rows):
+            result = self.estimate([30, 60, 63, 140], bakes=rows)
+            return result['intervals'][0]['frame_bakes']
+
+        self.assertEqual(frame(None)['status'], 'unavailable')
+        self.assertEqual(frame([])['groups'], 0)
+        base = dict(stage='bake', start_ns=15, end_ns=16, chunk_x=8, chunk_y=2,
+                    level=0, fbo_bottom=0, fbo_top=1, dirty_mask=32)
+        top = dict(base, start_ns=16, end_ns=17, level=1)
+        marker = -(1 << 63)
+        extra = dict(top, start_ns=17, end_ns=18, chunk_x=9, fbo_bottom=1, cpu_ns=1)
+        for mask, label in ((marker | 512, 'create'), (marker | 32, 'unknown'), ('', 'unknown')):
+            group = frame([base, dict(top, dirty_mask=mask), extra])
+            self.assertEqual(group['by_flag'][label], 1)
+            self.assertIsNone(group['cpu_ns'])
+            self.assertIsNone(group['cpu_by_flag_ns'][label])
+            self.assertEqual(group['cpu_by_flag_ns']['lighting_only'], 1)
 
     def test_fifo_edges_and_signed_change(self):
         # The second render finishes before the first swap. The third cannot
