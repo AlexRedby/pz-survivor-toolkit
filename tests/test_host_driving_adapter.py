@@ -108,7 +108,7 @@ class HostDrivingTests(unittest.TestCase):
         original = evidence['motion'].pop('sectors')
 
         def load():
-            return matching._reconstruct(self.root, evidence)
+            return matching._reconstruct(self.root, evidence)['sectors']
 
         self.assertEqual(load(), original)
         path = self.root / 'client1/host-drive-client.csv'
@@ -298,6 +298,34 @@ class HostDrivingTests(unittest.TestCase):
         self.assertIsNone(host_motion.windows(rows, '', '7', '0', 1000)['slowdown']['signal_ticks'])
         self.assertIsNone(host_motion.windows(rows[:4], '', '7', '0', 1000)['slowdown'])
 
+    def test_contact_during_speed_loss_is_separate_from_route_eligibility(self):
+        from queue_checks.adapters import host_motion
+        rows = [dict(channel=kind, phase='2', y=1000-i*20, wall_ms=1000+i*10,
+                     speed_kmh=speed, start_ns=i*10, end_ns=(i+1)*10)
+                for i, speed in enumerate((20, 70, 65, 12, 8, 15))
+                for kind in ('tick', 'swap')]
+
+        def owner(t, car, local=0):
+            return (f'[VEHICLE_SYNC] t={t} side=client event=owner vehicle={car} local={local} driver=-1 '
+                    'owner=-1 auth=Server pos=10,950,0 nextOwner=0 nextAuth=LocalCollide\n')
+
+        earlier = owner(1019, 8) + owner(1021, 7) + owner(1022, 9, local=1)
+        later = owner(1041, 11)
+        no_signal = host_motion.windows(rows, earlier + later, '7', '0', 1000)
+        self.assertIsNone(no_signal['slowdown']['first_local_collide'])
+        trace = earlier + owner(1025, 10) + later
+        motion = host_motion.windows(rows, trace, '7', '0', 1000)
+        self.assertEqual(motion['first_local_collide']['vehicle'], '8')
+        self.assertEqual(motion['slowdown']['first_local_collide'],
+                         dict(wall_ms=1025, vehicle='10', x=10., y=950.))
+        self.assertTrue(motion['sectors'])
+        self.assertEqual(motion['sectors'], no_signal['sectors'])
+        # Clock regression invalidates the association, but the monotonic speed data remain useful.
+        rows[6]['wall_ms'] = 999
+        dip = host_motion.windows(rows, trace, '7', '0', 1000)['slowdown']
+        self.assertEqual(dip['min_kmh'], 8)
+        self.assertNotIn('first_local_collide', dip)
+
     def test_only_match_common_sustained_sectors_of_verified_saved_drives(self):
         import compare_host_drives as matching
         import json
@@ -472,6 +500,7 @@ class HostDrivingTests(unittest.TestCase):
         pacing = data['evidence']['timing']['client']['swap_pacing']
         replay = matching.diagnose(self.root)
         self.assertEqual(replay['render_handoff']['status'], 'unavailable')
+        self.assertEqual(replay['slowdown'], data['evidence']['motion']['slowdown'])
         self.assertEqual([s['from_tiles'] for s in replay['game_step_medians']['sectors']],
                          [s['from_tiles'] for s in data['evidence']['motion']['sectors']])
         self.assertTrue(replay['slowest_sustained'])
@@ -480,6 +509,11 @@ class HostDrivingTests(unittest.TestCase):
         for key in ('sustained', 'sustained_coverage', 'slowest_sustained'):
             self.assertEqual(replay[key], pacing[key])
         self.assertEqual(path.read_text(), json.dumps(report))
+        data['evidence']['motion']['slowdown'] = {'min_kmh': 5}
+        path.write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, 'Speed drop differs'):
+            matching.diagnose(self.root)
+        del data['evidence']['motion']['slowdown']
         data['evidence']['motion']['sectors'][0]['start_ns'] += 1
         path.write_text(json.dumps(report))
         with self.assertRaisesRegex(ValueError, 'Sustained sectors differ'):

@@ -68,7 +68,7 @@ def _reconstruct(root, evidence, rows=None, *, log=None):
                 any(after.get(key) != value for key, value in before.items())
                 for before, after in zip(original, result['windows'])):
             raise ValueError('Road measurements differ from the original capture')
-    return result['sectors']
+    return result
 
 
 def _verified(root):
@@ -95,7 +95,8 @@ def capture(root):
     identity, e = _verified(root)
     sectors = e['motion'].get('sectors')
     if sectors is None:
-        return Capture(identity, _reconstruct(root, e), 'exploratory reconstruction from original logs and CSV')
+        return Capture(identity, _reconstruct(root, e)['sectors'],
+                       'exploratory reconstruction from original logs and CSV')
     return Capture(identity, sectors, 'reported')
 
 
@@ -139,10 +140,20 @@ def diagnose(root):
     _, evidence = _verified(root)
     rows = _timings(root)
     log = (root / 'client1-launch.log').read_text(errors='replace')
-    sectors = _reconstruct(root, evidence, rows, log=log)
+    replayed = _reconstruct(root, evidence, rows, log=log)
+    sectors = replayed['sectors']
     saved = evidence['motion'].get('sectors')
     if saved is not None and saved != sectors:
         raise ValueError('Sustained sectors differ from the original capture')
+    dip = replayed['slowdown']
+    if 'slowdown' in evidence['motion']:
+        prior = evidence['motion']['slowdown']
+        # Older archives can omit the collision signal.
+        expected = dip.copy() if dip else None
+        if expected and isinstance(prior, dict) and 'first_local_collide' not in prior:
+            expected.pop('first_local_collide', None)
+        if prior != expected:
+            raise ValueError('Speed drop differs from the original capture')
     client = evidence['timing']['client']
     pacing = host_pacing.summarize(rows, sectors)
     windows = pacing['slowest_sustained']
@@ -159,7 +170,7 @@ def diagnose(root):
     if 'slowest_sustained' in original and windows != original['slowest_sustained']:
         raise ValueError('Sustained peaks differ from the original capture')
     return dict(source='exploratory reconstruction' if saved is None else 'replayed from recorded sectors',
-                sustained_kmh=motion.FAST_KMH, threshold_ms=motion.LONG_NS / 1e6,
+                sustained_kmh=motion.FAST_KMH, threshold_ms=motion.LONG_NS / 1e6, slowdown=dip,
                 sustained=pacing['sustained'], sustained_coverage=pacing['sustained_coverage'],
                 slowest_sustained=windows, stage_costs=costs,
                 render_handoff=host_handoff.estimate(log, rows, spans, windows, bakes=bakes),
