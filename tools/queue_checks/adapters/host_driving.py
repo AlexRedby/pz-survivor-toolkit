@@ -331,7 +331,7 @@ def _cycle_costs(rows):
 BURST_STAGES = {'chunk', 'zombie_packet', 'zombie_fresh', 'zombie_reuse'}
 
 
-def _driving_bursts(rows, stages):
+def _driving_bursts(rows, stages, *, submitted=None):
     """Split packet CPU at creation boundaries on the same thread as chunk admission."""
     frames = [r for r in rows if r['channel'] == 'game' and r['phase'] == '2']
     starts = [int(r['start_ns']) for r in frames]
@@ -379,24 +379,41 @@ def _driving_bursts(rows, stages):
                 counts['measured_fresh'] += 1
                 costs['fresh_bytes'] += allocated
 
+    if submitted:
+        # Only a verified replay can distinguish an empty step from a missing probe.
+        for i, start in enumerate(starts):
+            if start in submitted and i not in bursts:
+                bursts[i] = Counter(), Counter()
+
     peaks = {}
     for i, (counts, costs) in bursts.items():
         before, after = (int(frames[i][k]) for k in ('cpu_start_ns', 'cpu_end_ns'))
         if before < 0 or costs['chunk'] + costs['zombie_packet'] > after - before:
             raise ValueError('Packet and chunk CPU exceed driving frame')
+        frame = dict(
+            start_ns=starts[i], end_ns=ends[i], frame_cpu_ns=after - before,
+            packets=counts['zombie_packet'], packet_cpu_ns=costs['zombie_packet'],
+            fresh=counts['zombie_fresh'], fresh_cpu_ns=costs['zombie_fresh'],
+            fresh_allocated_bytes=(costs['fresh_bytes'] if counts['measured_fresh'] == counts['zombie_fresh']
+                                   else None),
+            reuse=counts['zombie_reuse'], reuse_cpu_ns=costs['zombie_reuse'],
+            other_packet_cpu_ns=costs['zombie_packet'] - costs['zombie_fresh'] - costs['zombie_reuse'],
+            chunks=counts['chunk'], chunk_cpu_ns=costs['chunk'])
+        if submitted is not None and starts[i] in submitted:
+            submitted[starts[i]] = frame
         for kind, field in (('zombie_packet', 'packet_cpu_ns'), ('chunk', 'chunk_cpu_ns')):
-            if not counts[kind] or (kind in peaks and costs[kind] <= peaks[kind][field]):
-                continue
-            peaks[kind] = dict(
-                start_ns=starts[i], end_ns=ends[i], frame_cpu_ns=after - before,
-                packets=counts['zombie_packet'], packet_cpu_ns=costs['zombie_packet'],
-                fresh=counts['zombie_fresh'], fresh_cpu_ns=costs['zombie_fresh'],
-                fresh_allocated_bytes=(costs['fresh_bytes'] if counts['measured_fresh'] == counts['zombie_fresh']
-                                       else None),
-                reuse=counts['zombie_reuse'], reuse_cpu_ns=costs['zombie_reuse'],
-                other_packet_cpu_ns=costs['zombie_packet'] - costs['zombie_fresh'] - costs['zombie_reuse'],
-                chunks=counts['chunk'], chunk_cpu_ns=costs['chunk'])
+            if counts[kind] and (kind not in peaks or costs[kind] > peaks[kind][field]):
+                peaks[kind] = frame
     return peaks
+
+
+def submitted_bursts(rows, stages, starts, expected):
+    """Reuse the capture's ownership and nesting checks for a sparse set of game steps."""
+    submitted = dict.fromkeys(starts)
+    peaks = _driving_bursts(rows, stages, submitted=submitted)
+    if peaks != expected or None in submitted.values():
+        raise ValueError('Submitted frames disagree with the recorded burst evidence')
+    return submitted
 
 
 def _capture_files(cache, side, log, rows, issues, *, sectors=None):

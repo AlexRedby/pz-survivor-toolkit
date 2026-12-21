@@ -4,7 +4,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from queue_checks.adapters import host_handoff, host_pacing
+import compare_host_drives as compare
+from queue_checks.adapters import host_driving, host_handoff, host_pacing
 
 
 class HandoffTests(unittest.TestCase):
@@ -17,7 +18,7 @@ class HandoffTests(unittest.TestCase):
               ('render', 27, 39), ('cell', 28, 29),
               ('render', 65, 81), ('cell', 66, 70), ('ui_render', 71, 75)]
 
-    def estimate(self, swaps, stages=None, log=None, *, omit_cycle=None, bakes=()):
+    def estimate(self, swaps, stages=None, log=None, *, omit_cycle=None, bakes=(), cell_cpu=None):
         rows = [dict(channel='game', phase='2', start_ns=a, end_ns=b) for a, b in self.steps]
         rows.extend(dict(channel='game_interval', phase='2', start_ns=self.steps[i-1][1] if i else -2,
                          end_ns=b) for i, (a, b) in enumerate(self.steps) if i != omit_cycle)
@@ -27,7 +28,40 @@ class HandoffTests(unittest.TestCase):
                   for name, a, b in (self.stages if stages is None else stages))
         spans, levels = [], [] if bakes is not None else None
         host_pacing.replay_stage_costs([*events, *(bakes or ())], [], rows, render_spans=spans, bakes=levels)
-        return host_handoff.estimate(self.log if log is None else log, rows, spans, peaks, bakes=levels)
+        return host_handoff.estimate(self.log if log is None else log, rows, spans, peaks, bakes=levels, cell_cpu=cell_cpu)
+
+    def test_bursts_belong_to_the_submitted_step_even_before_the_swap(self):
+        rows = [dict(channel='game', phase='2', start_ns=a, end_ns=b, cpu_start_ns=a, cpu_end_ns=b)
+                for a, b in self.steps]
+        packet = dict(stage='zombie_packet', start_ns=13, end_ns=21, cpu_ns=7)
+        fresh = dict(stage='zombie_fresh', start_ns=14, end_ns=17, cpu_ns=3, allocated_bytes=50)
+        reuse = dict(stage='zombie_reuse', start_ns=18, end_ns=20, cpu_ns=2)
+        chunk = dict(stage='chunk', start_ns=28, end_ns=31, cpu_ns=2)
+        stages = [packet, fresh, reuse, chunk]
+        evidence = dict(peak_frame_cpu=host_driving._driving_bursts(rows, stages),
+                        driving_stages={s['stage']: 1 for s in stages}, stage_rows=10)
+
+        def attach(events=stages, **changes):
+            report = self.estimate([30, 60, 63, 140], cell_cpu={(15, 19): 3, (28, 29): -1})
+            compare._submitted_work(report, self.log, rows, events, dict(evidence, **changes))
+            return report
+
+        good = attach()
+        self.assertEqual(good['burst_status'], 'complete')
+        self.assertEqual([i['frame_cell_cpu_ns'] for i in good['intervals']], [3, None, None])
+        first, second, empty = [i['frame_bursts'] for i in good['intervals']]
+        self.assertLess(first['end_ns'], good['intervals'][0]['start_ns'])
+        self.assertEqual((first['fresh'], first['fresh_allocated_bytes'], first['reuse']), (1, 50, 1))
+        self.assertEqual((first['packet_cpu_ns'], first['other_packet_cpu_ns'], first['chunks']), (7, 2, 0))
+        self.assertEqual((second['chunk_cpu_ns'], second['packets']), (2, 0))
+        self.assertEqual((empty['chunk_cpu_ns'], empty['packet_cpu_ns']), (0, 0))
+        for bad in (attach(peak_frame_cpu=None), attach(stage_rows=11), attach(stages[1:]),
+                    attach([dict(packet, cpu_ns=-1), *stages[1:]]),
+                    attach([packet, fresh, reuse, dict(chunk, end_ns=65)]),
+                    attach([packet, dict(fresh, allocated_bytes=51), reuse, chunk])):
+            self.assertEqual(bad['status'], 'inferred')
+            self.assertNotEqual(bad['burst_status'], 'complete')
+            self.assertFalse(any('frame_bursts' in i for i in bad['intervals']))
 
     def test_submitted_levels_are_distinct_from_work_in_the_same_swap_interval(self):
         # Game two builds before S0. Game three also starts before S0 and finishes after it.
