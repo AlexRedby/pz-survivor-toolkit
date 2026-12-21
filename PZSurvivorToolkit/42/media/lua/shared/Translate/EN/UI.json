@@ -1,4 +1,5 @@
 {
+    "UI_PZSurvivorToolkit_queue_native_ISPlugUnplugAction": "Plug or Unplug",
   "UI_PZST_VehicleTrace_ServerRecord": "Record traces on the Host server",
   "UI_PZST_VehicleTrace_ServerTip": "Only the Host owner can control server recording. Wait for its confirmation.",
   "UI_PZST_VehicleTrace_Client": "Client",

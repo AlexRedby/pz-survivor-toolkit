@@ -25,7 +25,17 @@ for id, entry in pairs(definitions.entries) do
         end
     end
 end
-assert(nativeCount == 278, 'explicit native presentation count must match audited catalog')
+assert(nativeCount == 284, 'explicit native presentation count must match audited catalog')
+if NativeActionRoot then
+    assert(ActionTitleSources and #ActionTitleSources.native > 0, 'installed game action catalog is empty')
+    for _, kind in ipairs(ActionTitleSources.native) do
+        local id = definitions.types[kind]
+        assert(id and id:match('^native%.'), 'game action without a native title: ' .. kind)
+    end
+    for _, kind in ipairs(ActionTitleSources.PZSurvivorToolkit) do
+        assert(definitions.types[kind], 'Toolkit action without a title: ' .. kind)
+    end
+end
 
 local descriptor = {key = 'UI_PZSurvivorToolkit_queue_action_walk'}
 definitions.register('test.late', {types = {'LateAction'}, presentation = descriptor})
@@ -82,6 +92,46 @@ assert(labels.icon({Type = 'ISWalkToTimedActionF'}):find('Walking', 1, true))
 assert(labels.icon({Type = 'ISRadioAction', device = item('Radio')}) == 'Radio icon')
 local repair = labels.label({Type = 'ISFixVehiclePartAction', vehiclePart = part, item = item('Donor')})
 assert(repair:find(getText('IGUI_VehiclePartEngine'), 1, true) and repair:find(getText('IGUI_VehicleNameCar'), 1, true) and not repair:find('Donor', 1, true))
+local function assertTitle(action, key)
+    assert(labels.title(action) == getText(key), action.Type .. ': expected ' .. key)
+end
+assertTitle({Type = 'ISChamberRound'}, 'UI_optionscreen_binding_ChamberRound')
+assertTitle({Type = 'ISClimbLadderAction', down = false}, 'ContextMenu_Climb_Ladder')
+assertTitle({Type = 'ISClimbLadderAction', down = true}, 'ContextMenu_Climb_Down_Ladder')
+assertTitle({Type = 'ISForceOpen'}, 'ContextMenu_Force')
+assertTitle({Type = 'ISMakeUpUIAction'}, 'IGUI_SelectMakeUp')
+local plug = {Type = 'ISPlugUnplugAction'}
+local plugLabel = 'UI_PZSurvivorToolkit_queue_native_ISPlugUnplugAction'
+assertTitle(plug, plugLabel)
+local probes = 0
+plug.object = {index = 1, unplugged = true, getObjectIndex = function(self) return self.index end,
+    isUnplugged = function(self) probes = probes + 1; return self.unplugged end}
+assertTitle(plug, plugLabel)
+assert(probes == 0, 'unverified object getter was called')
+plug.object.class = 'IsoObject'
+assertTitle(plug, 'ContextMenu_PlugIn')
+plug.object.unplugged = false
+assertTitle(plug, 'ContextMenu_Unplug')
+plug.object.index = -1
+assertTitle(plug, plugLabel)
+assert(probes == 2, 'direction was read from a removed object')
+assertTitle({Type = 'ISReadMapItem'}, 'ContextMenu_CheckMap')
+
+local prefix = 'UI_PZSurvivorToolkit_queue_action_'
+assertTitle({Type = 'LootSorterWalkAction'}, prefix .. 'walk')
+assertTitle({Type = 'LootSorterCraftTriggerAction'}, prefix .. 'craft')
+local deposit = {Type = 'LootSorterDeposit', item = {class = 'InventoryItem', getDisplayName = function() return 'Flour' end}}
+assertTitle(deposit, prefix .. 'transfer')
+assert(labels.describe(deposit).target == 'Flour')
+local media = {Type = 'PZSTVehicleRadioMediaAction', isRemove = false,
+    part = {class = 'VehiclePart', getId = function() return 'Radio' end}}
+assertTitle(media, prefix .. 'insert_media')
+assert(labels.describe(media).target == getText('IGUI_VehiclePartRadio'))
+media.isRemove = true
+assertTitle(media, prefix .. 'eject_media')
+for _, kind in ipairs({'LootSorterWalkAction', 'LootSorterCraftTriggerAction', deposit.Type, media.Type}) do
+    assert(definitions.inspect({Type = kind}) == nil, 'title granted an edit contract for ' .. kind)
+end
 assert(labels.title({Type = 'ISApplyBandage', doIt = true}) ~= labels.title({Type = 'ISApplyBandage', doIt = false}))
 assert(labels.title({Type = 'ISStitch', doIt = true}) ~= labels.title({Type = 'ISStitch', doIt = false}))
 assert(labels.title({Type = 'ISSplint', doIt = true}) ~= labels.title({Type = 'ISSplint', doIt = false}))
@@ -137,4 +187,4 @@ assert(labels.decisionDetails({allowed = false, resource = 'private-resource-id'
 assert(not labels.priorityWaiting('private-developer-state'):find('private-developer-state', 1, true))
 assert(labels.title({Type = 'PZSurvivorToolkitSetStoveState', desired = true})
     ~= labels.title({Type = 'PZSurvivorToolkitSetStoveState', desired = false}))
-print('Action queue presentation registry/278 native labels checks passed.')
+print('Action queue native presentation checks passed.')

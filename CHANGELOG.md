@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.216
+
+- The action queue now shows translated names for Build 42.23 actions including climbing ladders, chambering a round and plugging in devices. Quartermaster steps and inserting or ejecting media in a vehicle radio also use translated names.
+
 ### 0.2.215
 
 - Feeding an animal held in both hands now uses the fruit or vegetable you chose from a worn bag. If that food disappears while the meal is queued or the animal is already full, the meal is skipped and the rest of the queue continues.

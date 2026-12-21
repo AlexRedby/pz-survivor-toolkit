@@ -124,6 +124,22 @@ local function preparation(action)
         or description and (description.role == "preparation" or description.role == "return") or false
 end
 
+local function presentationKey(action, presentation)
+    if not presentation then return end
+    if not presentation.modes then return presentation.key end
+    local mode
+    if action.Type == "ISPlugUnplugAction" then
+        -- The native action toggles the object and has no saved direction.
+        local object = action.object
+        if object and instanceof(object, "IsoObject") and object:getObjectIndex() ~= -1 then
+            mode = object:isUnplugged()
+        end
+    else
+        mode = action[presentation.modeField or "mode"]
+    end
+    return presentation.modes[mode] or presentation.key
+end
+
 local function title(action)
     if action.Type == "HealthPanelAction" and type(action.handler) == "table" then
         local key = medicalKeys[action.handler.Type]
@@ -168,9 +184,8 @@ local function title(action)
         local name = action.recipe:getName()
         return name, "craft:" .. name
     end
-    local presentation = Definitions.resolve(action)
-    local modeKey = presentation and presentation.modes and presentation.modes[action[presentation.modeField or "mode"]]
-    local key = modeKey or presentation and presentation.key
+    local fallback = presentationKey(action, Definitions.resolve(action))
+    local key = fallback
     if action.Type == "ISApplyBandage" then
         key = action.doIt == false and "ContextMenu_Remove_Bandage" or "ContextMenu_Apply_Bandage"
     elseif action.Type == "ISSplint" then
@@ -185,7 +200,7 @@ local function title(action)
             or (action.primary and "ContextMenu_Equip_Primary" or "ContextMenu_Equip_Secondary")
     elseif action.Type == "ISDeviceBatteryAction" then
         key = action.isRemove and "ContextMenu_Remove_Battery" or "ContextMenu_AddBattery"
-    elseif action.Type == "ISDeviceMediaAction" then
+    elseif action.Type == "ISDeviceMediaAction" or action.Type == "PZSTVehicleRadioMediaAction" then
         key = prefix .. (action.isRemove and "eject_media" or "insert_media")
     elseif action.Type == "ISRadioAction" then
         key = radioKeys[action.mode]
@@ -201,13 +216,8 @@ local function title(action)
             return custom, "consume:" .. custom
         end
     end
+    key = key or fallback
     if key then return getText(key), key end
-    local presentation = Definitions.resolve(action)
-    if presentation then
-        local modeKey = presentation.modes and presentation.modes[action[presentation.modeField or "mode"]]
-        key = modeKey or presentation.key
-        return getText(key), key
-    end
     -- Unknown presentation is independent of behavioral recognition.
     return getText(prefix .. "unknown", tostring(action.Type or "?"))
 end
@@ -277,6 +287,7 @@ local native = {
     ISTransferWaterAction = {key = "UI_PZSurvivorToolkit_queue_native_ISTransferWaterAction", family = "hygiene", targets = {"itemFrom", "itemTo"}},
     ISTrimBeard = {key = "UI_PZSurvivorToolkit_queue_native_ISTrimBeard", family = "hygiene", targets = {"item"}},
     ISWashClothing = {key = "UI_PZSurvivorToolkit_queue_native_ISWashClothing", family = "hygiene", targets = {"sink", "item"}},
+    ISMakeUpUIAction = {key = "IGUI_SelectMakeUp", family = "hygiene", targets = {"makeup"}},
     ISWashYourself = {key = "UI_PZSurvivorToolkit_queue_native_ISWashYourself", family = "hygiene", targets = {"sink"}},
     ISAddAnimalInTrailer = {key = "UI_PZSurvivorToolkit_queue_native_ISAddAnimalInTrailer", family = "animal", targets = {"animal"}},
     ISAttachAnimalToPlayer = {key = "UI_PZSurvivorToolkit_queue_native_ISAttachAnimalToPlayer", family = "animal", targets = {"animal"}, modeField = "remove", modes = {[true] = "UI_PZSurvivorToolkit_queue_native_ISAttachAnimalToPlayer_release", [false] = "UI_PZSurvivorToolkit_queue_native_ISAttachAnimalToPlayer_lead"}},
@@ -357,6 +368,7 @@ local native = {
     ISSplint = {key = "ContextMenu_Splint", family = "medical", targets = {"otherPlayer", "bodyPart"}},
     ISStitch = {key = "ContextMenu_Stitch", family = "medical", targets = {"otherPlayer", "bodyPart"}},
     ISTakePillAction = {key = "ContextMenu_Take_pills", family = "medical", targets = {"item"}},
+    ISChamberRound = {key = "UI_optionscreen_binding_ChamberRound", family = "weapon", targets = {"gun"}},
     ISEjectMagazine = {key = "ContextMenu_EjectMagazine", family = "weapon", targets = {"gun"}},
     ISEquipWeaponAction = {role = "preparation", key = "UI_PZSurvivorToolkit_queue_native_ISEquipWeaponAction", family = "inventory", targets = {"item"}},
     ISInsertMagazine = {key = "ContextMenu_InsertMagazine", family = "weapon", targets = {"gun", "magazine"}},
@@ -410,6 +422,7 @@ local native = {
     ISTakeGenerator = {key = "UI_PZSurvivorToolkit_queue_native_ISTakeGenerator", family = "device", targets = {"generator"}},
     ISToggleClothingDryer = {key = prefix .. "power", family = "device", targets = {"object"}},
     ISToggleClothingWasher = {key = prefix .. "power", family = "device", targets = {"object"}},
+    ISPlugUnplugAction = {key = "UI_PZSurvivorToolkit_queue_native_ISPlugUnplugAction", family = "device", targets = {"object"}, modes = {[true] = "ContextMenu_PlugIn", [false] = "ContextMenu_Unplug"}},
     ISToggleComboWasherDryer = {key = prefix .. "power", family = "device", targets = {"object"}},
     ISToggleLightAction = {key = "UI_PZSurvivorToolkit_queue_native_ISToggleLightAction", family = "device", targets = {"object"}},
     ISToggleLightSourceAction = {key = "UI_PZSurvivorToolkit_queue_native_ISToggleLightSourceAction", family = "device", targets = {"lightSource"}},
@@ -439,6 +452,7 @@ local native = {
     ISBuildAction = {key = "UI_PZSurvivorToolkit_queue_native_ISBuildAction", family = "world", targets = {"item"}},
     ISBuryCorpse = {key = "UI_PZSurvivorToolkit_queue_native_ISBuryCorpse", family = "world", targets = {}},
     ISClearAshes = {key = "UI_PZSurvivorToolkit_queue_native_ISClearAshes", family = "world", targets = {}},
+    ISClimbLadderAction = {key = "ContextMenu_Climb_Ladder", family = "movement", targets = {"ladder"}, modeField = "down", modes = {[true] = "ContextMenu_Climb_Down_Ladder", [false] = "ContextMenu_Climb_Ladder"}},
     ISClimbOverFence = {key = "UI_PZSurvivorToolkit_queue_native_ISClimbOverFence", family = "movement", targets = {"item"}},
     ISClimbSheetRopeAction = {key = "UI_PZSurvivorToolkit_queue_native_ISClimbSheetRopeAction", family = "movement", targets = {}, modeField = "down", modes = {[true] = "UI_PZSurvivorToolkit_queue_native_ISClimbSheetRopeAction_down", [false] = "UI_PZSurvivorToolkit_queue_native_ISClimbSheetRopeAction_up"}},
     ISClimbThroughWindow = {key = "UI_PZSurvivorToolkit_queue_native_ISClimbThroughWindow", family = "movement", targets = {"item"}},
@@ -447,6 +461,7 @@ local native = {
     ISExtendedPlacementAction = {key = "UI_PZSurvivorToolkit_queue_native_ISExtendedPlacementAction", family = "world", targets = {"item"}},
     ISFillGrave = {key = "ContextMenu_Dig", family = "world", targets = {"item"}},
     ISItemSlotRemoveAction = {key = "UI_PZSurvivorToolkit_queue_native_ISItemSlotRemoveAction", family = "world", targets = {"entity", "item"}},
+    ISForceOpen = {key = "ContextMenu_Force", family = "world", targets = {"object"}},
     ISLockDoor = {key = "UI_PZSurvivorToolkit_queue_native_ISLockDoor", family = "world", targets = {"door"}, modeField = "lock", modes = {[true] = "UI_PZSurvivorToolkit_queue_native_ISLockDoor_lock", [false] = "UI_PZSurvivorToolkit_queue_native_ISLockDoor_unlock"}},
     ISMoveablesAction = {key = "UI_PZSurvivorToolkit_queue_native_ISMoveablesAction", family = "world", targets = {"object", "item"}, modeField = "mode", modes = {["pickup"] = "UI_PZSurvivorToolkit_queue_native_ISMoveablesAction_pickup", ["place"] = "UI_PZSurvivorToolkit_queue_native_ISMoveablesAction_place", ["rotate"] = "UI_PZSurvivorToolkit_queue_native_ISMoveablesAction_rotate", ["repair"] = "UI_PZSurvivorToolkit_queue_native_ISMoveablesAction_repair", ["scrap"] = "UI_PZSurvivorToolkit_queue_native_ISMoveablesAction_scrap"}},
     ISMultiStageBuild = {key = "UI_PZSurvivorToolkit_queue_native_ISMultiStageBuild", family = "world", targets = {"item"}},
@@ -493,6 +508,7 @@ local native = {
     ISGetOnBedAction = {key = "UI_PZSurvivorToolkit_queue_native_ISGetOnBedAction", family = "leisure", targets = {"bed"}},
     ISItemSlotAddAction = {key = "UI_PZSurvivorToolkit_queue_native_ISItemSlotAddAction", family = "world", targets = {"entity", "item"}},
     ISReadABook = {key = "ContextMenu_Read", family = "leisure", targets = {"item"}},
+    ISReadMapItem = {key = "ContextMenu_CheckMap", family = "leisure", targets = {"item"}},
     ISReadWorldMap = {key = "ContextMenu_CheckMap", family = "leisure", targets = {}},
     ISRestAction = {key = "UI_PZSurvivorToolkit_queue_native_ISRestAction", family = "leisure", targets = {"bed"}},
     ISSitOnGround = {key = "UI_PZSurvivorToolkit_queue_native_ISSitOnGround", family = "leisure", targets = {"bed"}},
@@ -507,7 +523,11 @@ for kind, presentation in pairs(native) do
 end
 
 for kind, presentation in pairs({
-    ISCartTransferAction = {key = prefix .. "transfer", family = "inventory", targets = {"item"}},
+    LootSorterWalkAction = native.ISWalkToTimedAction,
+    LootSorterDeposit = native.ISInventoryTransferAction,
+    LootSorterCraftTriggerAction = native.ISCraftAction,
+    PZSTVehicleRadioMediaAction = {key = native.ISDeviceMediaAction.key, family = "device", targets = {"part"}},
+    ISCartTransferAction = native.ISInventoryTransferAction,
     ToolkitWoodCartPickup = {key = "ContextMenu_Grab", family = "inventory", role = "preparation"},
     ToolkitWoodCartSetdown = {key = "ContextMenu_Drop", family = "inventory", role = "preparation", targets = {"item"}},
     ToolkitWoodCartDrop = {key = "ContextMenu_Drop", family = "inventory", role = "preparation", targets = {"item"}},

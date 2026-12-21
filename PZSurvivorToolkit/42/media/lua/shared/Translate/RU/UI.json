@@ -1,4 +1,5 @@
 {
+    "UI_PZSurvivorToolkit_queue_native_ISPlugUnplugAction": "Подключить или отключить",
   "UI_PZST_VehicleTrace_ServerRecord": "Записывать трейсы на сервере Host",
   "UI_PZST_VehicleTrace_ServerTip": "Записью на сервере управляет только хост. Дождитесь подтверждения.",
   "UI_PZST_VehicleTrace_Client": "Клиент",

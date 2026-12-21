@@ -9,8 +9,9 @@ import time
 from pathlib import Path
 
 try:
-    from . import mod_integrations, lua_compatibility
+    from . import audit_action_queue, mod_integrations, lua_compatibility
 except ImportError:
+    import audit_action_queue
     import mod_integrations
     import lua_compatibility
 
@@ -418,6 +419,14 @@ def configure_test_sources(lua, name, args):
             values.update(json.loads((ROOT / "PZSurvivorToolkit/42/media/lua/shared/Translate" / language / "UI.json").read_text(encoding="utf-8")))
             translations[language] = values
         lua.globals().ActionQueueTranslations = lua.table_from(translations, recursive=True)
+        if name == "test_action_queue_labels.lua" and args.native_action_root:
+            actions = audit_action_queue.census([
+                ("native", args.native_action_root),
+                ("PZSurvivorToolkit", ROOT / "PZSurvivorToolkit/42/media/lua"),
+            ])
+            lua.globals().ActionTitleSources = lua.table_from(
+                {origin: sorted({row["type"] for row in actions if row["origin"] == origin})
+                 for origin in ("native", "PZSurvivorToolkit")}, recursive=True)
         if name == "test_food_goal_labels.lua":
             lua.globals().FoodGoalTranslations = lua.table_from(translations, recursive=True)
     if name == "test_quantity_transfers.lua" and args.oc_stick_source:
