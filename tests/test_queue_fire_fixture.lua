@@ -1,10 +1,12 @@
 -- Authority must distinguish exact returned fuel, consumption and duplicated IDs.
 local root=ProjectRoot or '.'
+local Fire=assert(loadfile(root..'/tests/support/fire_fixture.lua'))()
 local selection={mode='toolkit'}
 local modules={QueueFireIgnition={cases={}},QueueTestSelection=selection,QueueHealthEvents={encode=function()return '{}' end},['Camping/SCampfireSystem']=true}
 modules.QueuePreflight={onGameStart=function(events,fn)events.OnGameStart.Add(fn)end,onTick=function(events,fn)events.OnTick.Add(fn)end}
 local nativeRequire=require
 require=function(name)if modules[name]~=nil then return modules[name] end;return nativeRequire(name)end
+Fire.routes(root,_G,modules)
 local nextID,removed,packets,objects=10,{},0,0
 local function list(values)
  return {size=function()return #values end,get=function(_,i)return values[i+1] end}
@@ -257,17 +259,19 @@ assert(not observed.lit and observed.effectFuel==360 and observed.fuel==360
 
 -- Exercise the real passive observer without installing any hooks into product actions.
 do
- local function observer(mode,kind)
+ local function observer(mode,kind,owned)
   local enabled=mode=='toolkit'
   local config={mode=mode,kind=kind,mods={}}
   local actor={}
   local contains,tailStarted=false,false
   local queue={character=actor}
   function actor:getCharacterActions()return {contains=function()return contains end}end
-  local lifecycle={begin=function()return enabled end,finish=function()end,
+  local function independent(action)return owned==true and action==queue.current end
+  local lifecycle={begin=function(action)return enabled or independent(action) end,finish=function()end,
    flush=function(current)return 'completed',current.current end,
    current=function()return queue.current end}
-  PZSurvivorToolkit={ActionQueueLifecycle=lifecycle}
+  PZAPI=Fire.editor(enabled)
+  PZSurvivorToolkit={ActionQueueLifecycle=lifecycle,ActionQueueFire={ownsDisabledKindling=independent}}
   ISTimedActionQueue={queues={[actor]=queue}}
   getPlayer=function()return actor end
   getTimestampMs=function()return 0 end
@@ -290,24 +294,27 @@ do
   end
   return lifecycle,client,state,action,function(value)contains=value end,function(value)tailStarted=value end
  end
- for _,mode in ipairs({'native','toolkit'}) do for _,kind in ipairs({'sp','mp'}) do
-  local lifecycle,client,state,action=observer(mode,kind)
+ for _,scenario in ipairs({{mode='native'},{mode='native',owned=true},{mode='toolkit'}})do
+ for _,kind in ipairs({'sp','mp'})do
+  local active=scenario.mode=='toolkit' or scenario.owned==true
+  local lifecycle,client,state,action=observer(scenario.mode,kind,scenario.owned)
   for iteration=1,2 do
    local parent=action()
-   assert(lifecycle.begin(parent,'perform')==(mode=='toolkit'))
+   assert(lifecycle.begin(parent,'perform')==active)
    lifecycle.finish(parent,'perform',true)
    if kind=='sp' then
-    assert(lifecycle.begin(parent,'complete')==(mode=='toolkit'))
+    assert(lifecycle.begin(parent,'complete')==active)
     lifecycle.finish(parent,'complete',true)
    end
    lifecycle.flush(ISTimedActionQueue.queues[parent.character])
   end
   state.attempts=2;client.fixtureSettled()
-  local count=mode=='toolkit' and 2 or 0
+  assert((state.independentKindling==true)==(scenario.owned==true))
+  local count=active and 2 or 0
   assert(state.nativeCompletion.perform==count and state.nativeCompletion.complete==(kind=='sp' and count or 0)
    and state.nativeCompletion.flush==count,'observer phase counters do not describe the real SP/Host mode')
   client.fixtureReset('kindle-retry');state=client.fixtureState()
-  assert(state.trial==2,'a new natural retry reused the preceding client trial')
+  assert(state.trial==2 and not state.independentKindling,'a new retry reused the preceding trial or ownership')
   assert(state.nativeCompletion.perform==0 and state.nativeCompletion.complete==0 and state.nativeCompletion.flush==0
    and next(state.completionActions)==nil,'a new RNG trial retained the preceding completion counters')
  end end

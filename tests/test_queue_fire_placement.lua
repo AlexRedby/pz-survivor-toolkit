@@ -1,5 +1,6 @@
 -- Exercise actual Fire setup/RPC entry points; placement and native work are doubles.
 local root=assert(ProjectRoot)
+local Fire=assert(loadfile(root..'/tests/support/fire_fixture.lua'))()
 local function point(x,y,z)return {x=x,y=y,z=z}end
 local function same(a,b)return a and b and a.x==b.x and a.y==b.y and a.z==b.z end
 local function list(values)return {size=function()return #values end,get=function(_,i)return values[i+1]end}end
@@ -52,9 +53,7 @@ local function fixture(role,kind,mode,case)
   return {mode=pending.mode,target=validTarget(pending.target),centered=true,
    teleports=localActor and 1 or 0,centers=localActor and 1 or 0}
  end
- local spec={mode='fuel',class='ISBBQAddFuel',duration=100,bbq=true}
- if case=='kindle-retry'then spec={mode='kindle',class='ISLightFromKindle',duration=1500,retry=true}end
- local test={cases={[case]=spec}}
+ local test,spec={}
  local function ids(trial)
   return {case=case,trial=trial or 1,actionType=spec.class,nativeDuration=spec.duration,targetKind=spec.bbq and 'bbq'or'campfire',
    placement=validTarget(target),x=21,y=30,z=0,crateX=21,crateY=30,crateZ=0,crateIndex=1,objectIndex=2,book=11,log=10,condition=100,fuelAmount=120,
@@ -73,13 +72,15 @@ local function fixture(role,kind,mode,case)
  end
  function test.invalidate()f.invalidations=(f.invalidations or 0)+1;return {case=case,ok=true}end
  local queue={queue={}}
- local eventNames={'OnClientCommand','OnTick','OnServerCommand','OnGameStart'};local events={}
+ local eventNames={'OnClientCommand','OnTick','OnServerCommand','OnGameStart','OnTickEvenPaused'};local events={}
  for _,name in ipairs(eventNames)do
   local handlers={};events[name]={Add=function(fn)handlers[#handlers+1]=fn end,
    fire=function(...)for _,fn in ipairs(handlers)do fn(...)end end}
  end
  local encoded
- local env=setmetatable({Events=events,isServer=function()return role=='server'end,isClient=function()return role=='client'and kind=='mp'end,
+ local modules={}
+ local options,editor=Fire.editor(mode=='toolkit')
+ local env=setmetatable({Events=events,PZAPI=options,isServer=function()return role=='server'end,isClient=function()return role=='client'and kind=='mp'end,
   getPlayer=function()return player end,getTimestampMs=function()return 100 end,
   instanceof=function(value,class)return value.class==class end,
   getCell=function()return {getGridSquare=function(_,x,y,z)assert(x==21 and y==30 and z==0);return square end}end,
@@ -90,7 +91,7 @@ local function fixture(role,kind,mode,case)
   CCampfireSystem={instance={getLuaObjectAt=function()return campfire end}},
   ISCampingMenu={onAddFuel=function()end,getFuelDurationForItem=function()return 120 end},ISBBQAddFuel={},ISAddFuelAction={},
   ISReadABook={new=function(_,actor,value)assert(actor==player and value==book);return {minutesPerPage=2,maxTime=10}end},
-  PZSurvivorToolkit={Settings={actionQueue=function()return mode=='toolkit'end},ActionQueueLifecycle={begin=function()return mode=='toolkit'end,finish=function()end,flush=function()end}},
+  PZSurvivorToolkit={Settings={actionQueue=editor},ActionQueueLifecycle={begin=function()return mode=='toolkit'end,finish=function()end,flush=function()end}},
   ISTimedActionQueue={queues={[player]=queue},getTimedActionQueue=function()return queue end,
    queueActions=function()f.enqueues=f.enqueues+1;f.history[#f.history+1]='native' end,
    add=function()f.enqueues=f.enqueues+1 end},
@@ -103,8 +104,9 @@ local function fixture(role,kind,mode,case)
  },{__index=_G})
  env._G=env
  env.require=function(name)
+  if modules[name] then return modules[name] end
   if name=='QueueTestSelection'then return config end
-  if name=='QueueFireIgnition'then return fuelClient and {cases={}}or test end
+  if name=='QueueFireIgnition'then return test end
   if name=='QueueFireAuthority'then return test end
   if name=='QueueFireIgnitionClient'then assert(fuelClient);return {response=function()end}end
   if name=='QueuePreflight'then return {onTick=function(_,fn)events.OnTick.Add(fn)end,onGameStart=function(_,fn)events.OnGameStart.Add(fn)end}end
@@ -113,6 +115,10 @@ local function fixture(role,kind,mode,case)
   if name=='QueueFireTidy'then return {install=function()end,reset=function()f.tidyResets=f.tidyResets+1 end,idleUpdates=function()return 3 end}end
   assert(name=='PZSurvivorToolkit/ActionQueuePanel'or name:match('^Camping/')or name:match('^TimedActions/'),name);return true
  end
+ Fire.routes(root,env,modules)
+ local ignition=setfenv(assert(loadfile(root..'/tests/native_queue/fire/shared/QueueFireIgnition.lua')),env)()
+ setmetatable(test,{__index=ignition})
+ spec=ignition.cases[case] or {}
  if fuelClient then
   setfenv(assert(loadfile(root..'/tests/native_queue/fire/client/ZZFireQueue.lua')),env)()
   function f.tick()events.OnTick.fire()end
