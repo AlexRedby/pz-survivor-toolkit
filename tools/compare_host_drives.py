@@ -109,7 +109,8 @@ def diagnose(root):
     pacing = host_pacing.summarize(rows, sectors)
     windows = pacing['slowest_sustained']
     with (root / 'client1/host-stages-client.csv').open(newline='') as stream:
-        count = sum(1 for _ in host_pacing.timed_stages(csv.DictReader(stream), windows))
+        count, costs = host_pacing.replay_stage_costs(
+            csv.DictReader(stream), windows, rows, client.get('driving_stages'))
     if count != client['stage_rows']:
         raise ValueError('Stage count differs from the original capture')
     original = client['swap_pacing']
@@ -118,9 +119,12 @@ def diagnose(root):
     return dict(source='exploratory reconstruction' if saved is None else 'replayed from recorded sectors',
                 sustained_kmh=motion.FAST_KMH, threshold_ms=motion.LONG_NS / 1e6,
                 sustained=pacing['sustained'], sustained_coverage=pacing['sustained_coverage'],
-                slowest_sustained=windows,
+                slowest_sustained=windows, stage_costs=costs,
                 note='Swap completion intervals only. Non-CPU minima use measured game-step overlaps. '
-                     'Stage spans can nest. Clipped calls have no assigned CPU.')
+                     'Stage costs estimate game-thread CPU from the current CSV and adjacent frame '
+                     'clocks. Gaps and missing counters widen the ranges. Clock resolution limits '
+                     'short-call estimates. Nested costs overlap. Bake flags count level draws '
+                     'within bake, not GPU allocations.')
 
 
 def compare(first, second):

@@ -139,3 +139,92 @@ def stage_at_swaps(windows, row, start, end):
         elif stats['full_cpu_ns'] is not None:
             stats['full_cpu_ns'] += cpu
         stats['full_calls'] += 1
+
+
+# These are serial spans on the client game thread. Different names may nest.
+_COST_STAGES = {'cell', 'bake', 'chunk', 'network', 'zombie_packet', 'zombie_fresh',
+                'zombie_reuse', 'character_callbacks', 'zombie_callbacks'}
+
+
+def _outside_cpu_budget(window, next_start):
+    """Maximum time in the swap that might not be game-thread CPU."""
+    budget = window['end_ns'] - window['start_ns']
+    for step in window['frame_steps']:
+        start, cpu = step['start_ns'], step['frame_cpu_ns']
+        # Main.Frame reads CPU after each wall timestamp. The next frame's
+        # start encloses both reads, including any gap after the current end.
+        if cpu is None or start not in next_start:
+            continue
+        slack = next_start[start] - start - cpu
+        if slack >= 0:
+            budget -= max(0, step['overlap_ns'] - slack)
+    return budget
+
+
+def _add_cost(group, name, duration, overlap, cpu):
+    cost = group.setdefault(name, dict(calls=0, clipped_calls=0, missing_cpu_calls=0,
+                                       overlap_ns=0, cpu_max_ns=0))
+    cost['calls'] += 1
+    cost['missing_cpu_calls'] += cpu < 0
+    cost['clipped_calls'] += overlap < duration
+    cost['overlap_ns'] += overlap
+    # Stage CPU reads enclose the wall interval. Even a complete call only
+    # gives an upper estimate here. Missing clocks leave the full overlap.
+    cost['cpu_max_ns'] += min(cpu, overlap) if cpu >= 0 else overlap
+
+
+def _bake_flag(row):
+    raw = row.get('dirty_mask')
+    if raw in (None, ''):
+        return 'unknown'
+    mask = int(raw)
+    # HostDriveStages preserves known bits alongside the unknown-bit marker.
+    if mask & 512:  # FBORenderChunk.DIRTY_CREATE
+        return 'create'
+    if mask < 0:
+        return 'unknown'
+    return 'lighting_only' if mask == 32 else 'other'  # DIRTY_LIGHTING alone
+
+
+def replay_stage_costs(stages, windows, timings, expected_counts=None):
+    """Populate original peaks for verification and keep extra CSV estimates separate."""
+    starts = [int(row['start_ns']) for row in timings if row['channel'] == 'game']
+    next_start = dict(zip(starts, starts[1:]))
+    costs = [dict(start_ns=w['start_ns'], end_ns=w['end_ns'], inclusive={}, bake_flags={})
+             for w in windows]
+    # Match the capture's driving tick boundaries even for partial routes.
+    counts = {}
+    if expected_counts is not None:
+        ticks = [row for row in timings if row['channel'] == 'tick' and row['phase'] == '2']
+        if not ticks:
+            raise ValueError('Missing driving ticks in Host replay')
+        first, last = int(ticks[0]['start_ns']), int(ticks[-1]['end_ns'])
+    last_end = {}
+    count = 0
+    for count, (row, a, b) in enumerate(timed_stages(stages, windows), 1):
+        name = row['stage']
+        if expected_counts is not None and a < last and b > first:
+            counts[name] = counts.get(name, 0) + 1
+        if name not in _COST_STAGES or not costs:
+            continue
+        if a < last_end.get(name, a):
+            raise ValueError(f'Overlapping or unordered {name} calls in Host replay')
+        last_end[name] = b
+        for window, overlap in _overlaps(costs, a, b):
+            cpu = int(row.get('cpu_ns', -1))
+            _add_cost(window['inclusive'], name, b - a, overlap, cpu)
+            if name == 'bake':
+                _add_cost(window['bake_flags'], _bake_flag(row), b - a, overlap, cpu)
+    if expected_counts is not None and counts != expected_counts:
+        raise ValueError('Stage counts by kind differ from the original capture')
+    for window, peak in zip(windows, costs):
+        # A given stage can spend the swap's entire slack only once, even
+        # if it runs many times. Never add nested stages to their parents.
+        budget = _outside_cpu_budget(window, next_start)
+        for group in (peak['inclusive'], peak['bake_flags']):
+            for cost in group.values():
+                cost['cpu_min_ns'] = max(0, cost['overlap_ns'] - budget)
+                if cost['cpu_min_ns'] > cost['cpu_max_ns']:
+                    # Conflicting estimates. Keep the wall limit only.
+                    cost.update(cpu_min_ns=0, cpu_max_ns=cost['overlap_ns'], clock_conflict=True)
+    return count, costs
