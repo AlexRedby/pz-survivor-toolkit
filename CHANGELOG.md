@@ -2625,6 +2625,11 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.52
+
+- Restored recipe-based item tags and automatic placement of food, opened cans and jar lids on Build 42.23.
+- A lid must come from the original jar callback and still be the same item in the player's inventory. Other lids stay in place.
+
 ### 0.2.51
 
 - Restored item tags that use script properties, stain detection for clothing and bags, and the lemongrass cooldown indicator on Build 42.23.

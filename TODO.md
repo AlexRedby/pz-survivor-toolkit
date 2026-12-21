@@ -2,9 +2,9 @@
 
 ## Java Patches compatibility on Build 42.23
 
-- [ ] Confirm the disabled recipe readers against the installed game. Verify callbacks, read-only behavior, fallback and affected recipe tags before restoring the exact class checks.
-- [ ] Review exact ownership of Java-created food, jar lids and drainable replacements before admitting their results again. Check real recipe and replacement callbacks and selected SP and menu Host outcomes without inventing outputs or replaying effects.
-- [ ] Compare the native alarm and interrupted pickup paths with their contracts. Keep unrelated updates, cleanup and native rejection rules intact. Confirm stock fallback and matching supported behavior, then recheck versions and changelog for each finished group.
+- [ ] Verify exact depletion replacements in SP and menu Host for towels and farm supplies. Retain the native result and the original bag with no transfer after interruption.
+- [ ] Retire the unused interrupted-pickup listener and Lua bridge after checking for live consumers. Preserve wire-ID collision checks in the active native transfer suite. Verify running interrupts a pickup without new work in SP and menu Host.
+- [ ] Check the alarm clock and worn alarm update and sync paths on Build 42.23. Verify native stop, repeated updates and unsupported fallback, then compare versions and changelog with main.
 
 ## Build 42.23 compatibility
 

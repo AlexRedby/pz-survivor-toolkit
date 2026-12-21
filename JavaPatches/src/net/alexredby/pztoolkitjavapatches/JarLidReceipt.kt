@@ -3,79 +3,38 @@ package net.alexredby.pztoolkitjavapatches
 import me.zed_0xff.zombie_buddy.Patch
 import se.krka.kahlua.integration.annotations.LuaMethod
 import se.krka.kahlua.vm.KahluaTable
-import zombie.Lua.LuaManager
 import zombie.characters.IsoGameCharacter
 import zombie.entity.components.crafting.recipe.CraftRecipeData
 import zombie.inventory.InventoryItem
-import zombie.network.GameClient
 
 /** OpenJarOfFood creates its lid in Java, outside CraftRecipeData's declared outputs. */
 object JarLidReceipt {
-    private val supported = BytecodeSupport.supports(
-        "zombie/scripting/logic/RecipeCodeOnCreate.class",
-        "8efac1c71cd7a83a8a7e6fecc6a9c4d681c3df146612be6d6c68119a0f8bda2a",
-    ) && BytecodeSupport.supports(
+    private val supported = RecipeOutputReceipt.supported && BytecodeSupport.supports(
         "zombie/scripting/logic/RecipeCodeHelper.class",
-        "10fab2c7ccec326bb86f3ec38b1d5d881e7be3c29cd2717d178b6d990e37d8f7",
+        "8deadd703923d1975fc338fa5c80c8fab4753a49901cddc6f030b18f373eb5c5",
     )
 
-    private class Scope(val data: CraftRecipeData, val actor: IsoGameCharacter, val handle: KahluaTable) {
-        var entered = false
-        var completed = false
-        var invalid = false
-        var lid: InventoryItem? = null
-    }
-
-    private val current = ThreadLocal<Scope>()
+    private const val LEAF = "applyLidCondition"
+    private val receipt = RecipeOutputReceipt()
 
     @JvmStatic
     @LuaMethod(name = "toolkitBeginJarLidReceipt", global = true)
-    fun begin(data: CraftRecipeData?, actor: IsoGameCharacter?): KahluaTable? {
-        if (!supported || GameClient.client || data == null || actor == null) return null
-        val active = current.get()
-        if (active != null) {
-            active.invalid = true
-            return null
-        }
-        val handle = LuaManager.platform.newTable()
-        current.set(Scope(data, actor, handle))
-        return handle
-    }
+    fun begin(data: CraftRecipeData?, actor: IsoGameCharacter?): KahluaTable? =
+        if (supported) receipt.begin(data, actor, "RecipeCodeOnCreate.$LEAF", LEAF) else null
 
     @JvmStatic
-    fun enter(data: CraftRecipeData?, actor: IsoGameCharacter?) {
-        val scope = current.get() ?: return
-        if (scope.entered || scope.data !== data || scope.actor !== actor) scope.invalid = true
-        scope.entered = true
-    }
+    fun enter(data: CraftRecipeData?, actor: IsoGameCharacter?) = receipt.enter(LEAF, data, actor)
 
     @JvmStatic
-    fun added(actor: IsoGameCharacter?, item: InventoryItem?, result: InventoryItem?) {
-        val scope = current.get() ?: return
-        if (!scope.entered || scope.completed || scope.invalid) return
-        if (scope.actor !== actor || scope.lid != null || item == null || item !== result ||
-            item.fullType != "Base.JarLid" || item.container !== actor.inventory) {
-            scope.invalid = true
-            return
-        }
-        scope.lid = item
-    }
+    fun added(actor: IsoGameCharacter?, item: InventoryItem?, result: InventoryItem?) = receipt.added(actor, item, result)
 
     @JvmStatic
-    fun exit(failure: Throwable?) {
-        val scope = current.get() ?: return
-        if (failure != null || !scope.entered || scope.completed) scope.invalid = true
-        scope.completed = true
-    }
+    fun exit(failure: Throwable?) = receipt.exit(failure)
 
     @JvmStatic
     @LuaMethod(name = "toolkitFinishJarLidReceipt", global = true)
-    fun finish(handle: KahluaTable?): InventoryItem? {
-        val scope = current.get() ?: return null
-        current.remove()
-        val lid = scope.lid ?: return null
-        if (handle !== scope.handle || !scope.completed || scope.invalid || lid.container !== scope.actor.inventory) return null
-        return lid
+    fun finish(handle: KahluaTable?): InventoryItem? = receipt.finish(handle) { _, item ->
+        item.fullType == "Base.JarLid"
     }
 
     @Patch(className = "zombie.scripting.logic.RecipeCodeOnCreate", methodName = "applyLidCondition", warmUp = true, strictMatch = true)

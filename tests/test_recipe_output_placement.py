@@ -119,7 +119,7 @@ PZSurvivorToolkit.Settings={restoreOpeningOutputs=function() return openingOptio
  restoreDismantleOutputs=function() return dismantleOption end,
  automaticRestoration=function(player)
     local state=player:getModData().P4TidyUpMeister
-    return not P4TidyUpMeister and (not state or not state.doNotReequip)
+    return state==nil or type(state)=="table" and state.doNotReequip~=true
  end}
 PZSurvivorToolkit.ActionQueuePolicy={isCarriedContainer=function(value) return value.carried end}
 PZSurvivorToolkit.ActionQueueCraft={supports=function() return true end,supportsRecipeOutputPlacement=function() return true end}
@@ -186,13 +186,11 @@ function registerModule(name,value) modules[name]=value end
 
 
 class RecipeOutputPlacementTests(unittest.TestCase):
-    def setUp(self, server=False, p4=False, cook_order=None):
+    def setUp(self, server=False, cook_order=None):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute(SETUP)
         if server:
             self.lua.globals().setRole(False, True)
-        if p4:
-            self.lua.execute('P4TidyUpMeister={}')
         if cook_order == 'before':
             self.install_project_cook()
         receipts = self.lua.execute((LUA / 'shared/PZSurvivorToolkit/RecipeOutputReceipts.lua').read_text())
@@ -349,9 +347,18 @@ tick();assert(#transfers==1)
         self.run_lua("setTrusted(false);local action=makeAction(recipe('DismantlePowerBar'),{item(1,'Base.Input',bag)});PZSurvivorToolkit.ActionQueueRecipeOutputs.capture(action);assert(runAction(action)=='native-result');tick();assert(#transfers==0)")
 
 
-    def test_p4_leaves_native_methods_and_untracked_authority_emits_nothing(self):
-        self.setUp(p4=True)
-        self.run_lua("assert(ISHandcraftAction.performRecipe==nativePerformForTest and ISHandcraftAction.start==nativeStartForTest);assert(not PZSurvivorToolkit.RecipeOutputReceipts.supported())")
+    def test_changed_public_callback_does_not_acquire_outputs(self):
+        self.run_lua('''
+local action=makeAction(recipe('DismantlePowerBar'),{item(1,'Base.Input',bag)})
+PZSurvivorToolkit.ActionQueueRecipeOutputs.capture(action)
+local before=ISHandcraftAction.performRecipe
+ISHandcraftAction.performRecipe=function(...) return before(...) end
+assert(not PZSurvivorToolkit.RecipeOutputReceipts.supported())
+assert(runAction(action)=='native-result')
+tick();assert(#transfers==0)
+''')
+
+    def test_untracked_authority_emits_nothing(self):
         self.setUp(server=True)
         self.run_lua("local action=makeAction(recipe('DismantlePowerBar'),{item(1,'Base.Input',root)});runAction(action);assert(message==nil)")
 

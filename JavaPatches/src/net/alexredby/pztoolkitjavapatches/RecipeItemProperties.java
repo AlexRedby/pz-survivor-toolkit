@@ -7,7 +7,7 @@ import zombie.scripting.entity.components.crafting.CraftRecipe;
 public final class RecipeItemProperties {
     static final boolean SUPPORTED = BytecodeSupport.supports(
         "zombie/scripting/entity/components/crafting/CraftRecipe.class",
-        "a5c076d53e68f5cdfcc5bc17239aee1fb2072766471c29070ca84b30bd63c5de");
+        "b08342a558670fa4237b16e173159aeb07a7e30f4e728986875faab3335611ba");
 
     @LuaMethod(name="toolkitRecipeHasItemTest", global=true)
     public static Boolean hasItemTest(CraftRecipe recipe) {

@@ -228,7 +228,7 @@ if NativeActionRoot then
     -- Some tools are also genuine material subjects in a separate native recipe.
     -- These checks only exclude supplies that have no independently smeltable role.
     for _, definition in ipairs({crucible, charcoal, coke, lime, fire, gold, other}) do expect(definition, nil) end
-    print("native B42.21 furnace material declarations checked")
+    print("installed furnace material declarations checked")
     if TestCoverage then TestCoverage('native-furnace-declarations','passed') end
 else
     if TestCoverage then TestCoverage('native-furnace-declarations','skipped','SKIP native furnace declarations (NativeActionRoot not supplied)') end

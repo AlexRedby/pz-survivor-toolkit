@@ -361,7 +361,7 @@ if NativeDisassemblyScriptsRoot then
     for _, definition in ipairs({pearl, signet, pliers, smallSaw, scissors, cap, boots, bag, tarp, copperSheet}) do
         expect(definition, nil, false)
     end
-    print('native B42.21 disassembly recipe declarations checked')
+    print('installed disassembly recipe declarations checked')
     if TestCoverage then TestCoverage('native-disassembly-declarations','passed') end
 else
     if TestCoverage then TestCoverage('native-disassembly-declarations','skipped','SKIP native disassembly declaration check (NativeDisassemblyScriptsRoot not supplied)') end

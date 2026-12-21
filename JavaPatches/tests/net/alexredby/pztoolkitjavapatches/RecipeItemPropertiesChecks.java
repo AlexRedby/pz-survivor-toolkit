@@ -16,38 +16,6 @@ public final class RecipeItemPropertiesChecks {
         if (!value) throw new AssertionError(message);
     }
 
-    // Headless actor and data supply identities only. No character, recipe or world is run.
-    private static void checkCanReceiptIsolation() throws Exception {
-        var field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
-        field.setAccessible(true);
-        var allocator = (sun.misc.Unsafe)field.get(null);
-        var actor = (zombie.characters.IsoPlayer)allocator.allocateInstance(zombie.characters.IsoPlayer.class);
-        var root = new zombie.inventory.ItemContainer();
-        actor.setInventory(root);
-        var data = (zombie.entity.components.crafting.recipe.CraftRecipeData)
-            allocator.allocateInstance(zombie.entity.components.crafting.recipe.CraftRecipeData.class);
-        var recipe = new CraftRecipe();
-        recipe.Load("PZTestMystery", "craftRecipe PZTestMystery { OnCreate=RecipeCodeOnCreate.openMysteryCan, }");
-        var recipeField = data.getClass().getDeclaredField("recipe");
-        recipeField.setAccessible(true);
-        recipeField.set(data, recipe);
-        String callback = "RecipeCodeOnCreate.openMysteryCan";
-        require(CanOpeningReceipt.begin(data, actor, "RecipeCodeOnCreate.openWaterCan") == null, "wrong callback acquired a watch");
-        var handle = CanOpeningReceipt.begin(data, actor, callback);
-        require(handle != null, "stock callback watch unavailable");
-        var other = (zombie.inventory.types.Food)allocator.allocateInstance(zombie.inventory.types.Food.class);
-        other.setContainer(root);
-        root.getItems().add(other);
-        require(root.getItemWithID(other.getID()) == other, "decoy must really belong to actor inventory");
-        CanOpeningReceipt.enter("openMysteryCan", data, actor);
-        CanOpeningReceipt.added(root, other);
-        CanOpeningReceipt.exit(null);
-        require(CanOpeningReceipt.finish(handle) == null, "an unrelated addition acquired a recipe receipt");
-        handle = CanOpeningReceipt.begin(data, actor, callback);
-        require(handle != null && CanOpeningReceipt.begin(data, actor, callback) == null, "nested watch accepted");
-        require(CanOpeningReceipt.finish(handle) == null && CanOpeningReceipt.finish(handle) == null, "stale handle accepted");
-    }
-
     public static void main(String[] args) throws Exception {
         Core.debug = false;
         PatchEngine.applyPatches("net.alexredby.pztoolkitjavapatches", RecipeItemPropertiesChecks.class.getClassLoader());
@@ -68,8 +36,10 @@ public final class RecipeItemPropertiesChecks {
         thread.debugOwnerThread = Thread.currentThread();
         require(LuaManager.env.rawget("toolkitBeginCanOpeningReceipt") != null
             && LuaManager.env.rawget("toolkitFinishCanOpeningReceipt") != null, "callback receipt globals missing");
-        checkCanReceiptIsolation();
+        require(LuaManager.env.rawget("toolkitBeginJarLidReceipt") != null
+            && LuaManager.env.rawget("toolkitFinishJarLidReceipt") != null, "lid receipt globals missing");
         LuaManager.thread = thread;
+        RecipeOutputReceiptChecks.checkReceipts();
         thread.call(LuaCompiler.loadstring("TestPredicateCalls=0; TestCreateCalls=0; PZTest={onItem=function() "
             + "TestPredicateCalls=TestPredicateCalls+1; error('item predicate must not execute') end, onCreate=function() "
             + "TestCreateCalls=TestCreateCalls+1; error('recipe creation must not execute') end}",
@@ -99,7 +69,7 @@ public final class RecipeItemPropertiesChecks {
         require("PZTest.onItem".equals(tested.getLuaCallString(CraftRecipe.LuaCall.OnTest)), "metadata read changed the callback");
         require(((Number)LuaManager.env.rawget("TestPredicateCalls")).intValue() == 0, "metadata read executed the callback");
         require(((Number)LuaManager.env.rawget("TestCreateCalls")).intValue() == 0, "metadata read executed creation callback");
-        System.out.println("RECIPE_ITEM_PROPERTIES_CHECKS_PASS (native loaded OnTest/OnCreate, pure metadata, nil/unsupported, replacement callback, built-JAR globals and Kahlua)");
+        System.out.println("RECIPE_ITEM_PROPERTIES_CHECKS_PASS (native loaded OnTest/OnCreate, jar receipt identity, pure metadata, nil/unsupported, replacement callback, built-JAR globals and Kahlua)");
         System.exit(0);
     }
 }
