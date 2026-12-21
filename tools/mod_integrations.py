@@ -359,6 +359,17 @@ def _toolkit_module(name):
     return f'media/lua/{layer or "client"}/PZSurvivorToolkit/{module}.lua'
 
 
+def _clothing_callbacks(module, owner, methods):
+    """Match the observer's role table to each Lua body's first line, ignoring comments."""
+    # The source checker masks comments and string contents without shifting lines.
+    # This is a structural check. The runtime still checks the actual closure metadata.
+    return tuple(CallbackLine(
+        f'{module}.{method}',
+        rf"""\{{\s*{owner}\.{method}\s*,\s*(\d+)\s*,\s*['"]ActionQueue{module}\.lua['"]\s*,""",
+        rf'(?m)^[ \t]*function[ \t]+{module}\.{method}\s*\([^)\n]*\)[ \t]*\n\s*(\S)',
+    ) for method in methods)
+
+
 def _toolkit_input(feature, source, consumer, tests, *, matcher='Proof.matches',
                    callbacks=(), constant='', approval='', uses=1):
     """Match the actual reader and Adler argument as well as the approved value."""
@@ -425,10 +436,13 @@ REVIEWED_INPUTS = (
                                    r'(?m)^[ \t]*ISBaseTimedAction\.stop\s*=\s*function\(action\)[ \t]*\n\s*'
                                    r'(local approach = Toolkit\.ActionQueueApproach)[ \t]*$'),
                   )),
-    _toolkit_input('clothing-restoration', 'ActionQueueLifecycle', 'ActionQueueClothing', _CLOTHING_TESTS),
+    _toolkit_input('clothing-restoration', 'ActionQueueLifecycle', 'ActionQueueClothing', _CLOTHING_TESTS,
+                   callbacks=_clothing_callbacks('Lifecycle', 'lifecycle', (
+                       'registerObserver', 'started', 'begin', 'finish', 'flush', 'reset'))),
     _toolkit_input('clothing-restoration', 'ActionQueueClothing', 'ActionQueuePolicy', _CLOTHING_TESTS,
                    matcher='clothingMatches'),
-    _toolkit_input('clothing-ack', 'ActionQueueAcknowledgements', 'ActionQueueClothing', _CLOTHING_TESTS),
+    _toolkit_input('clothing-ack', 'ActionQueueAcknowledgements', 'ActionQueueClothing', _CLOTHING_TESTS,
+                   callbacks=_clothing_callbacks('Acknowledgements', 'acks', ('capture', 'observe', 'reset'))),
     _toolkit_input('equipment', 'ActionQueueEquip', 'ActionQueuePolicy', _EQUIP_TESTS),
     _toolkit_input('equipment', 'ActionQueueHands', 'ActionQueueEquip', _EQUIP_TESTS, matcher='matches'),
     _toolkit_input('equipment', 'ActionQueueHandEffects', 'ActionQueueEquip', _EQUIP_TESTS, matcher='matches'),

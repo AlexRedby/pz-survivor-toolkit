@@ -259,6 +259,28 @@ class SourceCompatibility(unittest.TestCase):
         self.assertEqual({'ISBaseTimedAction.lua': 'matched', 'ISMilkAnimal.lua': 'changed'},
                          {Path(row['input']).name: row['status'] for row in report['inputs']})
 
+    def test_clothing_observer_requires_the_first_statement_even_after_checksum_review(self):
+        for module, method in (('Lifecycle', 'begin'), ('Acknowledgements', 'capture')):
+            with self.subTest(module=module):
+                spec = next(row for row in REVIEWED_INPUTS if row.path.endswith(f'/ActionQueue{module}.lua')
+                            and row.consumer.endswith('/ActionQueueClothing.lua'))
+                relative = 'PZSurvivorToolkit/42/' + spec.path
+                source = (PROJECT / relative).read_text()
+                # Move the first instruction without moving the function declaration.
+                name = f'{module}.{method}'
+                start = source.index('\n', source.index(f'function {name}(')) + 1
+                shifted = source[:start] + '    -- intervening note\n' + source[start:]
+                self.write(relative, shifted)
+                self.write(spec.consumer, (PROJECT / spec.consumer).read_text())
+                self.approve(spec, shifted)
+
+                result = compatibility.check_input(spec, self.root)
+                self.assertEqual(result['expected'], result['actual'])
+                self.assertEqual('changed', result['status'])
+                callback = next(item for item in result['callbacks'] if item['name'] == name)
+                self.assertEqual('changed', callback['status'])
+                self.assertEqual(callback['expected'] + 1, callback['actual'])
+
     def test_changed_lifecycle_identifies_the_clothing_policy_dependency_chain(self):
         chain = [spec for spec in REVIEWED_INPUTS if spec.feature == 'clothing-restoration']
         for spec in chain:
