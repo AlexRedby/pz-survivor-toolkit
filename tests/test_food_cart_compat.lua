@@ -10,6 +10,8 @@ local coreSource = read(SaucedCartsSource .. '/Core.lua')
 local consumeSource = read(SaucedCartsSource .. '/../../client/SaucedCarts/ConsumeWithCart.lua')
 local function setup(mode)
     local fixture = assert(loadfile(ProjectRoot .. '/tests/support/action_queue_native.lua'))()
+    -- Loading the real magazine policy also registers the firearm inventory menu.
+    Events.OnFillInventoryObjectContextMenu = {Add = function() end}
     local callbacks = {}
     Events.OnGameStart.Add = function(callback) callbacks[#callbacks + 1] = callback end
     isClient, isServer, getDebug = function() return false end, function() return false end, function() return false end
