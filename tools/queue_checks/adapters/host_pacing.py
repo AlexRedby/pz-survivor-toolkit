@@ -192,7 +192,7 @@ def _bake_flag(row):
     return 'lighting_only' if mask == 32 else 'other'  # DIRTY_LIGHTING alone
 
 
-def replay_stage_costs(stages, windows, timings, expected_counts=None):
+def replay_stage_costs(stages, windows, timings, expected_counts=None, *, render_spans=None):
     """Populate original peaks for verification and keep extra CSV estimates separate."""
     starts = [int(row['start_ns']) for row in timings if row['channel'] == 'game']
     next_start = dict(zip(starts, starts[1:]))
@@ -211,6 +211,8 @@ def replay_stage_costs(stages, windows, timings, expected_counts=None):
         name = row['stage']
         if expected_counts is not None and a < last and b > first:
             counts[name] = counts.get(name, 0) + 1
+        if render_spans is not None and name in ('render', 'cell', 'ui_render'):
+            render_spans.append((name, a, b))
         if name not in _COST_STAGES or not costs:
             continue
         if a < last_end.get(name, a):

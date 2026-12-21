@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
-from queue_checks.adapters import host_motion as motion, host_pacing
+from queue_checks.adapters import host_handoff, host_motion as motion, host_pacing
 
 MAX_MEAN_DELTA_KMH = 5
 
@@ -24,9 +24,10 @@ def _timings(root):
         return list(csv.DictReader(stream))
 
 
-def _reconstruct(root, evidence, rows=None):
+def _reconstruct(root, evidence, rows=None, *, log=None):
     """Check original report clocks and timings before using raw data, including older drives."""
-    log = (root / 'client1-launch.log').read_text(errors='replace')
+    if log is None:
+        log = (root / 'client1-launch.log').read_text(errors='replace')
     starts = re.findall(r'\[HOST_DRIVE\] BEGIN side=client vehicle=(-?\d+) driver=(-?\d+) x=\S+ y=(\S+)', log)
     if len(starts) != 1:
         raise ValueError('Missing unique client route start')
@@ -101,16 +102,18 @@ def diagnose(root):
     """Replay the actual intervals. A legacy top ten alone cannot recover the sustained peaks."""
     _, evidence = _verified(root)
     rows = _timings(root)
-    sectors = _reconstruct(root, evidence, rows)
+    log = (root / 'client1-launch.log').read_text(errors='replace')
+    sectors = _reconstruct(root, evidence, rows, log=log)
     saved = evidence['motion'].get('sectors')
     if saved is not None and saved != sectors:
         raise ValueError('Sustained sectors differ from the original capture')
     client = evidence['timing']['client']
     pacing = host_pacing.summarize(rows, sectors)
     windows = pacing['slowest_sustained']
+    spans = []
     with (root / 'client1/host-stages-client.csv').open(newline='') as stream:
         count, costs = host_pacing.replay_stage_costs(
-            csv.DictReader(stream), windows, rows, client.get('driving_stages'))
+            csv.DictReader(stream), windows, rows, client.get('driving_stages'), render_spans=spans)
     if count != client['stage_rows']:
         raise ValueError('Stage count differs from the original capture')
     original = client['swap_pacing']
@@ -120,6 +123,7 @@ def diagnose(root):
                 sustained_kmh=motion.FAST_KMH, threshold_ms=motion.LONG_NS / 1e6,
                 sustained=pacing['sustained'], sustained_coverage=pacing['sustained_coverage'],
                 slowest_sustained=windows, stage_costs=costs,
+                render_handoff=host_handoff.estimate(log, rows, spans, windows),
                 note='Swap completion intervals only. Non-CPU minima use measured game-step overlaps. '
                      'Stage costs estimate game-thread CPU from the current CSV and adjacent frame '
                      'clocks. Gaps and missing counters widen the ranges. Clock resolution limits '
