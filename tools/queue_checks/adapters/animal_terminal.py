@@ -16,8 +16,9 @@ from .. import placement
 from .tv_controls import MODS
 
 CASES = ['pet-success', 'pet-cancel', 'pet-invalid']
-MILK_ALL_CASES = ['milk-all-switch', 'milk-all-full', 'milk-all-missing', 'milk-all-stop', 'milk-all-stress']
+MILK_ALL_CASES = ['milk-all-switch', 'milk-all-full', 'milk-all-masked', 'milk-all-missing', 'milk-all-stop', 'milk-all-stress']
 MILK_CASES = ['milk-yield', 'milk-full', 'milk-no-room', 'milk-stop', *MILK_ALL_CASES, 'milk-stress']
+MILK_PAID_STOP = ('milk-yield', 'milk-full', 'milk-all-switch', 'milk-all-full', 'milk-all-missing')
 MILK_CANCEL = ('milk-stop', 'milk-all-stop')
 MILK_PRESELECT = {'milk-no-room': 'FILLED', 'milk-all-missing': 'WITHDRAWN'}
 PREFIX = '[ANIMAL_TERMINAL] '
@@ -176,7 +177,7 @@ def _reading(row, mp, preserved):
         assert terminal['snapshot']['xpLedger']==[] and terminal['snapshot']['petTimer']==0 and terminal['snapshot']['husbandryXP']==ids['baseline']['husbandryXP']
         assert terminal['snapshot']['petting'] is False and terminal['snapshot']['idleAction']==''
     else:
-        if body['type'] == 'ISMilkAnimal' and preserved:
+        if body['type'] == 'ISMilkAnimal' and preserved and mp:
             # Native perform can create the queued reader before returning.
             # The first observed running reader must still follow the return.
             entry = body['performEnteredAt']
@@ -332,12 +333,12 @@ def check_milking(row, selection, prepared, baseline, verified, changes):
     if case in MILK_ALL_CASES:
         if mp or case == 'milk-all-stress':
             last = False
-        elif case != 'milk-all-full':
+        elif case not in ('milk-all-full', 'milk-all-masked'):
             last = ids['reserve']['id']
     assert type(body['lastBucket']) is type(last) and body['lastBucket'] == last
     interrupted = case in MILK_CANCEL
-    preserved = mp and not interrupted
-    assert ('performEnteredAt' in body) is preserved
+    preserved = (not interrupted) if mp else selection['mode'] == 'toolkit' and case in MILK_PAID_STOP
+    assert ('performEnteredAt' in body) is (mp and preserved)
     _reading(row, mp, preserved)
     if mp:
         ack = body['ack']
@@ -350,7 +351,14 @@ def check_milking(row, selection, prepared, baseline, verified, changes):
         assert [event['phase'] for event in body['finishes']] == ([] if interrupted else ['perform'])
         assert 'milkTicks' not in body
     else:
-        assert body['ack'] is False and body['terminal'] is False and not body['finishes']
+        assert body['ack'] is False and body['terminal'] is False
+        assert [event['phase'] for event in body['finishes']] == (['stop'] if preserved else [])
+        if preserved:
+            [stop] = body['finishes']
+            assert stop['snapshot']['blocked'] is False and body['startedAt'] <= stop['at']
+            assert stop['snapshot']['changes'] == changes and changes[-1]['at'] <= stop['at']
+            milk_yield.match_snapshot(stop['snapshot'], final, ids)
+            milk_yield.match_snapshot(commands['tail']['before'], final, ids)
         assert type(body['milkTicks']) is int
         assert body['milkTicks'] == (1 if case in ('milk-stress', 'milk-all-stress') else len(changes) + int(not interrupted))
         assert terminal['snapshot']['changes'] == changes
@@ -376,7 +384,7 @@ def _milk_ledger(text, authority, results, mp):
     from . import milk_yield
     # Compare only within a single log. Server and client clocks need not agree.
     expected_authority, expected_client, entries, begins = [], [], [], []
-    menus, offers, preparations = [], [], []
+    menus, offers, preparations, removed = [], [], [], []
     for row in results:
         case = row['id']
         expected_authority.append('PREPARED')
@@ -400,6 +408,10 @@ def _milk_ledger(text, authority, results, mp):
             begins.append((case, 'tail'))
             expected_client.extend(['NATIVE_PERFORM', 'BEGIN', 'TERMINAL'])
             entries.append(dict(case=case, at=row['commands']['body']['performEnteredAt']))
+        elif not mp and row['mode'] == 'toolkit' and case in MILK_PAID_STOP:
+            begins.append((case, 'tail'))
+            expected_client.extend(['REMOVED', 'BEGIN', 'TERMINAL'])
+            removed.append(dict(case=case, at=row['commands']['tail']['beginAt']))
         else:
             begins.append((case, 'recovery'))
             expected_client.extend(['TERMINAL', 'BEGIN'])
@@ -409,11 +421,12 @@ def _milk_ledger(text, authority, results, mp):
         return re.findall(re.escape(PREFIX) + '(' + '|'.join(markers) + ') ', log)
 
     server_markers = ('PREPARED', *MILK_PRESELECT.values(), 'BASELINE', 'MILK', 'VERIFIED')
-    client_markers = ('ALL_MENU', 'OFFERED', 'ENQUEUED', 'BEGIN', 'CANCEL', 'TERMINAL', 'NATIVE_PERFORM', 'STARTS')
+    client_markers = ('REMOVED', 'ALL_MENU', 'OFFERED', 'ENQUEUED', 'BEGIN', 'CANCEL', 'TERMINAL', 'NATIVE_PERFORM', 'STARTS')
     assert [(e['case'], e['name']) for e in raw(text, 'BEGIN')] == begins, 'Wrong native action order'
     assert raw(text, 'STARTS') == [
         dict(case=row['id'], walk='ISWalkToTimedActionF', body='ISMilkAnimal', reader='ISReadABook')
         for row in results], 'Unexpected start sequence'
+    assert raw(text, 'REMOVED') == removed, 'SP reader must follow native milking removal'
     assert raw(text, 'NATIVE_PERFORM') == entries, 'Missing or repeated native milk perform'
     assert phases(authority, server_markers) == expected_authority, 'Invalid authority milking sequence'
     assert phases(text, client_markers) == expected_client, 'Invalid client milking sequence'

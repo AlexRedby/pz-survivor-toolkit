@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 
 _CASES = ('milk-yield', 'milk-full', 'milk-no-room', 'milk-stop', 'milk-stress')
-_ALL_CASES = ('milk-all-switch', 'milk-all-full', 'milk-all-missing', 'milk-all-stop', 'milk-all-stress')
+_ALL_CASES = ('milk-all-switch', 'milk-all-full', 'milk-all-masked', 'milk-all-missing', 'milk-all-stop', 'milk-all-stress')
 _ROOT, _DETACHED, _FLOOR = range(3)
 
 
@@ -88,8 +88,9 @@ def _check_identities(ids):
         _require(reserve['id'] != first['id'], 'Milk All requires two distinct vessels')
         vessels += (reserve,)
     kind = 'Base.WaterBottle' if case in _ALL_CASES or case in ('milk-full', 'milk-no-room') else 'Base.Bucket'
-    _require(all(type(vessel['id']) is int and vessel['type'] == kind and vessel['fluid'] == 'CowMilk'
-                 for vessel in vessels), 'Unexpected milk vessel or fluid')
+    kinds = (kind, 'Base.EmptyJar' if case == 'milk-all-masked' else kind)
+    _require(all(type(vessel['id']) is int and vessel['type'] == kinds[i] and vessel['fluid'] == 'CowMilk'
+                 for i, vessel in enumerate(vessels)), 'Unexpected milk vessel or fluid')
 
 
 def _seed(case, capacity, *, before_selection=False):
@@ -209,6 +210,10 @@ def _check(ids, baseline, final, changes):
 
     if case in _ALL_CASES:
         reserve = vessels[1]
+        if case == 'milk-all-masked':
+            _require(first.full and milk >= portion and reserve == initial[1][1],
+                     'Native selection did not stop with the other type still available')
+            return first.amount - initial[1][0].amount
         _require(reserve.amount > initial[1][1].amount, 'Milk All did not credit the second vessel')
         if case in ('milk-all-switch', 'milk-all-missing'):
             _require(milk < portion and not reserve.full, 'Milk All did not exhaust the available portions')

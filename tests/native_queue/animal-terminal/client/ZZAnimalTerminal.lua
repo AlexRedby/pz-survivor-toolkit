@@ -8,6 +8,8 @@ local entered,ready,done=false,false,false
 local index,phase,since=1,'prepare',0
 local state,previous,ids,baseline,authorityBaseline,receipt,body,tail,recovery,tracks,classes,ack,quiet,terminal,intervention
 local milking=cfg.cases[1]:match('^milk%-') and require 'QueueMilkingClient' or nil
+local paidStop={['milk-yield']=true,['milk-full']=true,['milk-all-switch']=true,
+ ['milk-all-full']=true,['milk-all-missing']=true}
 local producer=milking and AnimalContextMenu.onMilkAnimal or AnimalContextMenu.onPetAnimal
 local nativeAdjust=ISBaseTimedAction.adjustMaxTime
 local clientPlacement,clientPlacementState,clientPlacementProof
@@ -45,6 +47,10 @@ local function started(action)
  assert(action.adjustMaxTime==nativeAdjust and Proof.closure(nativeAdjust,'ISBaseTimedAction.lua'),'native adjustMaxTime source changed')
  assert(action.maxTime==row.duration,'native constructor duration changed before begin '..row.name)
  row.beginAt=now();row.before=snap()
+ if milking and action==tail and not isClient()then
+  assert(not getPlayer():getCharacterActions():contains(body.action),'reader preceded native milking removal')
+  raw('REMOVED',{case=case(),at=row.beginAt})
+ end
  row.timing={constructor=row.duration,beforeCreate=action.maxTime,expectedAdjusted=nativeAdjust(action,action.maxTime),sampleAt=row.beginAt,
   source='ISBaseTimedAction.adjustMaxTime',allocated=false,samples={}}
  assert(type(row.timing.expectedAdjusted)=='number'and (row.timing.expectedAdjusted>1 or row.duration==-1 and row.timing.expectedAdjusted==-1),'invalid native adjusted duration '..row.name)
@@ -176,7 +182,8 @@ local function afterTerminal()
   row.lastBucket=milking.verifyTerminal(state,body)
   row.nativeRemoved=true
   if not isClient()then row.milkTicks=assert(body.lastTimer)end
-  preserved=isClient() and not intervention
+  if isClient()then preserved=not intervention
+  else preserved=not native and paidStop[case()]==true end
  end
  -- On Host, report the client movement flag separately. Verify always
  -- requires the authority to release the animal.

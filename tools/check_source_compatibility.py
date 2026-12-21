@@ -172,7 +172,7 @@ def affected_inputs(specs, changed):
         previous = len(affected)
         for spec in specs:
             source = 'PZSurvivorToolkit/42/' + spec.path if spec.mod == 'PZSurvivorToolkit' else spec.path
-            if source in paths or spec.consumer in original:
+            if source in paths or spec.consumer in original or original.intersection(spec.delegates):
                 affected.add(spec)
                 paths.add(spec.consumer)
         if len(affected) == previous:

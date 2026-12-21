@@ -71,6 +71,17 @@ class NativeMilkOrderTests(unittest.TestCase):
             with self.subTest(override=override), self.assertRaises(AssertionError):
                 animal._reading(changed, True, True)
 
+    def test_sp_milking_reader_follows_the_native_stop_return(self):
+        row = self.reading()
+        body, reader = row['commands']['body'], row['commands']['tail']
+        del body['performEnteredAt']
+        body['finishes'] = [dict(phase='stop', at=12)]
+        reader['finishes'].append(dict(phase='complete'))
+        with self.assertRaises(AssertionError):
+            animal._reading(row, False, True)
+        reader['beginAt'] = 13
+        animal._reading(row, False, True)
+
     def test_settled_receipt_does_not_replace_raw_milk_or_native_order(self):
         row = self.reading()
         change = dict(case='milk-yield', sequence=1)

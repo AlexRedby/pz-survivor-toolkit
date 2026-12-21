@@ -74,7 +74,7 @@ function C.verifyTerminal(s,body)
     local expected=s.bucket
     if s.reserve then
         if isClient() or case=='milk-all-stress'then expected=nil
-        elseif case~='milk-all-full'then expected=s.reserve end
+        elseif case~='milk-all-full' and case~='milk-all-masked'then expected=s.reserve end
     end
     assert(body.animal==s.animal and body.bucket==expected and body.all==(s.reserve~=nil),
         'milk body changed cow, selection or vessel')

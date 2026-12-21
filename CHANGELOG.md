@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.210
+
+- With the queue editor on in single-player, the next independent command continues after milking runs out of milk or fills the available containers. A real yield is required. Manual stops and startled cows still interrupt the queue.
+
 ### 0.2.209
 
 - Stopped the queue's source cache from keeping Neat Crafting panels and finished tool returns in memory after a transfer.

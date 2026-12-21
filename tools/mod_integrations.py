@@ -350,6 +350,8 @@ class ReviewedInput(NamedTuple):
     callbacks: tuple[CallbackLine, ...] = ()
     guard: str = ''
     guard_count: int = 1
+    # Delegates can depend on a proof kept by a separate installer.
+    delegates: tuple[str, ...] = ()
 
 
 def _toolkit_module(name):
@@ -388,7 +390,17 @@ _CLOTHING_TESTS = ('test_action_queue_lifecycle.lua', 'test_action_queue_wring.l
 _EQUIP_TESTS = ('test_action_queue_equip.lua', 'test_action_queue_hands.lua')
 _SPATIAL_TESTS = ('test_action_queue_spatial_edit_policy.lua', 'test_action_queue_spatial_execution.lua')
 _WRING_TESTS = ('test_action_queue_wring.lua', 'test_action_queue_restoration_composition.lua')
+_ANIMAL_STOPS = _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueueAnimalStops.lua'
+_MILKING = _TOOLKIT_LUA + 'client/PZSurvivorToolkit/ActionQueueMilking.lua'
 REVIEWED_INPUTS = (
+    *(ReviewedInput('animal-stops', 'game', path, _ANIMAL_STOPS,
+                    r"(?<![\w.:])Proof\.matches\(\s*['\"]" + re.escape(path) + r"['\"]\s*,\s*(\d+)\s*,\s*nil\s*,\s*true\s*\)",
+                    ('test_action_queue_animal_stops.lua',), delegates=delegates)
+      for path, delegates in (
+        ('media/lua/shared/TimedActions/ISBaseTimedAction.lua', (_MILKING,)),
+        ('media/lua/shared/TimedActions/Animals/ISPetAnimal.lua', ()),
+        ('media/lua/shared/TimedActions/Animals/ISMilkAnimal.lua', (_MILKING,)),
+    )),
     _toolkit_input('grooming', 'ActionQueueOperations', 'ActionQueueRazorProducer', _GROOMING_TESTS,
                    matcher='matches', callbacks=(
                       CallbackLine('run', r'firstLine\(run\)\s*~=\s*(\d+)',

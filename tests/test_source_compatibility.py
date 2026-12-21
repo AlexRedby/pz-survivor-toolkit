@@ -16,7 +16,8 @@ from tools import check_source_compatibility as compatibility
 from tools.mod_integrations import REVIEWED_INPUTS
 
 PROJECT = Path(__file__).resolve().parents[1]
-OPERATIONS = REVIEWED_INPUTS[0]
+OPERATIONS = next(spec for spec in REVIEWED_INPUTS
+                  if spec.feature == 'grooming' and spec.path.endswith('/ActionQueueOperations.lua'))
 CART_REPAIR = next(spec for spec in REVIEWED_INPUTS if spec.feature == 'cart-repair')
 PROOF = PROJECT / 'PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua'
 
@@ -182,7 +183,7 @@ class SourceCompatibility(unittest.TestCase):
             self.assertEqual('invalid-approval', compatibility.check_input(OPERATIONS, self.root)['status'])
 
     def test_changed_production_algorithm_cannot_match_an_old_table_pin(self):
-        spec = next(item for item in REVIEWED_INPUTS if item.mod == 'game')
+        spec = next(item for item in REVIEWED_INPUTS if item.mod == 'game' and item.feature == 'grooming')
         self.consumer.write_text(self.consumer.read_text().replace('matches(entry[1],entry[2],nil,true)',
                                                                   'matches(entry[1],entry[2],nil,false)'))
         row = compatibility.check_input(spec, self.root)
@@ -235,6 +236,28 @@ class SourceCompatibility(unittest.TestCase):
         code, report = self.cli('--feature', 'cart-repair', '--list')
         self.assertEqual(0, code)
         self.assertIn('tests.test_source_compatibility.CartRepairHook', report['commands'][0])
+
+    def test_milking_checks_its_own_and_shared_installed_sources(self):
+        specs = [spec for spec in REVIEWED_INPUTS if spec.feature == 'animal-stops']
+        installer = specs[0].consumer
+        self.write(installer, (PROJECT / installer).read_text())
+        for spec in specs:
+            text = spec.path + '\n'
+            self.write('game/' + spec.path, text)
+            self.approve(spec, text)
+        game = str(self.root / 'game')
+        code, report = self.cli('--changed', installer, '--game', game)
+        self.assertEqual(0, code, report)
+        self.assertEqual({'ISBaseTimedAction.lua', 'ISPetAnimal.lua', 'ISMilkAnimal.lua'},
+                         {Path(row['input']).name for row in report['inputs']})
+        self.assertIn('--test test_action_queue_animal_stops', report['commands'][0])
+        milk = next(spec for spec in specs if spec.path.endswith('/ISMilkAnimal.lua'))
+        self.write('game/' + milk.path, 'changed')
+        observer = str(Path(installer).with_name('ActionQueueMilking.lua'))
+        code, report = self.cli('--changed', observer, '--game', game)
+        self.assertNotEqual(0, code)
+        self.assertEqual({'ISBaseTimedAction.lua': 'matched', 'ISMilkAnimal.lua': 'changed'},
+                         {Path(row['input']).name: row['status'] for row in report['inputs']})
 
     def test_changed_lifecycle_identifies_the_clothing_policy_dependency_chain(self):
         chain = [spec for spec in REVIEWED_INPUTS if spec.feature == 'clothing-restoration']

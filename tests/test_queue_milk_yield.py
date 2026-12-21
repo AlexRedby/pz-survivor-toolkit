@@ -69,6 +69,14 @@ class PhysicalMilkEvidenceTests(unittest.TestCase):
             with self.subTest(volumes=volumes, locations=locations), self.assertRaises(ValueError):
                 check(*evidence('milk-stress', volumes, locations))
 
+    def test_native_full_type_can_mask_an_empty_jar(self):
+        inputs = evidence('milk-all-masked', FULL, reserve_volumes=[0, 0])
+        ids = inputs[0]
+        with self.assertRaises(ValueError):
+            check(*inputs)
+        ids['reserve']['type'] = 'Base.EmptyJar'
+        self.assertAlmostEqual(check(*inputs), .05)
+
     def test_preselection_fill_cannot_count_as_yield_or_hide_a_lost_portion(self):
         ids, offer, _, _ = evidence('milk-no-room', FULL[:1])
         ids['baseline'] = copy.deepcopy(offer)

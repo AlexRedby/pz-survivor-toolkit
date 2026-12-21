@@ -11,6 +11,7 @@ local function setup(client,options)
  options=options or{}
  local f=assert(loadfile(ProjectRoot..'/tests/support/action_queue_native.lua'))()
  f.native('shared/TimedActions/Animals/ISPetAnimal.lua')
+ if options.milk then f.native('shared/TimedActions/Animals/ISMilkAnimal.lua')end
  local nativePet={};for key,value in pairs(ISPetAnimal)do if type(value)=='function'then nativePet[key]=value end end
  local nativeBaseNew=ISBaseTimedAction.new
  local now,enabled,receive=1000,true,nil
@@ -90,7 +91,7 @@ local function setup(client,options)
  animal.petAnimal=function(_,actor)assert(actor==player);effects=effects+1 end
  local fixtureRequire=require
  require=function(name)
-  if name=='PZSurvivorToolkit/ActionQueueAnimalStops'then
+  if name=='PZSurvivorToolkit/ActionQueueAnimalStops'or name=='PZSurvivorToolkit/ActionQueueMilking'then
    local path=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'
    if not options.omitModule and exists(path)then return assert(loadfile(path))()end
   end
@@ -106,12 +107,12 @@ local function setup(client,options)
  local ack=PZSurvivorToolkit.ActionQueueAcknowledgements
  assert(lifecycle.registerObserver('fixture.pet-stop',{begin=function(_,step)if step=='stop'then stopCalls=stopCalls+1 end end,
   finish=function(_,step,succeeded)if step=='stop'and succeeded then stopFinishes=stopFinishes+1 end end}))
- local body=ISPetAnimal:new(player,animal)
+ local body=options.milk and options.milk(f,player,animal) or ISPetAnimal:new(player,animal)
  body.toolkitQueueOperation={}
  local tail=f.action(ISReadABook,{item=f.item('Base.BookFirstAid1'),maxTime=100,ignoreHandsWounds=true})
  local queue=f.queue(body,tail)
  body:begin();body:start()
- assert(body.maxTime==400 and body.useProgressBar==false,'native pet duration/constructor flags changed')
+ if not options.milk then assert(body.maxTime==400 and body.useProgressBar==false,'native pet duration/constructor flags changed')end
  if client then body.toolkitNativeTransaction=7;body.toolkitNativeKind='ISPetAnimal'end
  local function receipt(state,overrides)
   assert(client and receive,'real ACK receiver unavailable')
@@ -325,4 +326,5 @@ for _,mode in ipairs({'no-started','no-terminal','foreign-terminal','reset'})do
  assert(#s.queue.queue==0 and select(4,s.counts())==0,'expired native outcome invented success')
 end
 print('PASS stale episode/settings/queue/input/duplicate-stop revocation and bounded missing/foreign ACK failures')
+assert(loadfile(ProjectRoot..'/tests/support/action_queue_milking.lua'))()(setup)
 if TestCoverage then TestCoverage('source-contract','passed')end

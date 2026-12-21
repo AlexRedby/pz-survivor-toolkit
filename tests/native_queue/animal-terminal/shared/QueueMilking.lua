@@ -104,11 +104,17 @@ function M.seed(s)
     if all then
         -- Different amounts keep both menu entries. Stock fallback after the
         -- first fills searches its full type, even in All mode.
-        s.reserve,ids.reserve=vessel(p,'Base.WaterBottle',breed,case=='milk-all-full' and .075 or nil)
+        local kind=case=='milk-all-masked' and 'Base.EmptyJar' or 'Base.WaterBottle'
+        s.reserve,ids.reserve=vessel(p,kind,breed,case=='milk-all-full' and .075 or nil)
         assert(p:getInventory():getFirstAvailableFluidContainer(breed)==s.bucket,'foreign first milk candidate')
     end
     a:getData():setAge(1000)
     a:getData():setMaxMilkActual(3)
+    -- A game-hour boundary can otherwise add or drain milk between samples.
+    -- Only this fixture cow's background rate changes. Native doses still debit its stock.
+    local rate=assert(a:getUsedGene('milkInc'),'missing milk rate allele')
+    rate:setCurrentValue(0)
+    assert(a:getData():getMilkInc()==0,'background milk rate not isolated')
     local amounts={['milk-stop']=2.05,['milk-all-stop']=2.05,['milk-all-switch']=.3,['milk-all-full']=.35}
     a:getData():setMilkQuantity(amounts[case]or .25)
     a:changeStress(-100)
@@ -202,7 +208,9 @@ function M.effect(s,value)
         local reserve=actual.reserve
         if not reserve or reserve.bucket~=initial.reserve.bucket or not reserve.root or reserve.world then return false end
         gain=gain+reserve.amount-initial.reserve.amount
-        if reserve.amount<=initial.reserve.amount or reserve.fluid~=s.ids.reserve.fluid then return false end
+        if s.ids.case=='milk-all-masked' then
+            if not actual.full or actual.milk<.1 or not same(initial.reserve,reserve)then return false end
+        elseif reserve.amount<=initial.reserve.amount or reserve.fluid~=s.ids.reserve.fluid then return false end
     end
     return actual.root==(s.ids.case~='milk-all-missing') and not actual.world and gain>0 and actual.fluid==s.ids.vessel.fluid
         and math.abs(initial.milk-actual.milk-gain)<.00001
