@@ -9,6 +9,11 @@ final class IsolatedPatchLoader extends ClassLoader {
     private static final String PACKAGE = IsolatedPatchLoader.class.getPackageName() + ".";
     private final String incompatible;
     private final boolean missing;
+    private String lastResource;
+
+    String lastResource() {
+        return lastResource;
+    }
 
     IsolatedPatchLoader(String incompatible, boolean missing) {
         super(IsolatedPatchLoader.class.getClassLoader());
@@ -42,6 +47,7 @@ final class IsolatedPatchLoader extends ClassLoader {
 
     @Override
     public InputStream getResourceAsStream(String resource) {
+        if (resource.endsWith(".class")) lastResource = resource;
         if (!resource.equals(incompatible)) return super.getResourceAsStream(resource);
         if (missing) return null;
         try (InputStream stream = getParent().getResourceAsStream(resource)) {

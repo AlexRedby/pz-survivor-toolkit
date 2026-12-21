@@ -2,7 +2,7 @@
 
 ## Java Patches compatibility on Build 42.23
 
-- [ ] Add a quick game-only check for the class guards used by item and recipe integrations. Report affected features together, verify missing and changed resources against the original guards, and keep the separate Workshop checks.
+- [ ] Give the constructor-free packet test connections one native rate-limit initialization path. Keep real validation and check client sends, server responses and radio state.
 
 ## Build 42.23 compatibility
 
