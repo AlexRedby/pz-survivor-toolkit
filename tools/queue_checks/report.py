@@ -796,6 +796,11 @@ def summary(report):
         if dip:
             lines.append(f"Deepest speed drop after acceleration at {dip['from_tiles']:.1f}-{dip['through_tiles']:.1f} "
                          f"tiles, {dip['entry_kmh']:.1f} to {dip['min_kmh']:.1f} km/h")
+            authority = dip.get('first_local_collide')
+            if authority:
+                lines.append(f"LocalCollide observed during the drop for vehicle {authority['vehicle']} "
+                             f"at ({authority['x']:.1f}, {authority['y']:.1f}). "
+                             "Collision authority alone does not identify a contact pair.")
             flags = dip['signal_ticks']
             if flags is not None:
                 observed = ', '.join(f'{key}={value}' for key, value in flags.items())

@@ -115,7 +115,7 @@ def _signal_ticks(flags):
             for bit, name in enumerate(SIGNALS)}
 
 
-def _slowdown(ticks, flags):
+def _slowdown(ticks, flags, trace, vehicle, driver):
     """From the last fast reading to the deepest dip. Ignore initial acceleration."""
     fast = deepest = None
     for i, (_, _, speed, _) in enumerate(ticks):
@@ -126,11 +126,16 @@ def _slowdown(ticks, flags):
     if deepest is None:
         return None
     start, low = deepest
-    a, begin, entry, _ = ticks[start]
-    b, end, minimum, _ = ticks[low]
-    return dict(from_tiles=begin, through_tiles=end, start_ns=a, end_ns=b,
-                entry_kmh=entry, min_kmh=minimum, intervals=low - start,
-                signal_ticks=_signal_ticks(flags[start + 1:low + 1]) if flags else None)
+    a, begin, entry, from_ms = ticks[start]
+    b, end, minimum, to_ms = ticks[low]
+    dip = dict(from_tiles=begin, through_tiles=end, start_ns=a, end_ns=b,
+               entry_kmh=entry, min_kmh=minimum, intervals=low - start,
+               signal_ticks=_signal_ticks(flags[start + 1:low + 1]) if flags else None)
+    # A previous vehicle may have affected route eligibility long before this dip.
+    # Trace timestamps use the client wall clock, not the monotonic tick clock.
+    if from_ms < to_ms and all(ticks[i - 1][3] <= ticks[i][3] for i in range(1, len(ticks))):
+        dip['first_local_collide'] = _first_contact(trace, vehicle, driver, from_ms, to_ms)
+    return dip
 
 
 def sector_exclusions(sector):
@@ -234,7 +239,8 @@ def windows(rows, trace, vehicle, driver, origin_y, *, started_ms=None):
     primary = next((w for w in result if w['through_tiles'] == PRIMARY_END), None)
     return dict(primary_end_tiles=PRIMARY_END, primary_available=bool(primary and primary['eligible_fast']),
                 first_local_collide=contact, missed_checkpoint=missed, windows=result, sectors=sectors,
-                sustained_kmh=FAST_KMH, comparison_tiles=[START, LAST], slowdown=_slowdown(ticks, flags),
+                sustained_kmh=FAST_KMH, comparison_tiles=[START, LAST],
+                slowdown=_slowdown(ticks, flags, trace, vehicle, driver),
                 # Only intervals with both endpoints in the driving phase. The first
                 # tick may still contain the parked controller's braking decision.
                 drive_intervals=len(ticks) - 1, signal_ticks=_signal_ticks(flags[1:]) if flags else None)
