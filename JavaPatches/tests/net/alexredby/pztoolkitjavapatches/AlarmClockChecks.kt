@@ -102,6 +102,29 @@ object AlarmClockChecks {
         update.invoke(packet, alarm)
     }
 
+    private fun checkClassGuards() {
+        // Load the same guard afresh for each fixture before weaving the game classes.
+        val resources = listOf(
+            "zombie/inventory/types/AlarmClock.class",
+            "zombie/inventory/types/AlarmClockClothing.class",
+            "zombie/network/packets/SyncPlayerAlarmClockPacket.class",
+            "zombie/network/packets/SyncWorldAlarmClockPacket.class",
+        )
+        for (resource in resources) {
+            for (missing in booleanArrayOf(false, true)) {
+                val patch = IsolatedPatchLoader(resource, missing).patch("AlarmClockReliability")
+                require(!patch.getField("SUPPORTED").getBoolean(null), "incompatible $resource accepted")
+                val before = patch.getMethod("before", IAlarmClock::class.java)
+                val alarm = make(AlarmClockClothing::class.java, 8, 10)
+                at(alarm, 0, 8, 9)
+                before.invoke(null, alarm)
+                at(alarm, 0, 8, 20)
+                before.invoke(null, alarm)
+                require(!ringing(alarm), "unsupported $resource changed the native skipped alarm")
+            }
+        }
+    }
+
     private fun cases(type: Class<*>) {
         var alarm = make(type, 8, 10)
         at(alarm, 0, 8, 9)
@@ -300,6 +323,7 @@ object AlarmClockChecks {
         at(nativeAlarm, 0, 8, 9)
         at(nativeAlarm, 0, 8, 20)
         require(!ringing(nativeAlarm), "unpatched positive control must reproduce skipped alarm")
+        checkClassGuards()
         PatchEngine.applyPatches(
             "net.alexredby.pztoolkitjavapatches",
             AlarmClockChecks::class.java.classLoader,

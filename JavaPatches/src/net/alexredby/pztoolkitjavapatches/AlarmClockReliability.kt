@@ -23,11 +23,11 @@ object AlarmClockReliability {
     val SUPPORTED =
         BytecodeSupport.supports(
             "zombie/inventory/types/AlarmClock.class",
-            "d04793dd5f25628a8600924a9c0f98c61d363a0f08b1d4121c661944a81fc57c",
+            "15b9c86e089ab433e24a3fee03172c6511cdfb9a91b254f1333be1832905ab9e",
         ) &&
             BytecodeSupport.supports(
                 "zombie/inventory/types/AlarmClockClothing.class",
-                "479d35a6c8f70514ea9bacba50b4b6d705fdcd7f09b903417044e9e1b3e1ac79",
+                "d8545341dc3534b1017d4efd77f735469abc468c6f87ccc7bd3c3b637c243334",
             ) &&
             BytecodeSupport.supports(
                 "zombie/network/packets/SyncPlayerAlarmClockPacket.class",

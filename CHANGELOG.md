@@ -2625,6 +2625,10 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
+### 0.2.55
+
+- Restored alarms for clocks and wristwatches when accelerated time skips their scheduled minute on Build 42.23. Repeated settings packets no longer restart or silence a ringing alarm.
+
 ### 0.2.54
 
 - Removed an unused Host packet listener for interrupted pickups. Stopping unfinished crafting still leaves collected tools where they are.

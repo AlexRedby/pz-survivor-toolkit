@@ -2,7 +2,7 @@
 
 ## Java Patches compatibility on Build 42.23
 
-- [ ] Check the alarm clock and worn alarm update and sync paths on Build 42.23. Verify native stop, repeated updates and unsupported fallback, then compare versions and changelog with main.
+- [ ] Add a quick game-only check for the class guards used by item and recipe integrations. Report affected features together, verify missing and changed resources against the original guards, and keep the separate Workshop checks.
 
 ## Build 42.23 compatibility
 
