@@ -64,6 +64,15 @@ local function returnEdit(borrowing)
         facts={item=borrowing.item,location=borrowing.source},requires={{field='location',equal=borrowing.source}},
         effects={{field='location',set=borrowing.destination}}}}}
 end
+-- A location effect is qualified against one pending native return. Only
+-- removal of that exact row can transfer its work to a synthetic return.
+-- An unqualified debt may have no executor and still needs reporting.
+local function replacesRemovedReturn(loan,seen,retained,last)
+    local action=loan.returnAction
+    if action==nil then return loan.effect==nil end
+    local at=seen[action]
+    return at and at>1 and at<=last and not retained[action]
+end
 local function project(entries,change,prepared)
     local count=array(entries)
     if not count or count==0 or not plain(change)or not plain(change.checkpoint)
@@ -168,7 +177,8 @@ local function project(entries,change,prepared)
                     and (borrowing.state=='completed'or borrowing.state=='waived')then
                     -- Irreversible private disposition, never enqueue hints.
                 elseif ledger.fresh and borrowing.disposition=='synthesize-return'and not providerUnknown then
-                    if borrowing.state~='active'or borrowing.ambiguous~=false or borrowing.returning~=false
+                    if not replacesRemovedReturn(borrowing,seen,retained,change.last)
+                        or borrowing.state~='active'or borrowing.ambiguous~=false or borrowing.returning~=false
                         or borrowing.plannedReturn~=nil or type(borrowing.id)~='number'or borrowing.id%1~=0 or loanIds[borrowing.id]
                         or type(borrowing.fullType)~='string'or borrowing.fullType==''
                         or not identity(borrowing.item)or not identity(borrowing.source)or not identity(borrowing.destination)

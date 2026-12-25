@@ -51,6 +51,10 @@ for flag,name in pairs(cases)do
     if _G[flag]then
         assert(NativeActionRoot,"ownership behavior vectors require native sources")
         assert(loadfile(ProjectRoot.."/tests/"..name))()
+        if flag=="OwnershipProjectionCases"then
+            assert(loadfile(ProjectRoot.."/tests/test_action_queue_deferred_model.lua"))()
+            assert(loadfile(ProjectRoot.."/tests/test_action_queue_edit_transition.lua"))()
+        end
         print("Kahlua ownership vectors passed: "..flag)
         return
     end

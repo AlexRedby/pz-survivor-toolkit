@@ -154,7 +154,9 @@ local function matches(predicate, facts)
     if predicate.notEqual ~= nil then return not rawequal(value, predicate.notEqual), "edit_required_state" end
     if predicate.sameAs ~= nil then return rawequal(value, facts[predicate.sameAs]), "edit_required_state" end
     if predicate.oneOf ~= nil then
-        for _, candidate in ipairs(predicate.oneOf) do if rawequal(value, candidate) then return true end end
+        -- Kahlua's ipairs stops at false, a valid candidate in a dense list.
+        local candidates = predicate.oneOf
+        for i = 1, #candidates do if rawequal(value, candidates[i]) then return true end end
         return false, "edit_required_state"
     end
     if not finite(value) then return nil, "edit_unknown" end

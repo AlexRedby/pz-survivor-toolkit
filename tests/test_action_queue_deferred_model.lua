@@ -27,17 +27,17 @@ local function capture(root)
         if type(value) ~= 'table' or records[value] then return end
         local record = {meta = getmetatable(value), values = {}, count = 0}
         records[value] = record
-        for key, child in next, value do
+        for key, child in pairs(value) do
             record.values[key], record.count = child, record.count + 1
             visit(key); visit(child)
         end
     end
     visit(root)
     return function()
-        for value, record in next, records do
+        for value, record in pairs(records) do
             assert(rawequal(getmetatable(value), record.meta), 'input metatable changed')
             local count = 0
-            for key, child in next, value do
+            for key, child in pairs(value) do
                 assert(rawequal(record.values[key], child), 'input field or identity changed')
                 count = count + 1
             end
@@ -185,7 +185,9 @@ for _, mutate in ipairs(malformed) do
     evaluate({e}, 'unhandled')
     evaluate({boundary(), e}, 'unhandled')
 end
-for _, value in ipairs({false, true, 0, 1, 'actor', native}) do
+local invalidIdentities = {false, true, 0, 1, 'actor', native}
+for i = 1, #invalidIdentities do
+    local value = invalidIdentities[i]
     for _, field in ipairs({'actor', 'targetSquare'}) do
         local e = boundary(); e.deferred[field] = value
         evaluate({e}, 'unhandled', 'edit_unknown')

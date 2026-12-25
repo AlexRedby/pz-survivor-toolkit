@@ -128,10 +128,20 @@ do
     assert(rows[3].edit==returnEdit and loan.edit==returnEdit,'caller descriptors must remain unchanged')
     -- Only a final native/source-qualified marker compiles the location effect;
     -- arbitrary caller edits above remain ignored. Capacity is still external.
-    loan.effect='native-leaf-location'
+    loan.effect,loan.returnAction='native-leaf-location',prototype
     local exact=project(rows,'cancel-operation',1,3,checkpoint,fresh)
     local exactFuture=sequence(exact)
     assert(exact.projection.status=='allowed'and exact.allowed==nil and exact.projection.externalCapacity)
+    -- A replacement requires removal of its original executor. Neither an
+    -- earned cleanup nor an unchanged suffix may also retain that return.
+    for _,executor in ipairs({cleanup,later,current,{}})do
+        loan.returnAction=executor
+        local conflict=project(rows,'cancel-operation',1,3,checkpoint,fresh)
+        assert(conflict.projection.status=='unhandled' and conflict.projection.reason=='edit_obligation_unknown',
+            'a synthetic return needs the exact removed executor')
+        for _,node in ipairs(conflict.nodes)do assert(not node.synthetic)end
+    end
+    loan.returnAction=prototype
     local declaration=exactFuture[2].edit
     assert(declaration.version==1 and declaration.complete and declaration.capacity=='external')
     local resource=declaration.resources[1]

@@ -53,6 +53,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.222
+
+- Queue moves and cancellations now check all allowed resource states, including entries after a false value. Invalid edit declarations no longer cause an error or bypass dependency checks.
+- The internal cancellation check no longer counts a replacement item return when the original return is still queued.
+
 ### 0.2.221
 
 - If the next vehicle part now requires a different work area, the previous job no longer keeps a borrowed tool in hand for the outdated approach.

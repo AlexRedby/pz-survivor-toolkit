@@ -89,10 +89,24 @@ function Definitions.behavior(action)
     return found, foundId
 end
 
+local function inspectContract(inspector, action, context)
+    local contract = inspector(action, context)
+    if type(contract) ~= "table" then return nil end
+    -- Absence opts into legacy checks. A malformed declaration must not reach
+    -- consumers that read its fields or fall back to a smaller footprint.
+    local edit = contract.edit
+    if edit ~= nil and (type(edit) ~= "table" or getmetatable(edit) ~= nil
+        or edit.version ~= 1 or edit.complete ~= true
+        or (edit.capacity ~= "unchanged" and edit.capacity ~= "external")
+        or type(edit.resources) ~= "table" or getmetatable(edit.resources) ~= nil) then return nil end
+    return contract
+end
+
 function Definitions.inspect(action,context)
     local behavior, id = Definitions.behavior(action)
     if not behavior then return nil end
-    local ok, contract = pcall(behavior.inspect, action, context)
+    -- Legacy resource properties can be computed by the inspector's metatable.
+    local ok, contract = pcall(inspectContract, behavior.inspect, action, context)
     if not ok then return nil end
     return contract, id, behavior
 end

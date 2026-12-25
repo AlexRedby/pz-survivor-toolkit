@@ -36,6 +36,7 @@ local function stateContract(action)
             effects=action.value~=nil and {{field='on',set=action.value}} or {},
         }}}}
     if action.unknown then result.edit=nil end
+    if action.declaration~=nil then result.edit=action.declaration end
     return result
 end
 definitions.registerBehavior('fixture.state', {types={'FixtureStateAction'},
@@ -106,6 +107,31 @@ inspectionHook=nil;queue.toolkitOperationGeneration=nil
 -- Queue commands re-evaluate before applying, rather than trusting an earlier UI decision.
 f.project('ActionQueueLabels')
 local Queue=f.project('ActionQueue')
+-- A missing declaration can still use the legacy rules. An invalid one
+-- must never turn into permission just because no legacy target was named.
+do
+    local selected,other=command(false),command(true)
+    selected.declaredOnly,other.declaredOnly=true,true
+    local q=f.queue(head,other,selected)
+    selected.unknown=true
+    assert(policy.evaluateMove(q,selected,other).allowed and policy.evaluateCancel(q,selected,true).allowed)
+    selected.unknown=nil
+    local token=selected.toolkitQueueOperation
+    local invalid={false,true,'bad',{version=1,complete=true,capacity='invented',resources={}},
+        {version=1,complete=false,capacity='unchanged',resources={}},
+        {version=1,complete=true,capacity='external',resources=true},
+        setmetatable({}, {__index=function()error('must not inspect inherited declarations')end})}
+    for i=1,#invalid do
+        selected.declaration=invalid[i]
+        local move=policy.evaluateMove(q,selected,other)
+        local cancel=policy.evaluateCancel(q,selected,true)
+        assert(not move.allowed and not cancel.allowed and move.reason=='edit_unknown' and cancel.reason=='edit_unknown',
+            'malformed edit declaration accepted or misdiagnosed at '..i)
+        assert(not Queue.move(q,selected,other) and not Queue.cancelOperation(q,selected))
+        assert(#q.queue==3 and q.queue[1]==head and q.queue[2]==other and q.queue[3]==selected
+            and selected.toolkitQueueOperation==token and not token.toolkitCancelled and effects==0)
+    end
+end
 queue=f.queue(head,on,off)
 assert(Queue.move(queue,off,on))
 assert(queue.queue[2]==off and queue.queue[3]==on and effects==0)

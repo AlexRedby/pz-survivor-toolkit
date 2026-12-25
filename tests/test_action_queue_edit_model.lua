@@ -18,7 +18,7 @@ local function status(entries, expected, reason, blocker, key, field)
     end
     if reason then assert(decision.reason == reason, 'reason: ' .. tostring(decision.reason) .. ' expected ' .. reason) end
     if blocker then assert(rawequal(decision.blocker, blocker)) end
-    if key then assert(rawequal(decision.resource, key)) end
+    if key ~= nil then assert(rawequal(decision.resource, key)) end
     if field then assert(decision.field == field) end
     return decision
 end
@@ -74,6 +74,19 @@ local opaque, another = setmetatable({}, opaqueMeta), setmetatable({}, opaqueMet
 status({entry(first, {resource('identity', opaque, {value = opaque}, {{field = 'value', equal = opaque}})})}, 'allowed')
 status({entry(first, {resource('identity', opaque, {value = opaque}, {{field = 'value', equal = another}})})},
     'denied', 'edit_required_state')
+-- Opaque keys remain distinct even if a metatable claims equality. A
+-- removed row still contributes its observation of the same stable item ID.
+do
+    local left = entry(first, {resource('slot', opaque, {free = true}, nil, {{field = 'free', set = false}})})
+    local right = entry(second, {resource('slot', another, {free = true}, {{field = 'free', equal = true}})})
+    status({left, right}, 'allowed')
+    local selected = entry(first, {resource('item', 7, {item = opaque})})
+    local removed = entry(second, {resource('item', 7, {item = another})})
+    removed.snapshotOnly = true
+    status({selected, removed}, 'unhandled', 'edit_unknown', second, 7, 'item')
+    status({entry(first, {resource('slot', false, {free = false}, {{field = 'free', equal = true}})})},
+        'denied', 'edit_required_state', first, false, 'free')
+end
 assert(hiddenCalls == 0)
 
 local malformed = {
@@ -240,6 +253,8 @@ status({numeric(.5, nil, {field = 'amount', above = .25, min = .5, max = .5})}, 
 status({numeric(.5, nil, {field = 'amount', above = .25, min = 0, max = .75})}, 'allowed')
 local access = entry({}, {resource('location', target, {location = opaque}, {{field = 'location', oneOf = {false, opaque, 'root'}}})})
 status({access}, 'allowed')
+access.edit.resources[1].facts.location = false
+status({access}, 'allowed')
 access.edit.resources[1].facts.location = another
 status({access}, 'denied', 'edit_required_state')
 assert(hiddenCalls == 0, 'membership never invokes opaque metamethods')
@@ -371,9 +386,11 @@ do
     status({consume(4,3,1),follow},'allowed')
     status({consume(4,3.1,1),follow},'denied','edit_resource_amount')
     status({consume(4,10,0)},'allowed')
-    for _,bad in ipairs({false,{}, {amount=-1,minimum=0},{amount=1,minimum=-1},
+    local invalidDebits = {false,{}, {amount=-1,minimum=0},{amount=1,minimum=-1},
         {amount=1/0,minimum=0},{amount=1,minimum=0/0},{amount=1,minimum=0,run=true},
-        setmetatable({amount=1,minimum=0},{})})do
+        setmetatable({amount=1,minimum=0},{})}
+    for i=1,#invalidDebits do
+        local bad=invalidDebits[i]
         local e=consume(4,1,1);e.edit.resources[1].effects[1].deplete=bad
         status({e},'unhandled','edit_unknown')
     end
@@ -576,8 +593,10 @@ do
         end
     end
     local kinds = {'leftA', 'leftB', 'rightA', 'rightB', 'resolve', 'match'}
-    for _, left in ipairs({false, opaque, another}) do
-        for _, right in ipairs({false, opaque, another}) do
+    local values = {false, opaque, another}
+    for l = 1, #values do
+        for r = 1, #values do
+            local left, right = values[l], values[r]
             local initial = {left = left, right = right}
             for ai, a in ipairs(kinds) do for bi, b in ipairs(kinds) do
                 local commands = {a, b, kinds[(ai + bi) % #kinds + 1]}
