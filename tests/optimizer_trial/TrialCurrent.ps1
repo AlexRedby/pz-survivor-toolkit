@@ -89,15 +89,18 @@ function Write-CurrentTrialArguments([string]$Cache, $Properties) {
 }
 
 function New-CurrentTrialPlan([string]$Game, [string]$Cache, [string]$TrialMode, $Config, $Candidate,
-    [ValidateSet('SinglePlayer','Multiplayer')][string]$SessionType, $Manifest, [string]$Package, $Probe = (Get-CurrentTrialProbe $Package)) {
+    [ValidateSet('SinglePlayer','Multiplayer')][string]$SessionType, $Manifest, [string]$Package, $Probe = (Get-CurrentTrialProbe $Package),
+    [switch]$CompareRevisions) {
     # Reuse native launcher/collector shape without ever selecting legacy overlays.
     $plan = New-TrialPlan $Game $Cache Control $Config $null -SessionType $SessionType
     $plan.Mode = $TrialMode
+    $useAgent = $TrialMode -eq 'Optimized' -and -not $CompareRevisions
+    if ($CompareRevisions -and $null -ne $Candidate) { throw 'Revision comparison requires the native renderer.' }
     $vm = @('-javaagent:' + $probe.Path) + @($Config.VmArgs)
     if (@($Config.VmArgs | Where-Object { $_ -match '^(?i)-Duser\.home=' }).Count) { throw 'Native user.home override conflicts with isolated current trial.' }
     $vm += @(('-Dpz.optimizerTrial.arm=' + $TrialMode), ('-Dpz.optimizerTrial.mode=' + $SessionType.ToLowerInvariant()),
         ('-Duser.home=' + (Join-Path $Cache 'RuntimeHome')))
-    if ($TrialMode -eq 'Optimized') {
+    if ($useAgent) {
         if (-not $Candidate) { throw 'Current optimized runtime was not verified.' }
         $plan.OptimizerArguments = Write-CurrentTrialArguments $Cache $Manifest.runtime.properties
         $vm += '@' + $plan.OptimizerArguments
@@ -107,23 +110,29 @@ function New-CurrentTrialPlan([string]$Game, [string]$Cache, [string]$TrialMode,
     $arguments = @($vm) + @('-cp', ($plan.Classpath -join ';'), $Config.MainClass, ('-cachedir=' + $Cache), '-novoip')
     $plan.VmArgs = $vm; $plan.Arguments = $arguments
     $plan.CommandLine = (($arguments | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' ')
-    $plan.OptimizerProfile = if ($TrialMode -eq 'Optimized') { $Manifest.runtime } else { $null }
+    $plan.OptimizerProfile = if ($useAgent) { $Manifest.runtime } else { $null }
     $plan | Add-Member -NotePropertyName CurrentRuntime -NotePropertyValue ([pscustomobject]@{
-        GameVersion = $Manifest.game_version; UpstreamRevision = $Manifest.upstream_revision;
-        Kind = $Manifest.runtime.kind; ProbeSha256 = $probe.Sha256; AgentSha256 = $Manifest.selected_files.PSObject.Properties[$Manifest.runtime.path].Value; Enabled = ($TrialMode -eq 'Optimized')
+        GameVersion = $Manifest.game_version; ProbeSha256 = $probe.Sha256; Enabled = $useAgent
+        Kind = if ($CompareRevisions) { 'RepositoryRevisions' } else { $Manifest.runtime.kind }
+        UpstreamRevision = if (-not $CompareRevisions) { $Manifest.upstream_revision }
+        AgentSha256 = if (-not $CompareRevisions) { $Manifest.selected_files.PSObject.Properties[$Manifest.runtime.path].Value }
     })
     return $plan
 }
 
 function Get-CurrentTrialReadiness([string]$Text, [string]$TrialMode, [string]$PackRevision,
     [int]$ExpectedCount, [string]$SessionType, [string]$ContextId, [switch]$Menu, [switch]$RequireRestored,
-    [bool]$PreviousFailure, $Manifest) {
+    [bool]$PreviousFailure, $Manifest, [switch]$CompareRevisions) {
     $missing = @()
     $packPattern = '(?m)^[^\r\n]*\[OptimizerTrial\] pack active revision=' + [regex]::Escape($PackRevision) + ' count=' + $ExpectedCount + '[ \t\r]*$'
     if (-not $PackRevision -or $Text -notmatch $packPattern) { $missing += 'current full modpack activation' }
     if (-not $Text.Contains('[PZToolkitJavaPatches] Experimental B42.23.0 patch:')) { $missing += 'current Toolkit Java patches activation' }
     $markers = @(('[OptimizerTrial] current bridge ready mode=' + $TrialMode), ('[OptimizerTrial] effective classes verified mode=' + $TrialMode))
-    if ($TrialMode -eq 'Optimized') { $markers += @($Manifest.runtime.ready_markers) }
+    if ($CompareRevisions) {
+        foreach ($marker in $Manifest.runtime.ready_markers) {
+            if ($Text.Contains($marker)) { $PreviousFailure = $true; $missing += 'unexpected external optimizer' }
+        }
+    } elseif ($TrialMode -eq 'Optimized') { $markers += @($Manifest.runtime.ready_markers) }
     foreach ($marker in $markers) {
         if ($Text -notmatch ('(?m)^[^\r\n]*' + [regex]::Escape($marker) + '[ \t\r]*$')) { $missing += $marker }
     }
@@ -168,6 +177,18 @@ function Copy-TrialWorld([string]$Source, [string]$Destination, [string]$Digest)
     [IO.Directory]::Move($stage, $Destination)
 }
 
+function Get-TrialStarterInputs($Plan) {
+    if ($Plan.Pack.PSObject.Properties['ComparisonSha256']) {
+        $manifest = $Plan.Pack.ComparisonSha256
+        $content = $Plan.Pack.SharedContentSha256
+        if ($manifest -cnotmatch '^[a-f0-9]{64}$' -or $content -cnotmatch '^[a-f0-9]{64}$') {
+            throw 'Invalid revision comparison identity.'
+        }
+        return @{format=2;manifest=$manifest;content=$content}
+    }
+    return @{format=1;manifest=$Plan.Pack.ManifestSha256;content=$Plan.Pack.ContentBefore.sha256}
+}
+
 function Save-TrialStarter([string]$Seed, [string]$World, $Plan) {
     if ($Plan.JavaExitCode -ne 0 -or $Plan.Activation -cne 'ControlVerified' -or
         $Plan.LogCapture.Status -cne 'Complete' -or $Plan.Pack.ContentAfter.status -cne 'Complete' -or
@@ -179,7 +200,9 @@ function Save-TrialStarter([string]$Seed, [string]$World, $Plan) {
     $stage = $Seed + '.partial-' + [Guid]::NewGuid().ToString('N')
     $digest = Get-TrialWorldHash $World
     Copy-TrialWorld $World (Join-Path $stage 'World') $digest
-    $identity = [ordered]@{format=1;sha256=$digest;game=$Plan.CurrentRuntime.GameVersion;manifest=$Plan.Pack.ManifestSha256;content=$Plan.Pack.ContentBefore.sha256}
+    $identity = Get-TrialStarterInputs $Plan
+    $identity.sha256 = $digest
+    $identity.game = $Plan.CurrentRuntime.GameVersion
     [IO.File]::WriteAllText((Join-Path $stage 'starter.json'), ($identity | ConvertTo-Json), $script:Utf8)
     [IO.Directory]::Move($stage, $Seed)
 }
@@ -189,8 +212,9 @@ function Get-TrialStarter([string]$Seed, $Plan) {
     Assert-NoReparsePoint $file
     if (-not (Test-Path -LiteralPath $Seed)) { return }
     $identity = [IO.File]::ReadAllText($file) | ConvertFrom-Json
-    if ($identity.format -ne 1 -or $identity.game -cne $Plan.CurrentRuntime.GameVersion -or
-        $identity.manifest -cne $Plan.Pack.ManifestSha256 -or $identity.content -cne $Plan.Pack.ContentBefore.sha256 -or
+    $expected = Get-TrialStarterInputs $Plan
+    if ($identity.format -ne $expected.format -or $identity.game -cne $Plan.CurrentRuntime.GameVersion -or
+        $identity.manifest -cne $expected.manifest -or $identity.content -cne $expected.content -or
         $identity.sha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-TrialWorldHash (Join-Path $Seed 'World')) -cne $identity.sha256) {
         throw 'Starter or modpack changed. Move aside Profiles/OptimizerTrial/Starter and prepare a new world.'
     }

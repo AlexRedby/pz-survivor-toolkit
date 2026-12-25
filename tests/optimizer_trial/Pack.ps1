@@ -88,17 +88,7 @@ function Get-TrialTreeFiles([string]$Root, [switch]$AsMap) {
     return [pscustomobject]$files
 }
 
-# Stable content identities contain no absolute paths or filesystem timestamps.
-# Hash outside the timed capture and repeat after exit to detect Steam updates.
-function Get-TrialContentDigest($Records) {
-    $stream = New-Object IO.MemoryStream
-    $writer = New-Object IO.BinaryWriter($stream, (New-Object Text.UTF8Encoding($false)))
-    try {
-        foreach ($record in $Records) { $writer.Write([string]$record) }
-        $writer.Flush(); $stream.Position = 0
-        return Get-TrialHash $stream
-    } finally { $writer.Dispose(); $stream.Dispose() }
-}
+. (Join-Path $PSScriptRoot 'TrialComparison.ps1')
 
 function Get-TrialFilesDigest($files) {
     [string[]]$names = @($files.Keys)
