@@ -53,13 +53,22 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
-### 0.2.221
+### 0.2.223
 
 - Skip hidden pause menu updates after loading a game. The existing menu reopens through Escape, a controller or the Toolkit settings shortcut.
 - Keep a ground-highlight scan cursor only for unfinished piles. Empty tiles and fully checked piles no longer allocate a cursor on every visit.
 - Skip tag, category and retention checks when splitting inventory rows that contain only one physical item. Preserve selection when a previously split stack shrinks.
 - Realistic Dashboard waits for wear textures to become ready before reading their dimensions. Inventory research indicators share the player index and recipe-list reference within each render while tracking recipe changes and expiry.
 - Build the headlight tooltip when the pointer is over the dashboard control. It picks up beam, dashboard and language changes on hover.
+
+### 0.2.222
+
+- Queue moves and cancellations now check all allowed resource states, including entries after a false value. Invalid edit declarations no longer cause an error or bypass dependency checks.
+- The internal cancellation check no longer counts a replacement item return when the original return is still queued.
+
+### 0.2.221
+
+- If the next vehicle part now requires a different work area, the previous job no longer keeps a borrowed tool in hand for the outdated approach.
 
 ### 0.2.220
 
