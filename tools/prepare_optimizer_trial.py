@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = 'PZDrivingOptimizerTrial'
 BRIDGE = 'PZDrivingOptimizerBridge'
 LAUNCHERS = ('Launch-Trial.ps1', 'Start-optimized.cmd', 'Start-control.cmd', 'Check-setup.cmd',
-             'candidate-manifest.json', 'README.txt', 'PERFORMANCE-PLAN.md', 'verification.txt', 'Pack.ps1',
+             'candidate-manifest.json', 'README.txt', 'PERFORMANCE-PLAN.md', 'verification.txt', 'Pack.ps1', 'TrialComparison.ps1',
              'TrialProcess.ps1', 'TrialProcess.cs', 'TrialStorage.ps1', 'TrialDiagnostics.ps1', 'TrialTelemetry.ps1', 'TrialReadiness.ps1', 'TrialWpr.ps1', 'TrialWprWorker.ps1', 'TrialWprTools.ps1', 'Test-WPR.ps1', 'Test-WPR.cmd', 'PZTrial.wprp', 'TrialDownload.ps1', 'TrialNvidia.ps1', 'TrialHotkey.ps1', 'TrialCapFrameX.ps1', 'Collect-TrialResults.ps1', 'Collect-results.cmd')
 
 
@@ -297,7 +297,55 @@ def include_pack(stage: Path, source: Path, revision: str, game: Path, jdk: Path
     return manifest
 
 
-def build_current_bridge(stage: Path, game: Path, jdk: Path, source: Path, manifest: dict) -> Path:
+def mod_fingerprint(directory: Path) -> str:
+    """Match Pack.ps1 ordinal paths and UTF-8 BinaryWriter.Write(string) framing."""
+    digest = hashlib.sha256()
+    files = {f.relative_to(directory).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
+             for f in directory.rglob('*') if f.is_file()}
+    if not files:
+        raise ValueError(f'No packaged files in {directory.name}')
+    for name in sorted(files, key=lambda x: x.encode('utf-16-be')):
+        for value in (name, files[name]):
+            raw = value.encode('utf-8')
+            size = len(raw)
+            while size >= 128:
+                digest.update(bytes([(size & 127) | 128]))
+                size >>= 7
+            digest.update(bytes([size]))
+            digest.update(raw)
+    return digest.hexdigest()
+
+
+def comparison_arm(folder: Path, pack: dict) -> dict:
+    own = (*pack['repository_mods'], 'PZDrivingBench', BRIDGE)
+    return {'revision': pack['source_revision'],
+            'manifest_sha256': hashlib.sha256((folder / 'pack-manifest.json').read_bytes()).hexdigest(),
+            'repository_versions': {k: v['version'] for k, v in pack['repository_mods'].items()},
+            'packaged': {name: mod_fingerprint(folder / 'mods' / name) for name in own}}
+
+
+def include_control(stage: Path, pack: dict, control_source: Path, game: Path, jdk: Path,
+                    kotlin_home: Path | None, root: Path) -> str:
+    """Snapshot the already resolved base. Never consult a moving branch a second time."""
+    baseline = pack['base_ref_revision']
+    control_revision = snapshot_pack(root, control_source, baseline)
+    control = stage / 'Control'
+    for folder in ('mods/PZDrivingBench', 'mods/' + BRIDGE, 'Server'):
+        shutil.copytree(stage / folder, control / folder)
+    # Both builds use the same observer. Its generated Lua selection reports each actual revision.
+    control_pack = include_pack(control, control_source, control_revision, game, jdk, kotlin_home,
+                                root, provenance=pack_provenance(root, control_revision, baseline))
+    if (control / 'SurvivorQoL-selected.ini').read_bytes() != (stage / 'SurvivorQoL-selected.ini').read_bytes():
+        raise ValueError('Different selected mods or settings in the two revisions')
+    comparison = {'format': 1, 'kind': 'RepositoryRevisions', 'mod_ids': pack['mod_ids'],
+                  'Control': comparison_arm(control, control_pack), 'Optimized': comparison_arm(stage, pack)}
+    path = stage / 'comparison.json'
+    path.write_text(json.dumps(comparison, indent=2) + '\n', encoding='utf-8')
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def build_current_bridge(stage: Path, game: Path, jdk: Path, source: Path, manifest: dict,
+                         *, compare_revisions: bool = False) -> Path:
     """Build the diagnostic mod and the read-only JVM observer from the same profile."""
     guards = manifest['native_guards']
     lifecycle = {'zombie/GitVersion.class', 'zombie/gameStates/IngameState.class',
@@ -330,7 +378,7 @@ def build_current_bridge(stage: Path, game: Path, jdk: Path, source: Path, manif
         with zipfile.ZipFile(stage / 'TrialProbe.jar', 'x', zipfile.ZIP_DEFLATED) as jar:
             jar.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\nPremain-Class: net.alexredby.trialprobe.TrialProbe\n\n')
             jar.write(classes / package / 'TrialProbe.class', package + 'TrialProbe.class')
-            for arm, hashes in [('Control', guards), ('Optimized', targets)]:
+            for arm, hashes in [('Control', guards), ('Optimized', guards if compare_revisions else targets)]:
                 jar.writestr(package + arm + '.properties', properties_resource(
                     {name.removesuffix('.class'): hashes[name] for name in targets}, hashes=True))
     return bridge
@@ -338,7 +386,10 @@ def build_current_bridge(stage: Path, game: Path, jdk: Path, source: Path, manif
 
 def prepare(output: Path, game: Path, jdk: Path, root: Path = ROOT,
             pack_ref: str = 'HEAD', kotlin_home: Path | None = None,
-            java_source: Path | None = None, base_ref: str = 'origin/main', *, current: bool = True) -> tuple[Path, Path]:
+            java_source: Path | None = None, base_ref: str = 'origin/main', *, current: bool = True,
+            compare_revisions: bool = False) -> tuple[Path, Path]:
+    if compare_revisions and (not current or java_source is not None):
+        raise ValueError('Revision comparison requires two committed current-build modpacks')
     root, output, game, jdk = (p.absolute() for p in (root, output, game, jdk))
     archive = output.with_suffix('.zip')
     if output.exists() or archive.exists():
@@ -355,18 +406,25 @@ def prepare(output: Path, game: Path, jdk: Path, root: Path = ROOT,
             del inputs[name]
         inputs.update({name: source / 'current' / name for name in ('README.txt', 'verification.txt', manifest_name)})
         inputs['TrialCurrent.ps1'] = source / 'TrialCurrent.ps1'
+    if compare_revisions:
+        inputs.update({name: source / 'comparison' / name for name in
+                       ('Start.cmd', 'Run-Comparison.ps1', 'README.txt', 'verification.txt')})
     for file in inputs.values():
         regular(file)
     for name in ('Launch.ps1', 'Record-JFR.ps1', 'Record-JFR.cmd'):
         regular(base / name)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.optimizer-trial-', dir=output.parent) as temp:
-        stage = Path(temp) / PACKAGE
+        stage = Path(temp) / ('PZDrive' if compare_revisions else PACKAGE)
         stage.mkdir()
         for name, file in inputs.items():
             shutil.copy2(file, stage / name)
         for name in ('Launch.ps1', 'Record-JFR.ps1', 'Record-JFR.cmd'):
             shutil.copy2(base / name, stage / name)
+        if compare_revisions:
+            # Even an archive created on macOS must be directly usable by cmd.exe.
+            for script in stage.glob('*.cmd'):
+                script.write_bytes(script.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
         from tools.prepare_driving_benchmark import _regular_tree, HOST_INI
         starter = base / 'mods/PZDrivingBench'
         _regular_tree(starter)
@@ -376,12 +434,16 @@ def prepare(output: Path, game: Path, jdk: Path, root: Path = ROOT,
         candidate = stage / manifest_name
         candidate_data = json.loads(candidate.read_text(encoding='utf-8'))
         if current:
-            bridge = build_current_bridge(stage, game, jdk, source / 'current', candidate_data)
+            bridge = build_current_bridge(stage, game, jdk, source / 'current', candidate_data,
+                                          compare_revisions=compare_revisions)
         else:
             bridge = build_bridge(stage / 'mods', game, jdk, root, candidate)
         pack_source = Path(temp) / 'candidate-source'
         revision = snapshot_pack(root, pack_source, pack_ref)
         provenance = pack_provenance(root, revision, base_ref)
+        if compare_revisions and (provenance['base_revision'] != provenance['base_ref_revision'] or
+                                  revision == provenance['base_ref_revision']):
+            raise ValueError('Compare two distinct revisions after rebasing the candidate onto the requested base')
         java_identity = snapshot_java_source(java_source, pack_source / 'JavaPatches') if java_source is not None else None
         pack = include_pack(stage, pack_source, revision, game, jdk, kotlin_home, root, java_identity, provenance)
         receipt = {'format': 1, 'scope': 'experimental one-PC sequential single-player comparison with shared multiplayer-compatible optimizations; explicit multiplayer mode; one world session per process',
@@ -403,13 +465,19 @@ def prepare(output: Path, game: Path, jdk: Path, root: Path = ROOT,
             'release_sha256': candidate_data.get('release_sha256'),
             'profile_id': candidate_data.get('profile_id') if current else candidate_data.get('profile', {}).get('id'),
             'profile_source_revision': candidate_data.get('upstream_revision' if current else 'toolkit_source_revision')}
+        if compare_revisions:
+            receipt['diagnostics_revision'] = '3.8'
+            receipt['comparison_sha256'] = include_control(stage, pack, Path(temp) / 'base-source',
+                                                            game, jdk, kotlin_home, root)
+            receipt['scope'] = 'Control = base, Optimized = candidate. Full selected mods and native VBO in both.'
+            receipt['optimizer_candidate'] = None
         if java_identity is not None:
             receipt['java_source'] = java_identity
         (stage / 'build-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
         packed = Path(temp) / archive.name
         with zipfile.ZipFile(packed, 'w', zipfile.ZIP_DEFLATED) as z:
             for p in sorted(stage.rglob('*')):
-                z.write(p, (Path(PACKAGE) / p.relative_to(stage)).as_posix())
+                z.write(p, (Path(stage.name) / p.relative_to(stage)).as_posix())
         stage.rename(output)
         try:
             packed.rename(archive)
@@ -423,15 +491,19 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--game', type=Path, required=True, help='Directory containing projectzomboid.jar and ZombieBuddy.jar')
     p.add_argument('--jdk', type=Path, required=True)
-    p.add_argument('--output', type=Path, default=ROOT / 'dist' / PACKAGE)
+    p.add_argument('--output', type=Path, help='Fresh output directory (also writes a sibling .zip)')
     p.add_argument('--pack-ref', default='HEAD', help='Exact local candidate commit/ref to snapshot once; uncommitted runtime changes are excluded')
     p.add_argument('--base-ref', default='origin/main', help='Fetched main ref used to record the candidate merge base')
     p.add_argument('--kotlin-home', type=Path, help='Pinned Kotlin compiler required by the snapshotted candidate builder')
     p.add_argument('--java-source', type=Path, help='Explicit reviewed JavaPatches working-source directory; Toolkit and mod selection stay pinned to --pack-ref')
+    p.add_argument('--compare-revisions', action='store_true',
+                   help='Bundle base-ref and pack-ref with the same native renderer and an interactive Windows launcher')
     p.add_argument('--historical-42.21', action='store_true', dest='historical',
                    help='Package the archived classpath comparison using matching historical game and Toolkit inputs')
     a = p.parse_args()
-    for value in prepare(a.output, a.game, a.jdk, pack_ref=a.pack_ref, kotlin_home=a.kotlin_home, java_source=a.java_source, base_ref=a.base_ref, current=not a.historical):
+    output = a.output or ROOT / 'dist' / ('PZDrive' if a.compare_revisions else PACKAGE)
+    for value in prepare(output, a.game, a.jdk, pack_ref=a.pack_ref, kotlin_home=a.kotlin_home, java_source=a.java_source, base_ref=a.base_ref,
+                         current=not a.historical, compare_revisions=a.compare_revisions):
         print(value)
 
 

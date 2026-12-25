@@ -325,7 +325,7 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
     }
     if ($status.status -eq 'Complete') {
         Send-TrialCaptureSignal 'Complete'
-        Write-Host ('DIAGNOSTICS DONE. Frames/JFR saved; WPR: ' + $wpr.Status.status + '. Exit normally, then run Collect-results.cmd. A single Optimized run can be collected.')
+        Write-Host ('DIAGNOSTICS DONE. Frames/JFR saved; WPR: ' + $wpr.Status.status + '. Exit normally. Wait for RUN SAVED in the launcher before continuing or collecting results.')
         if ($useWpr -and $status.extendedStatus -ne 'Complete') { Write-Warning 'WPR evidence is partial/unavailable. Keep this run; do not repeat before analysis.' }
     }
     return [pscustomobject]$status

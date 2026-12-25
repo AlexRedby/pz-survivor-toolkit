@@ -158,6 +158,66 @@ $b=New-CurrentTrialPlan {ps(self.base / 'Game')} (Get-CurrentTrialCache $root Co
         self.assertIn('-Duser.home=' + str(Path(a['Cache']) / 'RuntimeHome'), a['VmArgs'])
         self.assertIsNone(result['JavaToolOptions'])
 
+    def test_revision_mode_is_native_and_rejects_a_foreign_optimizer_in_the_log(self):
+        native_log = '\n'.join(['[OptimizerTrial] pack active revision=' + 'd' * 40 + ' count=4',
+                                     '[PZToolkitJavaPatches] Experimental B42.23.0 patch: zombie=true',
+                                     '[OptimizerTrial] current bridge ready mode=Optimized',
+                                     '[OptimizerTrial] effective classes verified mode=Optimized',
+                                     '[PZDrivingBench] READY driver=true engine=true'])
+        result = self.run_ps(f"$m=Read-CurrentTrialManifest {ps(self.path)}; $package={ps(self.base)}; "
+                             f"$text={ps(native_log)}\n" + r"""
+$config=[pscustomobject]@{VmArgs=@('-Xmx4g');Classpath=@('.','projectzomboid.jar');MainClass='Main';WindowsVersion='10.0'}
+function Plan($candidate) {
+    New-CurrentTrialPlan $package (Join-Path $package 'Cache') Optimized $config $candidate SinglePlayer $m $package -CompareRevisions
+}
+$rejected=$false
+try { Plan ([pscustomobject]@{Agent='other.jar'}) | Out-Null } catch { $rejected=$true }
+function Check([string]$log) {
+    Get-CurrentTrialReadiness $log Optimized ('d' * 40) 4 SinglePlayer '' -PreviousFailure $false -Manifest $m -CompareRevisions
+}
+@{Plan=Plan $null; Rejected=$rejected; Clean=Check $text; Mixed=Check ($text+[Environment]::NewLine+$m.runtime.ready_markers[0])} | ConvertTo-Json -Depth 8
+""")
+        plan = result['Plan']
+        self.assertTrue(result['Rejected'])
+        self.assertTrue(result['Clean']['Ready'])
+        self.assertTrue(result['Mixed']['Failed'])
+        self.assertFalse(result['Mixed']['Ready'])
+        self.assertEqual('RepositoryRevisions', plan['CurrentRuntime']['Kind'])
+        self.assertFalse(plan['CurrentRuntime']['Enabled'])
+        self.assertIsNone(plan['OptimizerArguments'])
+        self.assertIsNone(plan['OptimizerProfile'])
+        self.assertEqual(['.', 'projectzomboid.jar'], plan['Classpath'])
+        self.assertEqual(['-javaagent:' + str(self.agent)],
+                         [arg for arg in plan['VmArgs'] if arg.startswith('-javaagent:')])
+
+    def test_starter_allows_declared_build_difference_only_with_unchanged_shared_inputs(self):
+        world = self.base / 'prepared'
+        world.mkdir()
+        for name in ('map_ver.bin', 'players.db', 'vehicles.db'):
+            (world / name).write_bytes(name.encode())
+        result = self.run_ps(f"$seed={ps(self.base / 'Starter')}; $world={ps(world)}\n" + r"""
+$plan=[pscustomobject]@{
+  CurrentRuntime=@{GameVersion='42.23.0'}; JavaExitCode=0; Activation='ControlVerified'
+  LogCapture=@{Status='Complete'}
+  Pack=[pscustomobject]@{ContentBefore=@{sha256='a'*64};ContentAfter=@{status='Complete';sha256='a'*64}
+    ManifestSha256='b'*64;ComparisonSha256='c'*64;SharedContentSha256='d'*64}
+}
+Save-TrialStarter $seed $world $plan
+$plan.Pack.ContentBefore.sha256='e'*64
+$plan.Pack.ManifestSha256='f'*64
+$accepted=Get-TrialStarter $seed $plan
+$failures=0
+foreach ($key in @('SharedContentSha256','ComparisonSha256')) {
+    $old=$plan.Pack.$key
+    $plan.Pack.$key='0'*64
+    try { Get-TrialStarter $seed $plan | Out-Null } catch { $failures++ }
+    $plan.Pack.$key=$old
+}
+@{accepted=$accepted;failures=$failures} | ConvertTo-Json
+""")
+        self.assertRegex(result['accepted'], '^[0-9a-f]{64}$')
+        self.assertEqual(2, result['failures'])
+
     def test_current_metadata_admission_rejects_stale_max_but_ignores_patch_suffix(self):
         result = self.run_ps("""
 $script:TrialGameVersion=[version]'42.23.0'

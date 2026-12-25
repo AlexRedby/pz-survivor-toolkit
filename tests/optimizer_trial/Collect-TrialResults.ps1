@@ -33,14 +33,20 @@ function Get-TrialResultProperty($Object, [string]$Name) {
     return $null
 }
 
-function Get-TrialRunModContent($Receipt) {
+function Get-TrialRunModContent($Receipt, $Comparison, [string]$Mode) {
     $result=[pscustomobject]@{status='Legacy';reason='ContentFingerprintsUnavailable';sha256=$null;manifestSha256=$null;sources=@()}
     $policy=Get-TrialResultProperty $Receipt 'modContentPolicy'
-    if (-not $policy) { return $result }
+    $runtime=Get-TrialResultProperty $Receipt 'CurrentRuntime'
+    $pack=Get-TrialResultProperty $Receipt 'Pack'
+    $kind=Get-TrialResultProperty $runtime 'Kind'
+    $comparisonSha256=Get-TrialResultProperty $pack 'ComparisonSha256'
+    if (-not $Comparison -and ($kind -eq 'RepositoryRevisions' -or $comparisonSha256)) {
+        throw 'Repository revision launch receipt requires its comparison package.'
+    }
+    if (-not $policy -and -not $Comparison) { return $result }
     $result.status='Incomplete'
     try {
         if ($policy -cne 'BeforeAfterSha256V1') { throw 'UnsupportedModContentPolicy' }
-        $pack=Get-TrialResultProperty $Receipt 'Pack'
         $manifest=[string](Get-TrialResultProperty $pack 'ManifestSha256')
         if ($manifest -cnotmatch '^[a-f0-9]{64}$') { throw 'MissingPackManifestFingerprint' }
         $before=Get-TrialResultProperty $pack 'ContentBefore'
@@ -53,6 +59,26 @@ function Get-TrialRunModContent($Receipt) {
         }
         if ($before.sha256 -cne $after.sha256) { throw 'ModContentsChangedDuringRun' }
         $result.sha256=$before.sha256; $result.manifestSha256=$manifest; $result.sources=@($before.sources)
+        if ($Comparison) {
+            $session=Get-TrialResultProperty $Receipt 'Session'
+            $revision=Get-TrialResultProperty $pack 'MainRevision'
+            $enabled=Get-TrialResultProperty $runtime 'Enabled'
+            $arm=Get-TrialResultProperty $Comparison $Mode
+            if ($Receipt.Mode -cne $Mode -or $session -cnotin @('SinglePlayer','Multiplayer') -or
+                $kind -cne 'RepositoryRevisions' -or $enabled -isnot [bool] -or $enabled -or
+                $comparisonSha256 -cne $Comparison.Sha256 -or $manifest -cne $arm.manifest_sha256 -or
+                $revision -cne $arm.revision) { throw 'LaunchReceiptDoesNotMatchRepositoryRevision' }
+            $invariant=Get-TrialComparisonIdentity $Comparison $Mode $session $before
+            $finalInvariant=Get-TrialComparisonIdentity $Comparison $Mode $session $after
+            $recordedInvariant=$pack.PSObject.Properties['SharedContentSha256']
+            if ($invariant -isnot [string] -or $invariant -cnotmatch '^[a-f0-9]{64}$' -or $invariant -cne $finalInvariant -or
+                ($recordedInvariant -and $recordedInvariant.Value -cne $invariant)) {
+                throw 'InvalidOrChangedRepositoryComparisonInputs'
+            }
+            $result | Add-Member -NotePropertyMembers @{
+                revision=$revision; session=$session; comparisonSha256=$comparisonSha256; invariantSha256=$invariant
+            }
+        }
         $result.status='Complete'; $result.reason=$null
     } catch { $result.reason=$_.Exception.Message }
     return $result
@@ -76,11 +102,20 @@ function Compare-TrialWorldInput($Runs) {
     return $result
 }
 
-function Compare-TrialModContent($Runs) {
+function Compare-TrialModContent($Runs, $Comparison) {
     $result=[pscustomobject]@{status='Unknown';equivalent=$false;reason='Content fingerprints unavailable for a legacy run.'}
     if ($Runs.Count -ne 2) { $result.status='NotApplicable'; $result.reason='Only one run was collected.'; return $result }
     if (@($Runs | Where-Object { $_.modContent.status -eq 'Incomplete' }).Count) {
         $result.status='Incomplete'; $result.reason='A run has missing, changed or invalid required mod content evidence.'
+    } elseif ($Comparison) {
+        $a=$Runs[0].modContent; $b=$Runs[1].modContent
+        if ($a.session -cne $b.session -or $a.invariantSha256 -cne $b.invariantSha256 -or
+            $a.sha256 -ceq $b.sha256 -or $a.manifestSha256 -ceq $b.manifestSha256) {
+            $result.status='Mismatch'; $result.reason='Repository revisions require matching shared inputs and distinct packaged mod content.'
+        } else {
+            $result.status='MatchedRevisions'; $result.reason='The declared repository revisions and shared inputs were verified.'
+            $result | Add-Member -NotePropertyName invariantSha256 -NotePropertyValue $a.invariantSha256
+        }
     } elseif (@($Runs | Where-Object { $_.modContent.status -eq 'Legacy' }).Count) {
         return $result
     } elseif ($Runs[0].modContent.sha256 -cne $Runs[1].modContent.sha256 -or
@@ -511,6 +546,18 @@ function New-TrialResultsBundle {
           [ValidateSet('Auto','Comparison','Control','Optimized')][string]$RunMode = 'Auto')
     $ErrorActionPreference = 'Stop'
     $root = Assert-TrialResultPath $PackageRoot
+    $comparisonPath=Assert-TrialResultPath (Join-Path $root 'comparison.json')
+    $controlManifest=Assert-TrialResultPath (Join-Path $root 'Control/pack-manifest.json')
+    $hasComparisonFiles=(Test-Path -LiteralPath $comparisonPath) -or (Test-Path -LiteralPath $controlManifest)
+    $helper=Assert-TrialResultPath (Join-Path $PSScriptRoot 'TrialComparison.ps1')
+    $comparison=$null
+    if (Test-Path -LiteralPath $helper -PathType Leaf) {
+        . $helper
+        $comparison=Read-TrialComparison $root
+    } elseif ($hasComparisonFiles) { throw 'Repository comparison helper is missing.' }
+    if (($hasComparisonFiles -or $comparison) -and $comparison.Sha256 -cnotmatch '^[a-f0-9]{64}$') {
+        throw 'Repository comparison declaration is missing or invalid.'
+    }
     $runs = Join-Path $root 'Profiles/OptimizerTrial/TrialRuns'
     # Validate every input before creating the staging directory or output archive.
     $selected = @(Select-TrialResults $runs $RunMode)
@@ -669,7 +716,7 @@ function New-TrialResultsBundle {
                 }
                 if (-not $wprSummary.verified -and -not $wpr.issues.Count) { $issues += 'WPR trace was not verified' }
             }
-            $modContent=Get-TrialRunModContent $receipt
+            $modContent=Get-TrialRunModContent $receipt $comparison $mode
             if ($modContent.status -eq 'Incomplete') { $issues += ('Selected mod content evidence: '+$modContent.reason) }
             $exitCode = Get-TrialResultProperty $receipt 'JavaExitCode'
             if ($null -eq $exitCode -or $exitCode -ne 0) { $issues += 'Game exit was not successful' }
@@ -740,8 +787,11 @@ function New-TrialResultsBundle {
         if ($scope -eq 'Comparison' -and $settingsComparison.status -ne 'Matches') { $comparisonWarnings += ('Control/Optimized saved game settings comparison: '+$settingsComparison.status+'. '+$settingsComparison.reason) }
         $worldComparison=Compare-TrialWorldInput $runSummaries
         if ($scope -eq 'Comparison' -and -not $worldComparison.equivalent -and $worldComparison.status -eq 'Mismatch') { $comparisonWarnings += $worldComparison.reason }
-        $modContentComparison=Compare-TrialModContent $runSummaries
-        if ($scope -eq 'Comparison' -and -not $modContentComparison.equivalent) { $comparisonWarnings += ('Control/Optimized selected mod contents are not established equivalent: '+$modContentComparison.reason) }
+        $modContentComparison=Compare-TrialModContent $runSummaries $comparison
+        if ($scope -eq 'Comparison' -and -not $modContentComparison.equivalent -and $modContentComparison.status -ne 'MatchedRevisions') {
+            if ($comparison) { $comparisonWarnings += $modContentComparison.reason }
+            else { $comparisonWarnings += ('Control/Optimized selected mod contents are not established equivalent: '+$modContentComparison.reason) }
+        }
         $capturePolicyComparison=[pscustomobject]@{status='Unknown';equivalent=$false;reason='Capture policy unavailable for a legacy run.'}
         if ($scope -eq 'SingleRun') { $capturePolicyComparison.status='NotApplicable'; $capturePolicyComparison.reason='Only one run was collected.' }
         elseif ($null -ne $runSummaries[0].wprRequested -and $null -ne $runSummaries[1].wprRequested) {
@@ -750,19 +800,40 @@ function New-TrialResultsBundle {
                 $comparisonWarnings += $capturePolicyComparison.reason
             } else { $capturePolicyComparison.status='Matches'; $capturePolicyComparison.equivalent=$true; $capturePolicyComparison.reason=$null }
         }
-        $manifestName = if (Test-Path -LiteralPath (Join-Path $root 'current-trial-manifest.json') -PathType Leaf) { 'current-trial-manifest.json' } else { 'candidate-manifest.json' }
+        $manifestName = if ($comparison -or (Test-Path -LiteralPath (Join-Path $root 'current-trial-manifest.json') -PathType Leaf)) { 'current-trial-manifest.json' } else { 'candidate-manifest.json' }
         foreach ($name in @('pack-manifest.json', 'build-receipt.json', $manifestName, 'verification.txt')) {
             $source = Join-Path $root $name
             if (Test-Path -LiteralPath $source -PathType Leaf) { Copy-TrialResultFile $source (Join-Path $stage $name) }
             else { $missingPackage += $name }
+        }
+        if ($comparison) {
+            $packFiles = @(
+                @{source=$comparisonPath; archive='Package/comparison.json'; hash=$comparison.Sha256},
+                @{source=$controlManifest; archive='Control/pack-manifest.json'; hash=$comparison.Control.manifest_sha256},
+                @{source=$null; archive='pack-manifest.json'; hash=$comparison.Optimized.manifest_sha256}
+            )
+            foreach ($file in $packFiles) {
+                $destination=Join-Path $stage $file.archive
+                if ($file.source) { Copy-TrialResultFile $file.source $destination }
+                if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant() -cne $file.hash) {
+                    throw ('Repository comparison package changed during collection: '+$file.archive)
+                }
+            }
         }
         # Optional for legacy packages; the receipt records the profile hash actually used.
         $profileSource=Join-Path $root 'PZTrial.wprp'
         if (Test-Path -LiteralPath $profileSource -PathType Leaf) { Copy-TrialResultFile $profileSource (Join-Path $stage 'PZTrial.wprp') }
         $status = 'Complete'
         if ($worldComparison.status -eq 'Mismatch' -or $capturePolicyComparison.status -eq 'Mismatch' -or $modContentComparison.status -in @('Mismatch','Incomplete') -or $missingPackage.Count -or @($runSummaries | Where-Object { $_.status -ne 'Complete' }).Count) { $status = 'Incomplete' }
-        $collector = [pscustomobject]@{revision=$script:TrialCollectorRevision; scriptFile='Collect-TrialResults.ps1'; sha256=(Get-FileHash -LiteralPath (Assert-TrialResultPath $script:TrialCollectorPath) -Algorithm SHA256).Hash.ToLowerInvariant()}
+        $revision = if ($comparison) { '3.8' } else { $script:TrialCollectorRevision }
+        $collector = [pscustomobject]@{revision=$revision; scriptFile='Collect-TrialResults.ps1'; sha256=(Get-FileHash -LiteralPath (Assert-TrialResultPath $script:TrialCollectorPath) -Algorithm SHA256).Hash.ToLowerInvariant()}
         $summary = [pscustomobject]@{ format = 1; scope=$scope; requestedMode=$RunMode; includedModes=@($includedModes); missingModes=@($missingModes); collector=$collector; createdUtc = [DateTime]::UtcNow.ToString('o'); status = $status; runs = $runSummaries; missingPackageFiles = @($missingPackage); settingsComparison=$settingsComparison; worldComparison=$worldComparison; modContentComparison=$modContentComparison; capturePolicyComparison=$capturePolicyComparison; comparisonWarnings=@($comparisonWarnings); captureAlignment = 'CapFrameX assignments and saved options are recorded per run; live settings, capture timing and gameplay/route equivalence require analysis. When requested, WPR uses file mode with recording overhead; zero lost events are not inferred. Mod content equivalence requires matching per-run fingerprints; legacy runs remain Unknown.' }
+        if ($comparison) {
+            $summary | Add-Member -NotePropertyName repositoryComparison -NotePropertyValue ([pscustomobject]@{
+                declaration='Package/comparison.json'; sha256=$comparison.Sha256
+                controlRevision=$comparison.Control.revision; optimizedRevision=$comparison.Optimized.revision
+            })
+        }
         [IO.File]::WriteAllText((Join-Path $stage 'comparison.json'), ($summary | ConvertTo-Json -Depth 16), $utf8)
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         # CreateFromDirectory uses CreateNew: never replace an existing archive.
@@ -796,8 +867,10 @@ if ($MyInvocation.InvocationName -ne '.') {
         $result = New-TrialResultsBundle -PackageRoot $PackageRoot -ControlCapture $ControlCapture -OptimizedCapture $OptimizedCapture -RunMode $RunMode
         Write-Host "$($result.Summary.status) result bundle: $($result.Path)"
         if ($result.Summary.scope -eq 'SingleRun') { Write-Host ('Single-run diagnostics: ' + ($result.Summary.includedModes -join ', ') + '. No Control/Optimized comparison is claimed.') }
+        elseif ($result.Summary.repositoryComparison) { Write-Host ('Repository revision evidence: ' + $result.Summary.modContentComparison.status) }
         if ($result.Summary.status -ne 'Complete') { Write-Warning 'INCOMPLETE: available logs were preserved. See comparison.json for missing/failed evidence.' }
         Write-Host 'Send this one ZIP for analysis. Nothing was uploaded automatically.'
+        if ($result.Summary.repositoryComparison -and $result.Summary.status -ne 'Complete') { exit 1 }
     } catch {
         [Console]::Error.WriteLine('Collection failed: ' + $_.Exception.Message)
         if ($_.InvocationInfo.PositionMessage) { [Console]::Error.WriteLine($_.InvocationInfo.PositionMessage) }

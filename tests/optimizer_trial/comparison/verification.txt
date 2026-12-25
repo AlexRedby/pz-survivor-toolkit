@@ -1,0 +1,7 @@
+Project Zomboid 42.23.0 (bda9fe80f6) | Repository comparison
+
+Control uses the base commit and Optimized uses the rebased research commit specified in comparison.json. Both run the same driving starter and measurement code. The bridge reports the selected revision. The two private mod builds and the generated selection are pinned separately. Both use the game's native VBO classes, checked by TrialProbe.jar. No third-party optimizer, prewarming experiment or Windows Performance Recorder is required.
+
+The base pack manifest is in Control/pack-manifest.json. The research manifest is in pack-manifest.json. The labels in current-trial-manifest.json describe an independent upstream experiment. Only native guards from that manifest apply here.
+
+Compare paired recordings at matched speed, route, zoom, weather and graphics settings. A complete capture or a shared start does not by itself establish a performance improvement. The shared starter applies to the single-player workflow. No Windows gameplay result is claimed.
