@@ -66,11 +66,16 @@ local function preparedInput(target,inventory)
         if not input then return inRoot(inventory,target.input) end
     elseif same(input,target.input) then return input end
 end
+local function requirementsFor(part,installing)
+    local requirements=part:getTable(installing and 'install' or 'uninstall')
+    return requirements,requirements and (requirements.area or part:getArea())
+end
 local function reuses(action,target,path,item,primary)
-    return primary==target.hand and same(item,target.held)
-        and action.Type==target.binding.body and matchesBody(action,target)
-        and Preparation.vehicleApproach(target,path)
-        and preparedInput(target,target.actor:getInventory())~=nil
+    if primary~=target.hand or not same(item,target.held)
+        or action.Type~=target.binding.body or not matchesBody(action,target)
+        or not preparedInput(target,target.actor:getInventory()) then return false end
+    local _,area=requirementsFor(target.object,target.installing)
+    return Preparation.vehicleApproach(target,path,area)
 end
 local function observeStarted(action,target)
     if not matchesBody(action,target) then return end
@@ -128,7 +133,7 @@ local function currentHelpers()
 end
 local function tools(part,installing)
     local result,request={}
-    local requirements=part:getTable(installing and 'install' or 'uninstall')
+    local requirements,area=requirementsFor(part,installing)
     local entries=VehicleUtils.getItemScripts(requirements and requirements.items)
     for _,entry in ipairs(entries) do
         if #entries==1 and (entry.item.equip=='primary' or entry.item.equip=='secondary') then request=entry end
@@ -144,7 +149,7 @@ local function tools(part,installing)
             end
         end
     end
-    return result,request,request and (requirements.area or part:getArea())
+    return result,request,request and area
 end
 -- getItems runs once for transfers, then again between the native path
 -- and equip. Keep only the actual first candidate of the latter selection.

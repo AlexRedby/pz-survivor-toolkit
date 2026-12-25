@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.221
+
+- If the next vehicle part now requires a different work area, the previous job no longer keeps a borrowed tool in hand for the outdated approach.
+
 ### 0.2.220
 
 - If a fruit or vegetable is used up while the feeding menu is open, clicking that old option no longer adds an invalid action that can clear later commands.

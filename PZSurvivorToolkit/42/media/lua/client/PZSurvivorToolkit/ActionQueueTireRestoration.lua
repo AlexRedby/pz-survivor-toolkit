@@ -45,9 +45,9 @@ end
 -- Share only the paid loan. Pressure and the tire still belong to that body.
 local function reuses(action,target,path,item,primary)
     return primary and Preparation.heldPrimary(target)==item and matchesBody(action,target)
-        and mounted(target) and target.object:getArea()==target.area
+        and mounted(target)
         and target.object:getContainerContentAmount()==target.start
-        and Preparation.vehicleApproach(target,path)
+        and Preparation.vehicleApproach(target,path,target.object:getArea())
 end
 
 local function observeStarted(action,target)

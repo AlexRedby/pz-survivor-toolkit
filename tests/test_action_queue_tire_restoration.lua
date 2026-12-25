@@ -88,7 +88,7 @@ local function fixture(options)
     return f
 end
 
-local function step(f)
+local function step(f,afterStart)
     local action=assert(f.queue.current)
     if action.Type=='ISInventoryTransferAction' then f.advance(1000) end
     for attempt=1,3 do
@@ -102,6 +102,7 @@ local function step(f)
         assert(not action:isAlreadyEquipped(),'native equip would reject a redundant tire hand request and clear its tail')
     end
     f.start(action)
+    if afterStart then afterStart(action) end
     if f.options.client then
         if action.Type=='ISInventoryTransferAction' then
             if action.transactionId~=0 then f.deliver(action) end
@@ -271,22 +272,31 @@ local function adjacent(client,editor,variant)
     elseif variant=='replaced' then second.tire={}
     elseif variant=='missing' then second.tire=nil
     elseif variant=='pressure' then second.amount=24
+    elseif variant=='area' then second.getArea=function()return 'TireRearRight'end
     elseif variant=='path' then approach.goal[3]=first:getArea()
     elseif variant=='pump' then body.item=f.tool(2404,'Base.TirePump',f.inventory) end
     f.nextBody=body
     f.env.ISInventoryPaneContextMenu.readItem(f.book(2405,f.inventory),0)
     local tail=rows[#rows]
     local start=second.amount
+    local removed=variant=='removed' or variant=='late-removed'
+    if variant=='late-removed' then
+        step(f) -- Finish the first tire, then expand its return command.
+        step(f,function(action)
+            assert(action.Type=='ISQueueActionsAction' and not approach.action)
+            assert(table.remove(rows,f.queue:indexOf(body))==body)
+        end)
+    end
     drive(f,approach)
     assert(f.queue.current==approach and first.amount==30 and second.amount==start and f.pressureWrites==1)
     if variant and variant~='stopped' then
         -- A pending reference still protects the pump from transfer. It
         -- cannot retain the grip if the next use no longer matches.
-        local referenced=variant~='removed' and variant~='pump'
+        local referenced=not removed and variant~='pump'
         assert(f.pump.container==(referenced and f.inventory or f.source)
             and f.player.primary==f.primary and #f.effects==(referenced and 1 or 2),
             'an unqualified second tire changed the ordinary cleanup: '..variant)
-        if variant=='removed' then
+        if removed then
             drive(f)
             assert(f.finishedActions[tail] and f.pressureWrites==1 and #f.effects==2)
         end
@@ -325,9 +335,10 @@ for _,client in ipairs({false,true})do
         adjacent(client,editor)
         adjacent(client,editor,'stopped')
         adjacent(client,editor,'removed')
+        adjacent(client,editor,'late-removed')
     end
 end
-for _,variant in ipairs({'replaced','missing','pressure','path','pump'})do adjacent(true,true,variant)end
+for _,variant in ipairs({'replaced','missing','pressure','area','path','pump'})do adjacent(true,true,variant)end
 
 -- Run/walk Stop clears the native tail and retains the prepared pump grip.
 -- Host cancellation confirmation is separate from the server's final partial

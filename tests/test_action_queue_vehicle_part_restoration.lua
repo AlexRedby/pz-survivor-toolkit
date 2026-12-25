@@ -362,7 +362,9 @@ local function checkReuse(client, editor, grip, variant)
     local e, rows = f.env, f.queue.queue
     local nextPart, output, approach, body, tail, selected
     local installing = variant == 'install'
-    local reset = variant == 'stopped' or variant == 'unselected' or variant == 'stale'
+    local keepGrip = variant == 'stopped' or variant == 'override'
+    local reset = keepGrip or variant == 'unselected' or variant == 'stale'
+        or variant == 'area' or variant == 'changed-override'
     local finished = runQueue(f, client, 'available', function(action)
         if action.Type == 'ISInstallVehiclePart' and action.part == f.part then
             assert(f.player[grip] == f.screwdriver and f.screwdriver.container == f.inventory)
@@ -389,11 +391,26 @@ local function checkReuse(client, editor, grip, variant)
             e.VehicleUtils.getContainers = function()
                 return {{getItems=function() return f.list(candidates) end}}
             end
+            local override = variant == 'override' or variant == 'changed-override'
+            local uninstall = {area='TruckBed', items=nextPart:getTable('uninstall').items}
+            if override then
+                local getTable = nextPart.getTable
+                nextPart.getTable = function(self, key)
+                    if key == 'uninstall' then return uninstall end
+                    return getTable(self, key)
+                end
+            end
             local first = #rows + 1
             if installing then e.ISVehiclePartMenu.onInstallPart(f.player, nextPart, output)
             else e.ISVehiclePartMenu.onUninstallPart(f.player, nextPart) end
             if variant == 'stale' then vehicle.getPartById = lookup end
             approach = rows[first]
+            if override then assert(approach.goal[3] == uninstall.area) end
+            if variant == 'changed-override' then
+                uninstall.area = 'PassengerSeat'
+            elseif variant == 'area' or variant == 'override' then
+                nextPart.getArea = function() return 'PassengerSeat' end
+            end
             for index = first, #rows do
                 if rows[index].part == nextPart then body = rows[index] end
             end
@@ -412,7 +429,7 @@ local function checkReuse(client, editor, grip, variant)
             -- before completion admits the next native action.
             table.remove(rows, f.queue:indexOf(body))
         elseif action == approach and reset then
-            local expected = variant == 'stopped' and f.inventory or f.source
+            local expected = keepGrip and f.inventory or f.source
             assert(f.screwdriver.container == expected, 'a stale part or unselected tool delayed the return')
             e.BehaviorResult = {Failed='failed', Succeeded='succeeded'}
             f.player.pressedCancelAction = function() return false end
@@ -432,7 +449,7 @@ local function checkReuse(client, editor, grip, variant)
     if reset then
         assert(not f.queue.current and #rows == 0 and not finished[body] and not finished[tail])
         assert(nextPart.item == output, 'full reset changed the second part')
-        if variant == 'stopped' then
+        if keepGrip then
             assert(f.player[grip] == f.screwdriver and f.screwdriver.container == f.inventory,
                 'full reset must leave the borrowed tool in hand')
         end
@@ -463,6 +480,9 @@ for _, mode in ipairs({'sp', 'host'}) do
     checkReuse(mode == 'host', true, 'primary', 'stopped')
     checkReuse(mode == 'host', true, 'primary', 'unselected')
     checkReuse(mode == 'host', true, 'primary', 'stale')
+    checkReuse(mode == 'host', true, 'primary', 'area')
+    checkReuse(mode == 'host', true, 'primary', 'override')
+    checkReuse(mode == 'host', true, 'primary', 'changed-override')
     checkReuse(mode == 'host', true, 'primary', 'late-removed')
     checkSecondary(mode == 'host', true)
     checkSecondary(mode == 'host', false)

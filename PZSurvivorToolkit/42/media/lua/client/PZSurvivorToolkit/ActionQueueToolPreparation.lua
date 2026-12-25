@@ -157,12 +157,14 @@ function Preparation.currentVehiclePart(target)
         and target.vehicle:getPartById(target.partId)==target.object
 end
 
--- Keep a borrowed tool through the exact stock path to its next use.
-function Preparation.vehicleApproach(target,path)
+-- The producer resolves the current work area using its own menu rules.
+-- Neither the queued goal nor the original selection alone proves a match.
+function Preparation.vehicleApproach(target,path,currentArea)
+    if not currentArea or currentArea~=target.area then return false end
     local goal=path and path.goal
     return type(goal)=='table' and path.Type=='ISPathFindAction' and path.character==target.actor
         and not path.runActionsAfterFailing and goal[1]=='VehicleArea'
-        and goal[2]==target.vehicle and goal[3]==target.area
+        and goal[2]==target.vehicle and goal[3]==currentArea
         and Toolkit.ActionQueuePolicy.matchesNative(path)
 end
 
