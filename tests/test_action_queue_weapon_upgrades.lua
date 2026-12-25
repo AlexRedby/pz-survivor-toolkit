@@ -320,6 +320,12 @@ local function pendingUpgrade(client,install,outcome)
     local bodyType=install and 'ISUpgradeWeapon' or 'ISRemoveWeaponUpgrade'
     local kind=install and 'installWeaponUpgrade' or 'removeWeaponUpgrade'
     local producer=install and 'onUpgradeWeapon' or 'onRemoveUpgradeWeapon'
+    local outer
+    if outcome=='lost-bag' then
+        local parent
+        outer,parent=f.createCarriedBag(2498)
+        toolBag:getContainingItem().container=parent
+    end
     local current=queueReader(f,2510,'Carpentry')
     local independent=queueReader(f,2511,'FirstAid')
     e.ISInventoryPaneContextMenu[producer](gun,part,actor)
@@ -330,6 +336,8 @@ local function pendingUpgrade(client,install,outcome)
     local contract=assert(toolkit.ActionQueuePolicy.inspect(row),'pending attachment work has no source contract')
     assert(contract.items[gun.id] and contract.items[screw.id] and contract.items[part.id],
         'pending attachment footprint omitted a selected item')
+    assert(contract.containerOwners[f.source:getContainingItem():getID()]
+        and contract.containerOwners[toolBag:getContainingItem():getID()],'missing weapon or tool bag dependency')
     assert(install and not contract.outputTypes or not install and contract.outputTypes[part:getFullType()],
         'pending attachment contract confused installation inputs with removal outputs')
     assert(toolkit.ActionQueue.move(queue,row,independent),'pending attachment work cannot cross independent reading')
@@ -347,13 +355,43 @@ local function pendingUpgrade(client,install,outcome)
         local transfer
         if install then transfer=e.ISInventoryTransferAction:new(actor,part,partSource,toolBag)
         else transfer=e.ISInventoryTransferAction:new(actor,screw,toolBag,f.inventory) end
+        transfer.item.getFluidContainer=function()end
+        toolBag:getContainingItem().getMaxItemSize=function()return 0 end
         e.ISTimedActionQueue.add(transfer)
+        local cancel=toolkit.ActionQueuePolicy.evaluateCancel(queue,row,true)
+        assert(not cancel.allowed and cancel.blocker==transfer and cancel.resource==transfer.item:getID(),
+            'missing attachment input dependency: '..tostring(cancel.reason)..' / '..tostring(cancel.resource))
         assert(not toolkit.ActionQueue.move(queue,row,transfer,true) and not toolkit.ActionQueue.cancel(queue,row)
             and queue.queue[2]==row and queue.queue[4]==transfer,'pending attachment work ignored a shared item dependency')
         return
     end
-    if outcome=='stale-slot' or outcome=='stale-part' or outcome=='stale-weapon' then
-        if outcome=='stale-weapon' then
+    if outcome=='stale-slot' or outcome=='stale-part' or outcome=='stale-weapon'
+        or outcome=='tool-id' or outcome=='nested-tool' or outcome=='changed-during-check' or outcome=='lost-bag' then
+        if outcome=='lost-bag' then
+            assert(contract.containerOwners[outer:getID()],'missing outer tool bag dependency')
+            f.inventory:DoRemoveItem(outer)
+            outer.getContainer=function()return f.inventory end
+            assert(not toolkit.ActionQueuePolicy.inspect(row),'detached tool bag kept a waiting contract')
+        elseif outcome=='nested-tool' then
+            local inner,storage=f.createCarriedBag(2497)
+            inner.container,screw.container=toolBag,storage
+            screw.getContainer=function()return toolBag end
+            -- getItemById searches sub-bags. getItemWithID only sees direct members.
+            toolBag.getItemById=function(_,id)return storage:getItemById(id)end
+            assert(toolBag:getItemById(screw.id)==screw and not toolBag:getItemWithID(screw.id))
+            assert(not toolkit.ActionQueuePolicy.inspect(row),'recursive lookup hid a changed tool source')
+        elseif outcome=='tool-id' then
+            -- The container lookup still indexes the old ID.
+            screw.getID=function()return 2513 end
+            assert(toolBag:getItemById(screw.id)==screw)
+            assert(not toolkit.ActionQueuePolicy.inspect(row),'waiting tool ID changed under the same object')
+        elseif outcome=='changed-during-check' then
+            local method=install and 'canAttach' or 'canDetach'
+            part[method]=function()
+                row.weapon=screw
+                return true
+            end
+        elseif outcome=='stale-weapon' then
             -- A waiting menu still holds the original object. Even on Host,
             -- its old container pointer cannot authorize a different object.
             f.source:DoRemoveItem(gun)
@@ -368,13 +406,14 @@ local function pendingUpgrade(client,install,outcome)
             f.inventory:DoRemoveItem(part)
             toolBag:AddItem(part)
         end
-        local slot=gun.attachment
+        local slot,originalSource=gun.attachment,screw.container
         f.start(current)
         f.dispatch(current,'perform')
         assert(queue.current==row,'deferred attachment work lost its queue position')
         f.start(row)
         f.dispatch(row,'perform')
-        assert(queue.current==independent and paid()==0 and screw.container==toolBag and gun.attachment==slot,
+        if outcome=='changed-during-check' then assert(row.weapon==screw) end
+        assert(queue.current==independent and paid()==0 and screw.container==originalSource and gun.attachment==slot,
             'stale selection queued native payment or lost independent work')
         return
     end
@@ -395,7 +434,9 @@ local function pendingUpgrade(client,install,outcome)
 end
 for _,client in ipairs({false,true})do
     for _,install in ipairs({false,true})do
-        for _,outcome in ipairs({'run','cancel','dependency','stale-slot'})do pendingUpgrade(client,install,outcome) end
+        for _,outcome in ipairs({'run','cancel','dependency','stale-slot','changed-during-check','tool-id','lost-bag','nested-tool'})do
+            pendingUpgrade(client,install,outcome)
+        end
     end
     pendingUpgrade(client,true,'stale-part')
 end

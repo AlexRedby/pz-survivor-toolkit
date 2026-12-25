@@ -49,6 +49,28 @@ local function sameSelection(item,saved)
 end
 Preparation.sameSelection=sameSelection
 
+-- A waiting menu will pass the original objects to its callback. A stale
+-- Host handle can still point at its old container after replacement.
+function Preparation.atCarriedSource(actor,root,saved,policy)
+    local item,source=saved.item,saved.source
+    if not source or not sameSelection(item,saved) or item:getWorldItem()
+        or item:getContainer()~=source or source:getItemWithID(saved.id)~=item then return false end
+    if source==root then return true end
+    if not policy.isCarriedContainer(source,actor) then return false end
+    -- A bag with an item filter can still contain the selected tool.
+    -- getItemWithID limits each lookup to direct members of that parent.
+    local seen={}
+    while source~=root do
+        if seen[source] then return false end
+        seen[source]=true
+        local bag=source:getContainingItem()
+        if not instanceof(bag,'InventoryContainer') or bag:getInventory()~=source then return false end
+        source=bag:getContainer()
+        if not source or source:getItemWithID(bag:getID())~=bag then return false end
+    end
+    return true
+end
+
 -- A possible dependency can withhold a return, never authorize an equip.
 local function referencesItem(value,saved)
     return value and instanceof(value,'InventoryItem') and sameSelection(value,saved)

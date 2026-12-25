@@ -60,6 +60,7 @@ local function fixture(client)
   'producer eagerly expanded repair instead of its deferred row')
  local contract=t.ActionQueuePolicy.inspect(pending)
  assert(contract and contract.deferred and contract.knownInputs and contract.cancelWaiting and contract.waitingOrder)
+ assert(contract.containerOwners[f.source:getContainingItem():getID()],'missing repair bag dependency')
  assert(contract.dynamicInputs['Base.Glue']==1 and contract.items[target:getID()]and contract.items[glue:getID()])
  assert(target:getContainer()==f.source and glue:getContainer()==f.source and target.condition==10 and glue.uses==5,
   'pending inspection transferred or consumed its repair inputs')
@@ -74,6 +75,28 @@ assert(q.queue[1]==head and q.queue[2]==pending and q.queue[3]==tail)
 assert(t.ActionQueue.cancelOperation(q,pending),'waiting deferred repair could not be canceled')
 assert(#q.queue==2 and q.queue[1]==head and q.queue[2]==tail,'cancel removed independent book work')
 assert(target:getContainer()==f.source and glue.uses==5,'waiting cancel created a native repair effect')
+-- The exact donor and a second matching material are different dependencies.
+-- The latter can still be selected by FixingManager when the repair completes.
+for _,kind in ipairs({'selected','Base.Glue','Base.DuctTape'})do
+ local f,row,head,tail,target,glue=fixture()
+ local e,q=f.env,f.queue
+ local item=kind=='selected' and glue or f.tool(4194,kind,f.source)
+ item.getFluidContainer=function()end
+ local transfer=e.ISInventoryTransferAction:new(f.player,item,f.source,f.inventory)
+ e.PZSurvivorToolkit.ActionQueueOperations.runWith({},e.ISTimedActionQueue.add,transfer)
+ local policy=e.PZSurvivorToolkit.ActionQueuePolicy
+ local decision=policy.evaluateCancel(q,row,true)
+ assert(q.current==head and q.queue[2]==tail and q.queue[3]==row and q.queue[4]==transfer
+  and target.condition==10 and glue.uses==5,'dependency inspection changed the pending work')
+ if kind=='Base.DuctTape' then
+  assert(decision.allowed,'unrelated supply blocked waiting repair cancellation: '..tostring(decision.reason))
+ else
+  local dependency=kind=='selected' and glue:getID() or kind
+  assert(not decision.allowed and decision.blocker==transfer and decision.resource==dependency,
+   'wrong repair dependency: '..kind..' / '..tostring(decision.reason)..' / '..tostring(decision.resource))
+ end
+end
+
 -- The Java queue completion boundary is explicit: the completed reader's
 -- native episode disappears, then the unchanged native/controller completion
 -- selects the command. No book, command or Policy callback is substituted.
@@ -234,9 +257,9 @@ end
 -- Both the early eligibility lease and the final native recipe selection are
 -- rechecked at the real start. Empty expansion completes without clearing tail.
 for _,change in ipairs({'donor-depleted','target-repaired','recipe-replaced','donor-reselected',
- 'donor-id','target-replaced','donor-replaced','depleted-during-selection','command-changed'})do
+ 'donor-id','lost-bag','target-replaced','donor-replaced','depleted-during-selection','command-changed'})do
  local replaced=change=='target-replaced' or change=='donor-replaced'
- local f,pending,head,tail,target,glue,fixing,recipes=fixture(replaced)
+ local f,pending,head,tail,target,glue,fixing,recipes=fixture(replaced or change=='lost-bag')
  local e,t,q=f.env,f.env.PZSurvivorToolkit,f.queue
  assert(t.ActionQueue.move(q,pending,tail))
  if replaced then
@@ -250,6 +273,10 @@ for _,change in ipairs({'donor-depleted','target-repaired','recipe-replaced','do
   assert(f.source:getItemById(old:getID())==replica)
  elseif change=='donor-depleted'then glue.uses=1
  elseif change=='target-repaired'then target.condition=100
+ elseif change=='lost-bag'then
+  local bag=f.source:getContainingItem()
+  f.inventory:DoRemoveItem(bag)
+  bag.getContainer=function()return f.inventory end
  elseif change=='donor-id'then
   -- The old inventory index still resolves the same object.
   glue.getID=function()return 4199 end
@@ -264,7 +291,7 @@ for _,change in ipairs({'donor-depleted','target-repaired','recipe-replaced','do
   local replacement=f.tool(4199,'Base.Glue',f.source)
   fixing.getRequiredItems=function()return f.list({replacement})end
  end
- if replaced or change=='donor-depleted'or change=='target-repaired'or change=='donor-id'then
+ if replaced or change=='donor-depleted'or change=='target-repaired'or change=='donor-id'or change=='lost-bag'then
   assert(t.ActionQueuePolicy.inspect(pending)==nil,'invalid eligibility retained a pending resource contract: '..change)
   assert(not t.ActionQueuePolicy.evaluateMove(q,pending,tail,true).allowed,'invalid pending entry gained a move permission: '..change)
  end

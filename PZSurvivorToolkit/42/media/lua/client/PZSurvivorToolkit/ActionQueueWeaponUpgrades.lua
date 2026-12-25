@@ -96,41 +96,24 @@ local function screwdriverReady(item)
     return not item:isBroken()
 end
 
--- A waiting menu will pass these exact objects to its callback. A new
--- Host replica is usable only after native preparation has begun.
-local function atSource(saved, source, target)
-    local item=saved.item
-    return source and item:getContainer()==source and source:getItemById(saved.id)==item and item:getFullType()==saved.kind
-        and (source==target.inventory or target.policy.isCarriedContainer(source,target.actor))
-end
-
 local function upgradeCurrent(target)
-    if not (target.binding.current() and Toolkit.ActionQueuePolicy==target.policy
+    local actor,root,policy=target.actor,target.inventory,target.policy
+    if not (target.binding.current() and Toolkit.ActionQueuePolicy==policy
         and Toolkit.ActionQueueWorldScrap==target.scrap
-        and atSource(target.weapon,target.weaponSource,target) and atSource(target.tool,target.toolSource,target)
+        and Preparation.atCarriedSource(actor,root,target.weapon,policy)
+        and Preparation.atCarriedSource(actor,root,target.tool,policy)
         and not target.tool.item:isBroken() and target.tool.item:hasTag(ItemTag.SCREWDRIVER)) then return false end
     local part=target.part.item
     local attached=target.weapon.item:getWeaponPart(target.partType)
     if part:getPartType()~=target.partType then return false end
-    if target.install then return attached==nil and atSource(target.part,target.partSource,target) end
-    return attached==part and part:getID()==target.part.id and part:getFullType()==target.part.kind
+    if target.install then return attached==nil and Preparation.atCarriedSource(actor,root,target.part,policy) end
+    return attached==part and Preparation.sameSelection(part,target.part)
 end
 
 local function upgradeResources(target)
-    local items,itemTypes={},{}
-    for _,saved in ipairs({target.weapon,target.tool,target.part}) do
-        items[saved.id],itemTypes[saved.kind]=true,true
-    end
-    local actor=target.actor
-    local contract={knownInputs=true,items=items,itemTypes=itemTypes,targets={},
-        hands=actor,equipment=actor,deferred=true,cancelWaiting=true,waitingOrder=true}
+    local contract=Pending.resources(target.policy,{target.weapon,target.tool,target.part})
+    contract.hands,contract.equipment=target.actor,target.actor
     if not target.install then contract.outputTypes={[target.part.kind]=true} end
-    target.policy.addContainerResources(contract,target.weaponSource)
-    if target.toolSource~=target.weaponSource then target.policy.addContainerResources(contract,target.toolSource) end
-    local partSource=target.partSource
-    if partSource and partSource~=target.weaponSource and partSource~=target.toolSource then
-        target.policy.addContainerResources(contract,partSource)
-    end
     return contract
 end
 
@@ -142,20 +125,21 @@ local function deferUpgrade(nativeTarget, binding, scrap)
     local tool=root:getFirstTagEvalRecurse(ItemTag.SCREWDRIVER,screwdriverReady)
     if not tool then return false end
     local target={actor=actor,inventory=root,binding=binding,scrap=scrap,policy=Toolkit.ActionQueuePolicy,
-        weapon=nativeTarget.weapon,part=nativeTarget.part,partType=nativeTarget.partType,tool=ref(tool),
-        toolSource=tool:getContainer(),weaponSource=nativeTarget.weapon.item:getContainer(),install=nativeTarget.install}
-    if target.install then target.partSource=target.part.item:getContainer() end
+        weapon=nativeTarget.weapon,part=nativeTarget.part,partType=nativeTarget.partType,
+        tool=Preparation.fromSource(tool),install=nativeTarget.install}
+    local part,weapon=target.part.item,target.weapon.item
+    local function ready()
+        if root:getFirstTagEvalRecurse(ItemTag.SCREWDRIVER,screwdriverReady)~=tool then return false end
+        if target.install then return part:canAttach(actor,weapon) end
+        return part:canDetach(actor,weapon)
+    end
+    local function run()
+        scrap.weaponUpgrade(binding.callback,actor,nativeTarget,binding,weapon,part,actor)
+    end
     return Pending.enqueue(queue, {
         toolkitWorldOperation=target.install and 'installWeaponUpgrade' or 'removeWeaponUpgrade',
-        weapon=target.weapon.item,partType=target.partType,
-    }, function() return upgradeCurrent(target) end, function() return upgradeResources(target) end, function()
-        if root:getFirstTagEvalRecurse(ItemTag.SCREWDRIVER,screwdriverReady)~=tool then return end
-        local part,weapon=target.part.item,target.weapon.item
-        if target.install then
-            if not part:canAttach(actor,weapon) then return end
-        elseif not part:canDetach(actor,weapon) then return end
-        scrap.weaponUpgrade(binding.callback,actor,nativeTarget,binding,weapon,part,actor)
-    end)
+        weapon=weapon,partType=target.partType,
+    }, function() return upgradeCurrent(target) end, function() return upgradeResources(target) end, run, ready)
 end
 
 local function bind(menu, profile, role)
@@ -184,7 +168,8 @@ local function bind(menu, profile, role)
             or not instanceof(weapon,'HandWeapon') or not instanceof(part,'WeaponPart')
             or not carried(actor,weapon,inventory) or (install and not carried(actor,part,inventory))
             or Proof.closure(ISTimedActionQueue.add,'BulkFirearms.lua','transient') then return callback(weapon,part,actor) end
-        local target={object=weapon,weapon=ref(weapon),part=ref(part),partType=part:getPartType(),
+        local target={object=weapon,weapon=Preparation.fromSource(weapon),
+            part=install and Preparation.fromSource(part) or ref(part),partType=part:getPartType(),
             install=install,inventory=inventory,actor=actor}
         if deferUpgrade(target,binding,scrap) then return end
         return scrap.weaponUpgrade(callback,actor,target,binding,weapon,part,actor)

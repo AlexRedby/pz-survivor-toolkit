@@ -20,6 +20,23 @@ function Pending.waitingQueue(actor)
         and operations and operations.commandConstructionTrusted() then return queue end
 end
 
+-- Waiting commands read exact items and their carrying bags. Producers
+-- supply late selectors, hand usage and output types separately.
+function Pending.resources(policy, selections)
+    local contract={knownInputs=true,items={},itemTypes={},targets={},
+        deferred=true,cancelWaiting=true,waitingOrder=true}
+    local sources={}
+    for _,saved in ipairs(selections) do
+        contract.items[saved.id],contract.itemTypes[saved.kind]=true,true
+        local source=saved.source
+        if source and not sources[source] then
+            sources[source]=true
+            policy.addContainerResources(contract,source)
+        end
+    end
+    return contract
+end
+
 local function current(entry)
     local actor=entry.actor
     return Toolkit.ActionQueueOperations==entry.operations and entry.operations.isCommand==entry.isCommand

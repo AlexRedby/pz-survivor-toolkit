@@ -53,6 +53,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.223
+
+- Waiting weapon attachment changes and CleanUI repairs now skip stale items or detached bags before fetching supplies. Later independent actions stay in the queue.
+- Weapon attachment changes recheck the selected items and command after the final attachment or removal check.
+
 ### 0.2.222
 
 - Queue moves and cancellations now check all allowed resource states, including entries after a false value. Invalid edit declarations no longer cause an error or bypass dependency checks.

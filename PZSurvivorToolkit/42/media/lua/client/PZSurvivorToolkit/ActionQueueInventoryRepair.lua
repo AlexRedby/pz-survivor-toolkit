@@ -7,7 +7,6 @@ local Floor = require 'PZSurvivorToolkit/ActionQueueFloorReturn'
 local Placement = require 'PZSurvivorToolkit/FloorRepairPlacement'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local fromSource, matches, inRoot = Preparation.fromSource, Preparation.matches, Preparation.inRoot
-local sameSelection = Preparation.sameSelection
 local Repair = {}
 local installed
 local menuFile = 'ISInventoryPaneContextMenu.lua'
@@ -109,15 +108,6 @@ local function bindingFor(callback, current, class, target, fixedStorage)
     return binding
 end
 
--- The pending menu still passes the original objects to CleanUI. Only
--- the native repair can resolve a replacement from the Host inventory.
-local function carried(actor, root, saved, policy)
-    local item,source=saved.item,saved.source
-    return source and sameSelection(item,saved) and item:getContainer()==source and source:getItemById(saved.id)==item
-        and not actor:isEquipped(item) and not item:getWorldItem()
-        and (source==root or policy.isCarriedContainer(source,actor))
-end
-
 local function deferRepair(actor, target, binding, scrap, helper, player)
     local queue=Pending.waitingQueue(actor)
     if not queue or target.fixing:getGlobalItem() or target.required:size()~=1 then return false end
@@ -127,20 +117,20 @@ local function deferRepair(actor, target, binding, scrap, helper, player)
     if not donor or donor==item or not instanceof(donor,'DrainableComboItem') then return false end
     local policy=Toolkit.ActionQueuePolicy
     local supply=fromSource(donor)
-    local kind,id=supply.kind,supply.id
+    local kind=supply.kind
     local dose=target.costs[kind]
     if not dose then return false end
     local function eligible()
         return binding.current() and Toolkit.ActionQueuePolicy==policy
             and item:getCondition()<item:getConditionMax() and donor:getCurrentUses()>dose
-            and carried(actor,root,selected,policy) and carried(actor,root,supply,policy)
+            and not actor:isEquipped(item) and not actor:isEquipped(donor)
+            and Preparation.atCarriedSource(actor,root,selected,policy)
+            and Preparation.atCarriedSource(actor,root,supply,policy)
     end
     local function resources()
         -- FixingManager chooses the root donor by full type at completion.
-        local contract={knownInputs=true,items={[selected.id]=true,[id]=true},itemTypes={[selected.kind]=true,[kind]=true},
-            targets={},dynamicInputs=target.costs,deferred=true,cancelWaiting=true,waitingOrder=true}
-        policy.addContainerResources(contract,selected.source)
-        if supply.source~=selected.source then policy.addContainerResources(contract,supply.source) end
+        local contract=Pending.resources(policy,{selected,supply})
+        contract.dynamicInputs=target.costs
         return contract
     end
     local function recipeMatches()
