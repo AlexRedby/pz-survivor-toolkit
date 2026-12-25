@@ -387,10 +387,18 @@ if ([Environment]::OSVersion.Platform -ne 'Win32NT' -and $null -ne (Get-TrialLim
             return 200, {'Message': 'Capture started'}
 
         with api_fixture({('POST', '/api/capture'): delayed}) as (port, calls):
-            start = time.monotonic()
-            self.failure("Start-TrialFrameCapture $client $process '/owned/java' $expectedStart $env:PZ_CX_DIR 10 'fixture-token'",
-                         'outcome may be unknown', port)
-            self.assertLess(time.monotonic() - start, 6)
+            # Time the client's preflight and request, excluding PowerShell process startup.
+            result = self.invoke("""
+$failure=''
+$watch=[Diagnostics.Stopwatch]::StartNew()
+try {
+    $null=Start-TrialFrameCapture $client $process '/owned/java' $expectedStart $env:PZ_CX_DIR 10 'fixture-token'
+} catch { $failure=$_.Exception.Message }
+$watch.Stop()
+@{failure=$failure;seconds=$watch.Elapsed.TotalSeconds} | ConvertTo-Json -Compress
+""", port)
+            self.assertRegex(result['failure'], 'outcome may be unknown')
+            self.assertLess(result['seconds'], 6)
             self.assertEqual([x[0] for x in calls], ['GET', 'POST'])
 
     def test_redirects_and_nonlocal_endpoints_are_rejected(self):

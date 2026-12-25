@@ -316,8 +316,11 @@ $handler=$matches[0]
 $failureScript="try { throw 'injected post-start failure' } " + $handler.CatchClauses[0].Extent.Text + ' finally ' + $handler.Finally.Extent.Text
 $previousPath=$env:PATH; $previousApp=$env:SteamAppId; $previousGame=$env:SteamGameId
 $sessionLogs=[pscustomobject]@{Directory=__BASE__;Console=__MISSING_CONSOLE__;Receipt=__RECEIPT__}
-$plan=[pscustomobject]@{Pid=$null;Activation='Pending';LogCapture=$null;FinishedUtc=$null;JavaExitCode=$null}
-$log=__RECEIPT__; $logsFinalized=$false; $warningSawLiveChild=$false
+$plan=[pscustomobject]@{Pid=$null;Activation='Pending';LogCapture=$null;FinishedUtc=$null;JavaExitCode=$null
+    Pack=[pscustomobject]@{ContentBefore=[pscustomobject]@{sha256='a'*64};ContentAfter=$null}}
+# Even an unreadable post-exit snapshot must preserve the first error and both pipes.
+function Get-TrialPackContent { throw 'injected post-exit snapshot failure' }
+$log=__RECEIPT__; $logsFinalized=$false; $warningSawLiveChild=$false; $receiptSaved=$false
 function Save-TrialPlan($Plan,[string]$Path) {
     [IO.File]::WriteAllText($Path,($Plan | ConvertTo-Json -Depth 10))
 }
@@ -333,7 +336,7 @@ $capture=[PZTrial.TrialProcessCapture]::Start(__PYTHON__,__BASE__,__ARGUMENTS__,
 $actualChildId=$capture.Process.Id
 $initialPidWasNull=$null -eq $plan.Pid
 try {
-    try { . ([scriptblock]::Create($failureScript)) }
+    try { . ([scriptblock]::Create($failureScript)) 6>$null }
     catch { $observedError=$_.Exception.Message }
 } finally {
     [IO.File]::WriteAllText(__RELEASE__,'release')
@@ -341,7 +344,7 @@ try {
 }
 @{InitialPidWasNull=$initialPidWasNull;WarningSawLiveChild=$warningSawLiveChild;Error=$observedError;
   ActualPid=$actualChildId;LogsFinalized=$logsFinalized;Exited=$capture.Process.HasExited;
-  Plan=$plan;Status=$capture.Snapshot()} | ConvertTo-Json -Depth 10
+  Plan=$plan;ReceiptSaved=$receiptSaved;Status=$capture.Snapshot()} | ConvertTo-Json -Depth 10
 """
         values = {
             "__LAUNCHER__": ROOT / "tests/optimizer_trial/Launch-Trial.ps1",
@@ -366,6 +369,8 @@ try {
         self.assertEqual(stdout.read_bytes(), b"A" * 262144 + b"post-error stdout tail")
         self.assertEqual(stderr.read_bytes(), b"B" * 262144 + b"post-error stderr tail")
         saved = json.loads(receipt.read_text())
+        self.assertTrue(result["ReceiptSaved"])
+        self.assertEqual("ContentUnreadableAfterRun", saved["Pack"]["ContentAfter"]["reason"])
         self.assertEqual(saved["Pid"], result["ActualPid"])
         self.assertEqual(saved["JavaExitCode"], 7)
         self.assertEqual(saved["Activation"], "Incomplete")
