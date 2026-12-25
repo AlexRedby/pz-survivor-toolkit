@@ -72,6 +72,7 @@ function F.prepare(p,case,at,proof)
  local options=require('QueueTestSelection').options
  if (case=='upgrade-install'or case=='upgrade-remove')and options.upgrade_pending_edits==true
   or case=='upgrade-remove'and options.upgrade_remove_pending==true then
+  add('spareId','Base.Screwdriver',other:getItemContainer())
   ids.readers=Pending.seed(p)
  end
  local primary=add('primaryId','Base.Book',inv);local secondary=add('secondaryId','Base.Pencil',inv)

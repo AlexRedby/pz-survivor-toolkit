@@ -76,7 +76,7 @@ function F.produce(s,evidence)
      local operations=Toolkit.ActionQueueOperations
      evidence.pendingEdit=Pending.edit(player,s.ids.readers,evidence.editor,'inventoryRepair',function()
       operations.runWith({},selectAction)
-     end)
+     end,s.ids.tapeId,s.ids.spareId)
      local before=Native.snapshot(s)
      assert(before.target.container=='bag'and before.target.condition==s.ids.baseline.target.condition
       and before.tape.container=='other'and before.tape.uses==s.ids.baseline.tape.uses,'pending repair paid a native effect')

@@ -95,6 +95,12 @@ def repair_seed_errors(ids):
     world = vro or ids['case'].startswith('repair-world-')
     floor = ids['case'].startswith('repair-floor-')
     ordinary = world and not vro or floor
+    if 'readers' in ids:
+        spare = ids['spareId']
+        if (ids['case'] != 'repair-complete' or type(spare) is not int or spare <= 0
+                or spare in (ids['inputId'], ids['tapeId'], ids['bagId'], ids['otherBagId'], ids['tailId'])
+                or base.get('spare') != dict(id=spare, kind='Base.DuctTape', uses=4, container='other')):
+            return ['Pending repair requires two full rolls of tape in the same bag']
     if vro and (base.get('decoy') != dict(id=ids.get('decoyId'), kind='Base.GloveBox1', condition=20,
                                          repairs=0, container='root')
                 or ids['decoyId'] in (ids['inputId'], ids['tapeId'], ids['bagId'], ids['otherBagId'], ids['tailId'])):
@@ -147,6 +153,8 @@ def repair_result_errors(ids, result, authority):
         pose = base_target['pose'] if case == 'repair-floor-complete' else False
         if target.get('pose') != pose or result.get('floorBallastPresent') is not True:
             return ['CleanUI floor result did not preserve the exact pose or existing floor items']
+    if 'readers' in ids and result.get('spare') != before['spare']:
+        return ['Pending repair moved or consumed the spare roll']
     if vro and result.get('decoy') != before['decoy']:
         return ['VRO modified the same-type control instead of the selected target']
     consumed = case == 'repair-deplete' or not vro and (ids.get('world') or ids.get('floor'))
@@ -155,7 +163,11 @@ def repair_result_errors(ids, result, authority):
     return [] if tape == expected else ['CleanUI native fixer payment or exact remainder endpoint differs']
 
 
-def pending_read_edit(ids, editor):
+def pending_read_edit(ids, editor, row):
+    spare = ids['spareId']
+    if (any(move['itemId'] == spare for move in row['diagnostics']['transfers'])
+            or any(action.get('itemId') == spare for action in row['actions'])):
+        raise ValueError('Pending command acted on the spare input')
     first, second = ids['readers']
     readers = (first, second)
     if ([book['type'] for book in readers] != ['Base.BookCarpentry1', 'Base.BookFirstAid1']
@@ -163,7 +175,7 @@ def pending_read_edit(ids, editor):
                    or book['pages'] <= 1 for book in readers)
             or first['id'] == second['id']):
         raise ValueError('Pending edit reader identities differ')
-    return dict(queueOn=editor, canceled=editor, moved=editor, activeReader=first['id'], waitingReader=second['id'],
+    return dict(spareId=spare, queueOn=editor, canceled=editor, moved=editor, activeReader=first['id'], waitingReader=second['id'],
                 readerPages=[first['pages'], second['pages']],
                 readerAtBody=[first['pages'], second['pages'] - int(editor)])
 
@@ -184,10 +196,13 @@ def repair_evidence_errors(ids, row, selection):
             or row['editor'] is not expected_editor):
         return ['CleanUI real menu, native body or editor witness differs']
     if case == 'repair-complete' and selection.get('options', {}).get('repair_pending_edits', False):
-        expected = pending_read_edit(ids, expected_editor)
+        expected = pending_read_edit(ids, expected_editor, row)
         expected.update(target=ids['inputId'], donor=ids['tapeId'])
         if row.get('pendingEdit') != expected:
             return ['Pending repair move/cancel or native read order differs']
+        errors = loan_transfer_errors(row, ids, [ids['inputId'], ids['tapeId']])
+        if errors:
+            return errors
     elif 'pendingEdit' in row or 'readers' in ids:
         return ['Unexpected pending repair evidence']
     if vro:

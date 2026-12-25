@@ -63,6 +63,7 @@ function F.snapshot(s)
  local ids=s.ids
  local bag,other=root:getItemById(ids.bagId),root:getItemById(ids.otherBagId)
  local target,tape,tail=F.findTarget(s),root:getItemById(ids.tapeId),root:getItemById(ids.tailId)
+ local spare=ids.spareId and root:getItemById(ids.spareId)
  local decoy=ids.decoyId and root:getItemById(ids.decoyId)
  if ids.decoyId and not decoy then return end
  if not bag or not other or not target or not tail then return end
@@ -78,6 +79,7 @@ function F.snapshot(s)
  return {case=ids.case,worldPresent=object~=nil,target={id=target:getID(),kind=target:getFullType(),condition=target:getCondition(),
   repairs=target:getHaveBeenRepaired(),pose=ids.floor and (pose or false),container=pose and 'floor' or storage and target:getContainer()==storage and 'world' or endpoint(target,root,source,destination)},
   tape=tape and {id=tape:getID(),kind=tape:getFullType(),uses=tape:getCurrentUses(),container=endpoint(tape,root,source,destination)} or false,
+  spare=spare and {id=spare:getID(),kind=spare:getFullType(),uses=spare:getCurrentUses(),container=endpoint(spare,root,source,destination)},
   decoy=decoy and {id=decoy:getID(),kind=decoy:getFullType(),condition=decoy:getCondition(),
    repairs=decoy:getHaveBeenRepaired(),container=endpoint(decoy,root,source,destination)},
   floorBallastPresent=ids.floor and ballastPresent,water=tail:getFluidContainer():getAmount(),bagWorn=s.player:getWornItems():contains(bag),
@@ -140,6 +142,8 @@ function F.prepare(player,case,target,proof)
  tail:getFluidContainer():Empty();tail:getFluidContainer():addFluid(Fluid.Water,1)
  local ids={case=case,bagId=bag:getID(),otherBagId=other:getID(),inputId=damage:getID(),tapeId=tape:getID(),tailId=tail:getID(),world=world,floor=floor,decoyId=decoy and decoy:getID() or nil}
  if case=='repair-complete'and require('QueueTestSelection').options.repair_pending_edits==true then
+  local spare=assert(other:getItemContainer():AddItem('Base.DuctTape'))
+  spare:setUsedDelta(1);ids.spareId=spare:getID()
   ids.readers=Pending.seed(player)
  end
  local perk=ordinary and Perks.Aiming or Perks.Mechanics
@@ -173,7 +177,7 @@ function F.dispose(s)
  local root=player:getInventory()
  player:setPerkLevelDebug(s.perk,s.level)
  Pending.dispose(player,ids.readers)
- for _,id in ipairs({ids.inputId,ids.tapeId,ids.tailId,ids.bagId,ids.otherBagId,ids.decoyId})do
+ for _,id in ipairs({ids.inputId,ids.tapeId,ids.tailId,ids.bagId,ids.otherBagId,ids.decoyId or ids.spareId})do
   local item=id==ids.inputId and F.findTarget(s) or root:getItemById(id)
   if item then
    if id==ids.bagId or id==ids.otherBagId then

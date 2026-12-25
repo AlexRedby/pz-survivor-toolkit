@@ -42,7 +42,7 @@ function F.pages(actor,readers)
  end
  return result
 end
-function F.edit(actor,readers,editor,kind,selectAction)
+function F.edit(actor,readers,editor,kind,selectAction,selected,spare)
  local toolkit=PZSurvivorToolkit;local queue=ISTimedActionQueue.getTimedActionQueue(actor)
  local operations=toolkit.ActionQueueOperations
  local anchors={}
@@ -57,13 +57,19 @@ function F.edit(actor,readers,editor,kind,selectAction)
  selectAction()
  local pending=queue.queue[3]
  if editor then
+  local function checkSelection(action)
+   local contract=assert(toolkit.ActionQueuePolicy.inspect(action))
+   assert(contract.items[selected] and not contract.items[spare],'pending command selected the wrong input')
+  end
   assert(#queue.queue==3 and pending.toolkitWorldOperation==kind,'waiting command added native steps early')
+  checkSelection(pending)
   assert(toolkit.ActionQueue.cancel(queue,pending)and #queue.queue==2 and queue.queue[2]==anchors[2],'waiting command did not cancel atomically')
   selectAction();local moved=queue.queue[3]
   assert(#queue.queue==3 and moved~=pending and moved.toolkitWorldOperation==kind
    and toolkit.ActionQueue.move(queue,moved,anchors[2]),'waiting command did not move before the second reader')
   assert(queue.current==anchors[1]and queue.queue[2]==moved and queue.queue[3]==anchors[2],'moving command changed the active reader')
+  checkSelection(moved)
  else assert(#queue.queue>3 and pending.toolkitWorldOperation~=kind,'queue-off action was deferred')end
- return {queueOn=editor,canceled=editor,moved=editor,activeReader=readers[1].id,waitingReader=readers[2].id}
+ return {queueOn=editor,canceled=editor,moved=editor,activeReader=readers[1].id,waitingReader=readers[2].id,spareId=spare}
 end
 return F

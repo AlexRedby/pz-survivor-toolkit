@@ -14,6 +14,8 @@ def seed_errors(ids):
     try:
         case = ids['case']; before = ids['baseline']; rows = row_map(before)
         names = ('bagId', 'otherBagId', 'gunId', 'toolId', 'partId', 'primaryId', 'secondaryId', 'tailId')
+        if 'readers' in ids:
+            names += ('spareId',)
         values = [ids[name] for name in names]
         if (case not in BODY or any(type(value) is not int or value <= 0 for value in values)
                 or len(set(values)) != len(values) or before['case'] != case
@@ -41,6 +43,12 @@ def seed_errors(ids):
             return ['Removal requires the exact attached part outside inventory']
         expected_ids = {ids[key] for key in ('gunId', 'toolId', 'primaryId', 'secondaryId', 'tailId')}
         if case == 'upgrade-install': expected_ids.add(ids['partId'])
+        if 'readers' in ids:
+            spare = rows[ids['spareId']]
+            if (spare['type'] != 'Base.Screwdriver' or spare['container'] != 'other' or spare['favorite'] is not True
+                    or spare['condition'] <= 0 or rows[ids['toolId']]['condition'] <= 0):
+                return ['Pending upgrade requires two working screwdrivers in the same bag']
+            expected_ids.add(ids['spareId'])
         if rows.keys() != expected_ids:
             return ['Upgrade inventory contains unexpected watched inputs']
         ammo = before['ammunition']
@@ -101,7 +109,7 @@ def evidence_errors(row, ids, selection):
         pending = options.get('upgrade_pending_edits', False) or case == 'upgrade-remove' and options.get('upgrade_remove_pending', False)
         if pending:
             editing = row['editor']
-            expected = pending_read_edit(ids, editing)
+            expected = pending_read_edit(ids, editing, row)
             expected.update(selectedPart=ids['partId'], selectedTool=ids['toolId'])
             if editing: expected['nativeExpanded'] = True
             if row.get('pendingEdit') != expected:

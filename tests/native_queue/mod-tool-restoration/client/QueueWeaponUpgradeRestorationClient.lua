@@ -39,7 +39,7 @@ function C.produce(s,evidence)
   operations.runWith({},option.onSelect,option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6,option.param7,option.param8)
  end
  if ids.readers then
-  evidence.pendingEdit=Pending.edit(p,ids.readers,evidence.editor,kind,selectOption)
+  evidence.pendingEdit=Pending.edit(p,ids.readers,evidence.editor,kind,selectOption,ids.toolId,ids.spareId)
   local tool=assert(inv:getItemWithIDRecursiv(ids.toolId))
   local bag=assert(inv:getItemById(ids.otherBagId))
   assert(gun:getWeaponPart(ids.partType)==slot and part:getContainer()==partSource
