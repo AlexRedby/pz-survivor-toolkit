@@ -119,29 +119,39 @@ owns=function(episode)
  return ok and callback==episode.nativeCallback and owner==ISCharacterScreen and method==episode.method
 end
 Producer.owns=owns
+local function groomingBody(episode,action)
+ return action.Type==episode.profile.body and action.maxTime==300
+  and action[episode.profile.styleField]==episode.style
+end
+local function toolEquip(action)
+ return action.Type=='ISEquipWeaponAction' and action.primary==true
+  and (action.twoHands==nil or action.twoHands==false) and action.maxTime==50
+end
+local function notifyConsumer(episode,action)
+ episode.currentAction=action
+ local ok=pcall(episode.consumer.observe,episode,action)
+ if not ok then episode.invalid=true end
+end
 local function observeAction(action)
  local episode=active
  if not episode or episode.finalizing or episode.invalid or episode.seen[action] then return end
  if not episode.source()or action.character~=episode.actor then episode.invalid=true;return end
  episode.seen[action]=true
- local root=episode.actor:getInventory()
  if episode.stage==1 then
-  if not episode.approach and action.Type==episode.profile.body and action.item
-   and action.item==episode.actor:getPrimaryHandItem() and action.maxTime==300
-   and action[episode.profile.styleField]==episode.style then
+  if not episode.approach and groomingBody(episode,action) and action.item
+   and action.item==episode.actor:getPrimaryHandItem() then
    episode.tool,episode.body,episode.currentAction=action.item,action,action
    episode.sharedUse,episode.stage=true,4
    return
   end
   if action.Type=='ISEquipWeaponAction'and not episode.approach then
    local belt=Belt.capture(episode.actor,action.item)
-   if not belt or action.primary~=true or action.twoHands~=nil and action.twoHands~=false
-    or action.maxTime~=50 or action.fromHotbar~=true or action.hotbar~=belt.hotbar then episode.invalid=true;return end
+   if not belt or not toolEquip(action) or action.fromHotbar~=true or action.hotbar~=belt.hotbar then
+    episode.invalid=true;return
+   end
    episode.tool,episode.equip,episode.belt=action.item,action,belt
-   episode.stage,episode.currentAction=3,action
-   local ok=pcall(episode.consumer.observe,episode,action)
-   if not ok then episode.invalid=true end
-   return
+   episode.stage=3
+   return notifyConsumer(episode,action)
   end
   if action.Type=='ISQueueActionsAction'and not episode.approach and episode.approachOwner then
    local command=own(action,'toolkitQueueCommand')
@@ -152,24 +162,21 @@ local function observeAction(action)
     episode.approach,episode.approachSource=action,source;return
    end
   end
+  local root=episode.actor:getInventory()
   if action.Type~='ISInventoryTransferAction'or not action.item or action.destContainer~=root
    or action.srcContainer==root or action.srcContainer~=action.item:getContainer()
    or episode.approach and(action.srcContainer~=episode.approachSource
     or not episode.approachOwner.isContainer(episode.approach,action.srcContainer,episode.actor))then episode.invalid=true;return end
-  episode.tool,episode.pickup=action.item,action
+  episode.tool,episode.pickup,episode.inventory=action.item,action,root
  elseif episode.stage==2 then
-  if action.Type~='ISEquipWeaponAction'or action.item~=episode.tool or action.primary~=true
-   or action.twoHands~=nil and action.twoHands~=false or action.maxTime~=50 then episode.invalid=true;return end
+  if not toolEquip(action) or action.item~=episode.tool then episode.invalid=true;return end
   episode.equip=action
  elseif episode.stage==3 then
-  if action.Type~=episode.profile.body or action.item~=episode.tool or action.maxTime~=300
-   or action[episode.profile.styleField]~=episode.style then episode.invalid=true;return end
+  if not groomingBody(episode,action) or action.item~=episode.tool then episode.invalid=true;return end
   episode.body=action
  else episode.invalid=true;return end
  episode.stage=episode.stage+1
- episode.currentAction=action
- local ok=pcall(episode.consumer.observe,episode,action)
- if not ok then episode.invalid=true end
+ notifyConsumer(episode,action)
 end
 observe=function(action)
  local ok=pcall(observeAction,action)

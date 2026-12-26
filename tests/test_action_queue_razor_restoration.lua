@@ -22,6 +22,14 @@ local function prepared(editorEnabled,kind)
   secondary=kind.axeGrip=='both' and previous or f.tool(814,'Base.Pen',f.inventory)
  else previous=f.tool(810,'Base.Pen',f.inventory) end
  f.player.secondary=secondary
+ -- Native trim prefers a razor and haircut prefers scissors. Neither may
+ -- switch to an earlier inventory candidate once the menu has chosen.
+ local spare,other
+ if kind.alternative then
+  other=f.tool(815,kind.alternative,f.inventory)
+  spare=f.tool(816,kind.tool,f.inventory)
+  spare.isBroken=function()return true end
+ end
  local razor=f.tool(811,kind.tool)
  f.player.primary=previous
  if kind.body=='ISCutHair'then e.ISCharacterScreen.onCutHair(f.player,kind.style,300)
@@ -36,6 +44,8 @@ local function prepared(editorEnabled,kind)
   assert(t.ActionQueueApproach.isContainer(approach,f.source,f.player))
  end
  assert(pickup.Type=='ISInventoryTransferAction'and equip.Type=='ISEquipWeaponAction'and body.Type==kind.body and body.item==razor and body.maxTime==300)
+ assert(pickup.item==razor and equip.item==razor,'preparation and grooming chose different tools')
+ if spare then spare.isBroken=function()return false end end
  assert(pickup.toolkitQueueOperation==equip.toolkitQueueOperation and equip.toolkitQueueOperation==body.toolkitQueueOperation
   and body.toolkitQueueOperation==cleanup.toolkitQueueOperation,'native operation lost its single ownership token')
  local state=assert(t.ActionQueueSettlement.operationState(pickup))
@@ -49,7 +59,7 @@ local function prepared(editorEnabled,kind)
  state=assert(t.ActionQueueSettlement.operationState(body))
  assert(state.borrowings[1].state=='active','only actual native pickup may earn the carried tool loan')
  f.start(body)
- return f,previous,razor,body,cleanup,secondary
+ return f,previous,razor,body,cleanup,secondary,spare,other
 end
 -- A second native menu command uses the scissors already in the player's hand.
 -- Keep its token independent, and return the paid loan only after its last use.
@@ -218,14 +228,14 @@ for _,kind in ipairs({
  {tool='Base.Razor',body='ISTrimBeard',style='Moustache',axeGrip='both'},
  {tool='Base.Razor',body='ISTrimBeard',style='Moustache',required=true},
  {tool='Base.Scissors',body='ISCutHair',style='Fabian',axeGrip='primary'},
- {tool='Base.Razor',body='ISTrimBeard',style='Moustache'},
+ {tool='Base.Razor',body='ISTrimBeard',style='Moustache',alternative='Base.Scissors'},
  {tool='Base.Scissors',body='ISTrimBeard',style='Moustache'},
  {tool='Base.Scissors',body='ISCutHair',style='Bald',empty=true},
  {tool='Base.Razor',body='ISTrimBeard',style='Moustache',empty=true},
- {tool='Base.Scissors',body='ISCutHair',style='Fabian'},
+ {tool='Base.Scissors',body='ISCutHair',style='Fabian',alternative='Base.Razor'},
 })do
 for _, editorEnabled in ipairs({true, false}) do
- local f,previous,razor,body,cleanup,secondary=prepared(editorEnabled,kind)
+ local f,previous,razor,body,cleanup,secondary,spare,other=prepared(editorEnabled,kind)
  local q,t=f.queue,f.env.PZSurvivorToolkit
  f.dispatch(body,'perform')
  local visual=f.player:getHumanVisual()
@@ -247,6 +257,7 @@ for _, editorEnabled in ipairs({true, false}) do
  assert(#q.queue==1 and returned.Type=='ISInventoryTransferAction'and returned.item==razor
   and returned.srcContainer==f.inventory and returned.destContainer==f.source,'earned native restore must precede the exact borrowed return')
  f.start(returned);f.dispatch(returned,'perform')
+ if spare then assert(spare.container==f.inventory and other.container==f.inventory,'cleanup moved an unselected tool') end
  local state=assert(t.ActionQueueSettlement.operationState(body))
  assert(#q.queue==0 and razor.container==f.source and f.player.primary==previous and #f.effects==2
   and #state.borrowings==1 and state.borrowings[1].state=='completed'
@@ -303,6 +314,24 @@ g.start(chosen);g.dispatch(chosen,'perform')
 local remaining=assert(g.env.PZSurvivorToolkit.ActionQueueSettlement.operationState(trim))
 assert(g.player.primary==selected and borrowed.container==g.inventory and #g.effects==1 and #g.queue.queue==0
  and remaining.borrowings[1].state=='active','later explicit choice replayed restoration or silently paid the unreturned loan')
+
+-- A later secondary choice leaves a one-handed primary return independent.
+do
+ local f,previous,tool,body,cleanup=prepared(true)
+ local pen=f.tool(813,'Base.Pencil',f.inventory)
+ f.env.ISInventoryPaneContextMenu.OnSecondWeapon({pen},0)
+ local choice=f.queue.queue[#f.queue.queue]
+ assert(choice.item==pen and not choice.primary)
+ f.dispatch(body,'perform')
+ for _,kind in ipairs({'ISQueueActionsAction','ISEquipWeaponAction','ISQueueActionsAction','ISInventoryTransferAction'})do
+  local row=f.queue.current
+  assert(row.Type==kind and row~=choice,'secondary choice displaced the primary return')
+  f.start(row);f.dispatch(row,'perform')
+ end
+ assert(f.queue.current==choice and f.player.primary==previous and tool.container==f.source)
+ f.start(choice);f.dispatch(choice,'perform')
+ assert(f.player.secondary==pen and f.player.primary==previous and not f.queue.current)
+end
 
 -- A secondary-only request is still pending when the older cleanup runs.
 -- Restoring a shared grip would overwrite that later choice.

@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.227
+
+- Shaving and haircuts now share the checks for taking tools from carried bags and respecting later hand choices. The game still selects the razor or scissors.
+
 ### 0.2.226
 
 - Hair and beard dyeing now use the same inventory checks as other equipment returns to verify the selected dye. Headwear still returns only after the dye is spent and the new color is visible.

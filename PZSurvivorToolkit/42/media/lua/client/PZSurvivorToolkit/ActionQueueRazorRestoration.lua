@@ -5,7 +5,7 @@ local Heavy = require 'PZSurvivorToolkit/ActionQueueHeavyPickup'
 local Generator = require 'PZSurvivorToolkit/ActionQueueGeneratorReturn'
 local Belt = require 'PZSurvivorToolkit/ActionQueueBeltTool'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
-local reference, inRoot = Preparation.reference, Preparation.inRoot
+local reference, inRoot, revision = Preparation.reference, Preparation.inRoot, Preparation.handRevision
 local Razor = {}
 Toolkit.ActionQueueRazorRestoration = Razor
 local Shared = require 'PZSurvivorToolkit/ActionQueueSharedTool'
@@ -68,77 +68,86 @@ local function episodeHands(episode, incoming, bothHands)
     return Toolkit.ActionQueueEquip.restorationHands(episode.actor, incoming, bothHands, tool and {attachedTool=tool})
 end
 
+-- A belt equip starts its own hand restoration without a bag loan.
+local function beginSelection(episode, action, settlement)
+    local selected = reference(episode.tool)
+    if action == episode.pickup then
+        if selected.kind ~= 'Base.Razor' and selected.kind ~= 'Base.Scissors' then return end
+        if not Toolkit.ActionQueuePolicy.matchesNative(action) or not Preparation.isCarriedPickup(action, episode)
+            or episode.actor:isEquipped(episode.tool) then return end
+    end
+    if not Toolkit.Settings.actionQueue() and not settlement.beginIndependentRestoration(episode, action) then return end
+    episode.selection = selected
+    return true
+end
+
+local function observeEquip(episode, action, settlement)
+    local actor, tool = episode.actor, episode.tool
+    local function guard(value)
+        -- Native Host isValid resolves the inventory ID after begin. The
+        -- original menu reference may still be present at capture time.
+        local canonical = currentTool(episode)
+        return canonical ~= nil and value == action and episode.source()
+            and (value.item == canonical or isClient() and value.item == tool)
+            and isPrimaryEquip(value, actor, value.item, false, episode.belt)
+            and (not episode.belt or Belt.current(actor, canonical) ~= nil)
+    end
+    -- Record intent when queued. The old grip is known only at equip time.
+    local primaryRevision = revision(actor, true, false)
+    local bothRevision = revision(actor, true, true)
+    episode.equipHandle = settlement.observePreparation(action, {
+        guard = guard,
+        capture = function()
+            local before, drop
+            if not episode.belt and Generator.holding(actor) then
+                local reason
+                episode.generator, reason = Generator.arm(actor, currentTool(episode), action)
+                if Generator.trace then pcall(Generator.trace, action, 'arm', reason or 'armed') end
+                drop = episode.generator
+                if not drop then return end
+            else
+                before = episodeHands(episode)
+                if not before and not episode.belt then drop = Heavy.capture(actor) end
+            end
+            if drop then
+                local grip = {item=drop.item, requiresBoth=true, handWeapon=false, handgun=false}
+                before = {primary=grip, secondary=grip}
+            end
+            if not before then return end
+            episode.bothHands = Preparation.sharedGrip(before)
+            episode.revision = episode.bothHands and bothRevision or primaryRevision
+            if episode.revision ~= nil then return {hands=before, drop=drop} end
+        end,
+        observed = function(_, before)
+            local after = episodeHands(episode)
+            if not after or not after.primary or after.primary.item ~= currentTool(episode) then return false end
+            if before.drop and not episode.generator and Heavy.placed(before.drop) then episode.drop = before.drop end
+            if not episode.hand then
+                local reason
+                episode.hand, reason = Hand.capture(before.hands, after, after.primary)
+                if episode.generator and Generator.trace then pcall(Generator.trace, action, 'hand-observed', reason or 'captured') end
+            end
+            return episode.hand ~= nil
+        end,
+    })
+end
+
 function Razor.observe(episode, action)
     if not Toolkit.ActionQueueRazorProducer.owns(episode) then return end
-    local settlement, policy = Toolkit.ActionQueueSettlement, Toolkit.ActionQueuePolicy
-    local actor, tool = episode.actor, episode.tool
-    if episode.belt and action == episode.equip then
-        episode.selection = reference(tool)
-        if not Toolkit.Settings.actionQueue() and not settlement.beginIndependentRestoration(episode, action) then return end
-    end
+    local settlement = Toolkit.ActionQueueSettlement
     if action == episode.pickup then
-        local selected = reference(tool)
-        if (selected.kind ~= 'Base.Razor' and selected.kind ~= 'Base.Scissors') or not policy.matchesNative(action)
-            or not policy.isOrdinaryTransfer(action) or not policy.isCarriedContainer(action.srcContainer, actor)
-            or actor:isEquipped(tool) then return end
-        if not Toolkit.Settings.actionQueue() and not settlement.beginIndependentRestoration(episode, action) then return end
-        local source, root = action.srcContainer, actor:getInventory()
-        episode.selection = selected
-        episode.loan = settlement.observePickup(action, source, root, function(value)
+        local actor, policy = episode.actor, Toolkit.ActionQueuePolicy
+        if not beginSelection(episode, action, settlement) then return end
+        episode.loan = settlement.observePickup(action, action.srcContainer, actor:getInventory(), function(value)
             return value.character == actor and episode.source() and policy.matchesNative(value)
         end)
-    elseif (episode.loan or episode.belt) and action == episode.equip then
-        settlement.rememberPreparation(action, Toolkit.ActionQueueDefinitions.inspect)
-        local function guard(value)
-            -- Native Host isValid resolves the inventory ID after begin. The
-            -- original menu reference may still be present at capture time.
-            local canonical = currentTool(episode)
-            return canonical ~= nil and value == action and episode.source()
-                and (value.item == canonical or isClient() and value.item == tool)
-                and isPrimaryEquip(value, actor, value.item, false, episode.belt)
-                and (not episode.belt or Belt.current(actor, canonical) ~= nil)
-        end
-        local intent = Toolkit.ActionQueueTidyIntent
-        local primaryRevision = intent.handRequestRevision(actor, false)
-        local bothRevision = intent.handRequestRevision(actor, true)
-        episode.equipHandle = settlement.observePreparation(action, {
-            guard = guard,
-            capture = function()
-                local before, drop
-                if not episode.belt and Generator.holding(actor) then
-                    local reason
-                    episode.generator, reason = Generator.arm(actor, currentTool(episode), action)
-                    if Generator.trace then pcall(Generator.trace, action, 'arm', reason or 'armed') end
-                    drop = episode.generator
-                    if not drop then return end
-                else
-                    before = episodeHands(episode)
-                    if not before and not episode.belt then drop = Heavy.capture(actor) end
-                end
-                if drop then
-                    local grip = {item=drop.item, requiresBoth=true, handWeapon=false, handgun=false}
-                    before = {primary=grip, secondary=grip}
-                end
-                if not before then return end
-                episode.bothHands = Preparation.sharedGrip(before)
-                episode.revision = episode.bothHands and bothRevision or primaryRevision
-                if episode.revision ~= nil then return {hands=before, drop=drop} end
-            end,
-            observed = function(_, before)
-                local after = episodeHands(episode)
-                if not after or not after.primary or after.primary.item ~= currentTool(episode) then return false end
-                if before.drop and not episode.generator and Heavy.placed(before.drop) then episode.drop = before.drop end
-                if not episode.hand then
-                    local reason
-                    episode.hand, reason = Hand.capture(before.hands, after, after.primary)
-                    if episode.generator and Generator.trace then pcall(Generator.trace, action, 'hand-observed', reason or 'captured') end
-                end
-                return episode.hand ~= nil
-            end,
-        })
-    elseif (episode.loan or episode.belt) and action == episode.body then
-        settlement.rememberPreparation(action, Toolkit.ActionQueueDefinitions.inspect)
+        return
     end
+    if not (episode.loan or episode.belt) then return end
+    if action ~= episode.equip and action ~= episode.body then return end
+    if episode.belt and action == episode.equip and not beginSelection(episode, action, settlement) then return end
+    settlement.rememberPreparation(action, Toolkit.ActionQueueDefinitions.inspect)
+    if action == episode.equip then observeEquip(episode, action, settlement) end
 end
 
 local function restore(episode, parent)
@@ -153,13 +162,11 @@ local function restore(episode, parent)
         report('return', 'preparation-unconfirmed')
         return
     end
-    local function hands(_, incoming, bothHands) return episodeHands(episode, incoming, bothHands) end
-    local revision = Toolkit.ActionQueueTidyIntent.handRequestRevision
     local function eligible()
-        return enabled(actor) and episode.source() and revision(actor, episode.bothHands) == episode.revision
+        return enabled(actor) and episode.source() and revision(actor, true, episode.bothHands) == episode.revision
     end
     if not eligible() then Generator.cancel(episode.generator); return end
-    local proposal, plan = Hand.propose(episode.hand, hands(actor))
+    local proposal, plan = Hand.propose(episode.hand, episodeHands(episode))
     if not proposal then report('proposal', plan); return end
     local borrowed = currentTool(episode)
     if not borrowed then return end
@@ -191,7 +198,7 @@ local function restore(episode, parent)
         if episode.belt and not unequipBelt then return end
         action = ISUnequipAction:new(actor, borrowed, 50)
     else
-        if not previous or not hands(actor, previous, bothHands) then return end
+        if not previous or not episodeHands(episode, previous, bothHands) then return end
         action = ISEquipWeaponAction:new(actor, previous, 50, true, bothHands)
     end
     ops.adopt(action, token)
@@ -223,16 +230,16 @@ local function restore(episode, parent)
             if not bound(value) or not eligible() then Generator.cancel(generator); return false end
             local current
             if generator then
-                current = hands(actor)
+                current = episodeHands(episode)
             elseif drop then
                 if not settlement.earned(pickupHandle) or not Heavy.restoredRoot(drop) then return false end
-                current = hands(actor)
+                current = episodeHands(episode)
             else
-                current = hands(actor, previous, bothHands)
+                current = episodeHands(episode, previous, bothHands)
             end
             return Hand.consume(episode.hand, proposal, current) ~= nil
         end,
-        capture = function() return hands(actor) end,
+        capture = function() return episodeHands(episode) end,
         observed = function(_, before)
             if generator then return Generator.observed(generator) end
             if drop then
@@ -240,7 +247,7 @@ local function restore(episode, parent)
                 return item ~= nil and actor:getPrimaryHandItem() == item and actor:getSecondaryHandItem() == item
                     and before.primary and before.primary.item == currentTool(episode)
             end
-            local after = hands(actor)
+            local after = episodeHands(episode)
             return after and (after.primary and after.primary.item) == previous and before.primary
                 and before.primary.item == currentTool(episode)
                 and (after.secondary and after.secondary.item) == (plan.expected.secondary and plan.expected.secondary.item)

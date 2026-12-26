@@ -7,7 +7,7 @@ local function fixture(change)
  local f=assert(loadfile(ProjectRoot..'/tests/support/action_queue_native.lua'))()
  f.native('shared/TimedActions/ISEquipWeaponAction.lua');f.native('shared/TimedActions/ISTrimBeard.lua')
  f.native('shared/TimedActions/ISInventoryTransferUtil.lua');f.native('shared/luautils.lua')
- local belt=change=='belt' or change=='belt-extra' or change=='belt-occupied'
+ local belt=change=='belt' or change=='belt-extra' or change=='belt-occupied' or change=='belt-two-hands'
  local actor,tool=f.player,f.item(belt and 'Base.Scissors' or 'Base.Razor')
  actor.class='IsoPlayer';actor.isLocalPlayer=function()return true end
  actor.getPrimaryHandItem=function()return actor.primary end
@@ -133,6 +133,10 @@ local function fixture(change)
  local record={owner=ISCharacterScreen,method='onTrimBeard',callback=callback}
  local queued={};local token={}
  ISTimedActionQueue.add=function(action)
+  if action.Type=='ISEquipWeaponAction' then
+   if change=='belt-two-hands' then action.twoHands=true end
+   if change=='secondary' then action.primary=false end
+  end
   action.toolkitQueueOperation=token;queued[#queued+1]=action;producer.observe(action)
  end
  local wrapper=function(...)
@@ -185,7 +189,7 @@ assert(not beltTools.current(actor,tool),'a stale slot model must not qualify as
 local _,heldUses,heldPreparations,heldNative=fixture('held')
 assert(#heldUses==1 and heldUses[1].sharedUse and heldUses[1].body==heldNative[1] and #heldPreparations==0,
  'using a held tool creates no new pickup or equipment observation')
-for _,case in ipairs({'disabled','root','helper','source','operation-source','extra','belt-extra','belt-occupied','metadata-throws','observer-throws'})do
+for _,case in ipairs({'disabled','root','helper','source','operation-source','extra','secondary','belt-extra','belt-occupied','belt-two-hands','metadata-throws','observer-throws'})do
  local _,done,_,native=fixture(case)
  assert(#done==0,'unsupported producer earned finish: '..case)
  assert(#native>=1,'fallback lost native work: '..case)
