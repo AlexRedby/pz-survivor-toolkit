@@ -124,6 +124,7 @@ local function fixture(client,options)
         end
         f.dispatch(row,'perform')
     end
+    f.newTool=f.tool
     f.step,f.receipt,f.body,f.tool,f.primary,f.secondary,f.animal,f.equip=step,receipt,body,tool,primary,secondary,animal,equip
     return f
 end
@@ -169,6 +170,21 @@ for _,client in ipairs({false,true})do
     local noSquare=fixture(client,{flagFalse=true,membership='exact',noSquare=true})
     start(noSquare);complete(noSquare)
     assert(not noSquare.squareReads and noSquare.player.primary==noSquare.tool,'nil native square acquired slaughter return')
+    -- A different tool at Started cannot earn a return, even if the original
+    -- grip is back by the time the native action completes.
+    for _,two in ipairs({false,true})do
+        local changed=fixture(client,{two=two})
+        local hand=two and 'secondary' or 'primary'
+        local other=changed.newTool(3806,changed.tool:getFullType(),changed.inventory)
+        changed.afterEquip(changed.tool,function()changed.player[hand]=other end)
+        start(changed)
+        assert(changed.player[hand]==other,'tool substitution did not reach slaughter start')
+        changed.player[hand]=changed.tool
+        complete(changed)
+        assert(changed.kills==1 and changed.player.primary==changed.tool
+            and changed.player.secondary==(two and changed.tool or changed.secondary),
+            'temporary '..hand..' substitution earned slaughter restoration')
+    end
     local stopped=fixture(client);start(stopped)
     stopped.body:forceStop();stopped.stop(stopped.body,client);if client then stopped.receipt('canceled')end;drain(stopped)
     assert(stopped.player.primary==stopped.tool and not stopped.kills,'interrupted slaughter earned return or killed animal')

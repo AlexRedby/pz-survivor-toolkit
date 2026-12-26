@@ -168,10 +168,12 @@ end
 
 -- A pending row may reference an old Host replica. At actual tool use,
 -- the primary hand must hold the current member of the original inventory.
-function Preparation.heldPrimary(target)
+-- The producer decides whether this operation requires both hands.
+function Preparation.heldPrimary(target,bothHands)
     local item=inRoot(target.inventory,target.input)
-    if item and target.actor:getInventory()==target.inventory
-        and target.actor:getPrimaryHandItem()==item then return item end
+    local actor=target.actor
+    if item and actor:getInventory()==target.inventory and actor:getPrimaryHandItem()==item
+        and (not bothHands or actor:getSecondaryHandItem()==item) then return item end
 end
 
 function Preparation.currentVehiclePart(target)

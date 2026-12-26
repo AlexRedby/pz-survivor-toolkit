@@ -41,13 +41,12 @@ local function graveHalf(square)
     end
 end
 local function observeStarted(action,target)
-    local item=Preparation.heldPrimary(target)
+    local item=Preparation.heldPrimary(target,target.effect=='grave')
     if not item or not instanceof(item,'InventoryItem') or not present(target) then return end
     if target.effect=='cover' then
         if not action:predicatePickAxe(item) then return end
         return {input=item}
     end
-    if target.actor:getSecondaryHandItem()~=item then return end
     local square,grave=target.square,target.object
     local direction=grave:getModData().spriteType=='sprite1' and -1 or 1
     local other=getCell():getGridSquare(square:getX()+(grave:getNorth() and 0 or direction),
@@ -59,8 +58,8 @@ local function observeStarted(action,target)
 end
 local function paid(action,target,snapshot,outcome)
     if isClient() and outcome~='completed' then return false end
-    local item=target.inventory:getItemById(target.input.id)
-    if not choose(target,item) or item:getContainer()~=target.inventory then return false end
+    local item=Preparation.root(target)
+    if not item or not instanceof(item,'InventoryItem') then return false end
     if target.effect=='cover' then
         return action.item==target.object and target.object:getObjectIndex()==-1
             and not target.square:getObjects():contains(target.object)

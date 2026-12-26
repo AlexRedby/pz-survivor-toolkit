@@ -629,6 +629,15 @@ return function(client,options)
         dispatch=dispatch,phase=phase,remove=remove,start=start,deliver=deliver,stop=stop,transactions=transactions,events=events,adjacent=adjacent,
         effects=effects,engineTrace=engineTrace,bag=bag,createCarriedBag=carriedBag,hotbar=hotbar,acknowledge=acknowledge,world=world,origin=origin,
         duringReturnLookup=duringReturnLookup,
+        -- queue:tick() calls Lifecycle.started for the next row before the
+        -- fixture drives its native start. Change hands before that boundary.
+        afterEquip=function(item,callback)
+            local phase=client and 'perform' or 'complete'
+            assert(env.PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-after-equip',{
+                finish=function(row,completed,ok)
+                    if ok and completed==phase and row.Type=='ISEquipWeaponAction' and row.item==item then callback() end
+                end}))
+        end,
         setQueueEnabled=function(value)options.queue=value end,
         advance=function(milliseconds)
             assert(type(milliseconds)=='number'and milliseconds>=0,'clock advance must be nonnegative')

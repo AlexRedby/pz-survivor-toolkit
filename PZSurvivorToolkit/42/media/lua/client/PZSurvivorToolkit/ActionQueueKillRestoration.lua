@@ -2,17 +2,11 @@
 -- selected pocket weapon after native completion and an observed dead target.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation=require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local Kill={}
 Toolkit.ActionQueueKillRestoration=Kill
 local installed
 local methods={'new','isValid','waitToStart','update','start','stop','perform','complete','kill','canKillAnimal','getDuration'}
-local function root(target)
-    local saved=target.input
-    if not saved then return end
-    local item=target.inventory:getItemById(saved.id)
-    if item and item:getID()==saved.id and item:getFullType()==saved.kind
-        and (isClient() or item==saved.item) and item:getContainer()==target.inventory then return item end
-end
 local function matchesBody(action,target)
     local class=target.binding.class
     if action.character~=target.actor or action.animal~=target.object or action.weapon~=nil
@@ -29,27 +23,22 @@ local function preparation(action,target)
     if not item or item:getContainer()~=target.inventory or item:isBroken() or not item:hasTag(ItemTag.KILL_ANIMAL)
         or (action.twoHands==true)~=(item:isTwoHandWeapon()==true) then return end
     if target.input then
-        if item~=root(target) or (action.twoHands==true)~=target.twoHands then return end
+        if item~=Preparation.root(target) or (action.twoHands==true)~=target.twoHands then return end
     else
         -- Observe the stock producer's actual selection instead of scanning
         -- pockets again. Generic admission also authenticates this equip body.
-        target.input={item=item,id=item:getID(),kind=item:getFullType()}
+        target.input=Preparation.reference(item)
         target.twoHands=action.twoHands==true
     end
     return 'gear'
-end
-local function grip(target)
-    local item=root(target)
-    return item and target.actor:getPrimaryHandItem()==item
-        and (not target.twoHands or target.actor:getSecondaryHandItem()==item)
 end
 local function observeStarted(action,target)
     if target.startObserved then return end
     target.startObserved=true
     local animal=target.object
-    local item=root(target)
+    local item=Preparation.heldPrimary(target,target.twoHands)
     if not item or item:isBroken() or not item:hasTag(ItemTag.KILL_ANIMAL)
-        or not grip(target) or not matchesBody(action,target)
+        or not matchesBody(action,target)
         or animal:getHealth()<=0 or not action:isValid() then return end
     local square=animal:getSquare()
     if not square then return end
@@ -63,7 +52,8 @@ local function observeStarted(action,target)
     return {input=item}
 end
 local function paid(action,target,snapshot)
-    if not target.binding.current() or not matchesBody(action,target) or not grip(target) then return false,true end
+    if not target.binding.current() or not matchesBody(action,target)
+        or not Preparation.heldPrimary(target,target.twoHands) then return false,true end
     -- Host may remove its live replica before Done. Absence, a new corpse, or
     -- another animal never authenticates this result: the admitted reference
     -- itself must carry the dead state. The shared owner also requires Done.

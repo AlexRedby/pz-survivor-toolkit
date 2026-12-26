@@ -168,6 +168,7 @@ local original = item(42, 'Base.Shovel', inventory)
 local replica = item(42, 'Base.Shovel', inventory)
 local target = {actor=actor, inventory=inventory, input=tools.reference(original)}
 actor.getPrimaryHandItem = function(self) return self.grip end
+actor.getSecondaryHandItem = function(self) return self.secondary end
 actor.getInventory = function(self) return self.inventory end
 inventory.getItemById = function(self) return self.current end
 actor.inventory, actor.grip, inventory.current = inventory, original, original
@@ -177,6 +178,11 @@ actor.grip, inventory.current = replica, replica
 assert(not tools.heldPrimary(target), 'SP accepted a foreign shovel')
 client = true
 assert(tools.heldPrimary(target) == replica, 'Host lost the current replica')
+actor.secondary = original
+assert(not tools.heldPrimary(target, true), 'a stale secondary proxy authorized a two-handed grip')
+assert(tools.heldPrimary(target) == replica, 'a one-handed action claimed the secondary hand')
+actor.secondary = replica
+assert(tools.heldPrimary(target, true) == replica, 'Host lost the current two-handed grip')
 actor.grip = original
 assert(not tools.heldPrimary(target), 'a stale hand proxy authorized restoration')
 actor.grip, actor.inventory = replica, {}

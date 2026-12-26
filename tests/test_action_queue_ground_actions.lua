@@ -182,6 +182,18 @@ for _,client in ipairs({false,true})do
         assert(not blocked.body and not blocked.payments and blocked.tool.container==blocked.source)
     end
 end
+-- The native grave action can fill both halves even without a matching
+-- secondary grip. That effect alone does not earn a tool return.
+for _,client in ipairs({false,true})do
+    local f=fixture('grave',client)
+    local other=f.newTool(3104,f.tool:getFullType(),f.inventory)
+    f.afterEquip(f.tool,function() f.player.secondary=other end)
+    drain(f,f.body)
+    assert(f.player.secondary==other,'shovel substitution did not reach grave filling')
+    drain(f)
+    assert(f.payments==2 and f.tool.container==f.inventory and f.player.primary==f.tool and f.player.secondary==other,
+        'grave filling restored a shovel without its two-handed grip')
+end
 -- Native Stop keeps its prepared tool grip and location, including when the
 -- former ForceReequip option is enabled and Host confirms cancellation.
 for _,client in ipairs({false,true})do
