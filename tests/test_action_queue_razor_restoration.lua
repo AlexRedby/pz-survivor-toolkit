@@ -453,14 +453,13 @@ do
 end
 string.contains=originalContains
 
--- The shipped P4-free startup path must also restore an originally empty hand
--- with the editor disabled. This native root-inventory pair earns no transfer.
-do
- local f=create(false,{p4=false,razor=true,queue=false,belt=true})
+local function finishBeltTrim(editor,occupied)
+ local f=create(false,{p4=false,razor=true,queue=editor,belt=true})
  local e,q,t=f.env,f.queue,f.env.PZSurvivorToolkit
  local scissors=f.tool(851,'Base.Scissors',f.inventory)
  local secondary=f.tool(852,'Base.Pen',f.inventory)
- f.player.secondary=secondary
+ local previous=occupied and f.tool(855,'Base.Hammer',f.inventory) or nil
+ f.player.primary,f.player.secondary=previous,secondary
  local slot=f.hotbar.availableSlot[2].def
  f.hotbar:attachItem(scissors,slot.attachments.Screwdriver,2,slot,false)
  assert(t.ActionQueueRazorRestoration.enabled(f.player),'default P4-free startup did not enable native belt tools')
@@ -475,6 +474,15 @@ do
  assert(f.player.primary==scissors and f.player.secondary==secondary
   and f.player:getAttachedItem(slot.attachments.Screwdriver)==nil)
  f.start(body);f.dispatch(body,'perform')
+ assert(q.current==cleanup)
+ return f,scissors,secondary,slot,body,cleanup,previous
+end
+
+-- The shipped P4-free startup path must also restore an originally empty hand
+-- with the editor disabled. This native root-inventory pair earns no transfer.
+do
+ local f,scissors,secondary,slot,body,cleanup=finishBeltTrim(false,false)
+ local q,t=f.queue,f.env.PZSurvivorToolkit
  f.start(cleanup);f.dispatch(cleanup,'perform')
  local restore=q.current
  assert(#q.queue==1 and restore.Type=='ISUnequipAction'and restore.fromHotbar and restore.item==scissors,
@@ -486,6 +494,42 @@ do
   'native belt unequip did not restore original assignment and independent secondary hand')
  assert(#f.effects==0 and #t.ActionQueueSettlement.operationState(body).borrowings==0,
   'root belt cleanup performed an inventory transfer')
+end
+
+-- A manual primary choice made after the belt return was queued supersedes it.
+-- Observe the grip and attachment before the manual equip can hide the return.
+for _,occupied in ipairs({false,true})do
+ local f,scissors,secondary,slot,body,cleanup,previous=finishBeltTrim(occupied,occupied)
+ local e,p,q,t=f.env,f.player,f.queue,f.env.PZSurvivorToolkit
+ local selected=f.tool(853,'Base.Pencil',f.inventory)
+ local attachment=slot.attachments.Screwdriver
+ e.ISInventoryPaneContextMenu.readItem(f.book(854,f.inventory),0)
+ local reader=q.queue[#q.queue]
+ assert(reader.Type=='ISReadABook')
+
+ local restore,choice
+ f.beforeAllocation(previous and 'ISEquipWeaponAction' or 'ISUnequipAction',previous or scissors,function(row)
+  assert(previous or row.fromHotbar)
+  restore=row
+  local intent=t.ActionQueueTidyIntent
+  local revision=intent.primaryRequestRevision(p)
+  e.ISInventoryPaneContextMenu.OnPrimaryWeapon({selected},0)
+  choice=q.queue[#q.queue]
+  assert(revision~=nil and intent.primaryRequestRevision(p)~=revision
+   and choice.Type=='ISEquipWeaponAction'and choice.primary and choice.item==selected)
+ end)
+ f.start(cleanup);f.dispatch(cleanup,'perform')
+ assert(restore and choice,'manual choice missed the pending belt return')
+ assert(q.current==reader,'late belt return lost independent reading')
+ assert(p.primary==scissors and p:getAttachedItem(attachment)==nil,
+  'obsolete belt return removed the scissors and reattached them before the manual equip')
+ assert(not restore.action,'obsolete belt return received a native action')
+ f.start(reader);f.dispatch(reader,'perform')
+ assert(q.current==choice,'independent reading lost the manual equip')
+ f.start(choice);f.dispatch(choice,'perform')
+ assert(not q.current and p.primary==selected and p.secondary==secondary)
+ assert(#f.effects==0 and #t.ActionQueueSettlement.operationState(body).borrowings==0
+  and #t.ActionQueueSettlement.blockedReturns(p)==0,'root belt cleanup moved an item or created return debt')
 end
 
 -- Root belt tools keep their native detached grip after an unfinished step.

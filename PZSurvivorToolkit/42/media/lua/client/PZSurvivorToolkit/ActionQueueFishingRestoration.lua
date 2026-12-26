@@ -191,7 +191,7 @@ local function restore(e,parent)
                     local effect=settlement.observeCleanupEffect(a,{guard=bound,sourceGuard=bound,admit=guard,
                         capture=function()return {item=ref(current)}end,
                         observed=function()return (hand(p,isPrimary))==previous
-                            and (not e.shared or p:getSecondaryHandItem()==previous)end})
+                            and (not e.shared or p:getSecondaryHandItem()==previous)end},owner)
                     if effect then ISTimedActionQueue.add(a)end
                 end
             end

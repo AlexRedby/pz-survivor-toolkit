@@ -759,9 +759,9 @@ end
 end
 end
 -- A secondary choice made after primary restoration must win over the
--- continuation that would otherwise put the old secondary back.
-do
-    local f,primary,_,cutter,cursor,squares=prepScythe(true)
+-- continuation, even if the secondary equip has already been queued.
+for _,late in ipairs({false,true})do
+    local f,primary,secondary,cutter,cursor,squares=prepScythe(true)
     cursor:create(0,0,0,false,nil)
     local body
     for _,action in ipairs(f.queue.queue)do if action.Type=='ISScything'then body=action end end
@@ -781,18 +781,33 @@ do
 
     local menu=f.env.ISInventoryPaneContextMenu
     local selected=f.tool(974,'Base.Screwdriver',f.inventory)
-    menu.OnSecondWeapon({selected},0)
-    local explicit=f.queue.queue[#f.queue.queue]
-    assert(explicit.Type=='ISEquipWeaponAction'and not explicit.primary and explicit.item==selected,
-        'native menu did not queue the new secondary choice')
-    local book=f.book(990,f.inventory)
-    menu.readItem(book,0)
-    drive(f,explicit)
-    assert(f.queue.current==explicit and f.player.primary==primary and not f.player.secondary
-        and cutter.container==f.source,'the older secondary grip ran or the cutter return was lost')
-    drive(f)
-    assert(f.player.primary==primary and f.player.secondary==selected and f.player.readItem==book and f.player.readCount==1,
-        'the new secondary choice disrupted the restored primary or independent reader')
+    local skipped
+    if late then
+        f.beforeAllocation('ISEquipWeaponAction',secondary,function(row)
+            skipped=row
+            f.player.secondary=selected
+        end)
+        local book=f.book(990,f.inventory)
+        menu.readItem(book,0)
+        drive(f)
+        assert(skipped and not skipped.action and f.player.primary==primary and f.player.secondary==selected,
+            'queued scythe cleanup replaced the new secondary grip')
+        assert(cutter.container==f.source and f.player.readItem==book and f.player.readCount==1,
+            'late grip choice blocked the cutter return or independent reader')
+    else
+        menu.OnSecondWeapon({selected},0)
+        local explicit=f.queue.queue[#f.queue.queue]
+        assert(explicit.Type=='ISEquipWeaponAction'and not explicit.primary and explicit.item==selected,
+            'native menu did not queue the new secondary choice')
+        local book=f.book(990,f.inventory)
+        menu.readItem(book,0)
+        drive(f,explicit)
+        assert(f.queue.current==explicit and f.player.primary==primary and not f.player.secondary
+            and cutter.container==f.source,'the older secondary grip ran or the cutter return was lost')
+        drive(f)
+        assert(f.player.primary==primary and f.player.secondary==selected and f.player.readItem==book and f.player.readCount==1,
+            'the new secondary choice disrupted the restored primary or independent reader')
+    end
 end
 -- Client native Done can precede the terminal acknowledgement. The unchanged
 -- body pays on the modeled authority, while cleanup waits for exact completion.
@@ -1041,15 +1056,10 @@ local function checkWeldingWear(editor, typeName, location, when)
         -- The restore is queued but has not entered the native action yet.
         book=f.book(1000,f.inventory)
         f.env.ISInventoryPaneContextMenu.readItem(book,0)
-        local start=f.start
-        f.start=function(action)
-            start(action)
-            local nextRow=q.queue[2]
-            if nextRow and nextRow.Type=='ISWearClothing' and nextRow.item==f.helmet then
-                f.start,skipped=start,nextRow
-                p:setWornItem(selectedSlot,selected)
-            end
-        end
+        f.beforeAllocation('ISWearClothing',f.helmet,function(row)
+            skipped=row
+            p:setWornItem(selectedSlot,selected)
+        end)
     else
         f.env.ISInventoryPaneContextMenu.wearItem(selected,0)
         local explicit=q.queue[#q.queue]

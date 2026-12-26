@@ -2164,7 +2164,7 @@ function Settlement.observePickup(action, source, destination, guard, canReturn,
 end
 
 -- Only privately enrolled effects may veto native allocation. Dependency
--- enrollment also owns loan failure accounting, which a standalone Wear lacks.
+-- enrollment also owns loan failure accounting, which a standalone effect lacks.
 function Cleanup.enableAdmission(step)
     local action = step.action
     if rawget(action, cleanupAdmissionMarker) then return end
@@ -2176,15 +2176,34 @@ function Cleanup.enableAdmission(step)
     Cleanup.admissionIssued = true
 end
 
+-- Only these producers bind independent equipment restorations. Their
+-- guards close over the selected item, hands or clothing slot. Do not retain
+-- their transient closures in the source cache.
+function Cleanup.equipmentGuards(kind, bound, admit)
+    local from = executionProof.closure
+    local wear = kind == "ISWearClothing"
+    if not wear and kind ~= "ISEquipWeaponAction" and kind ~= "ISUnequipAction" then return false end
+    if from(bound, "ActionQueueWorldScrap.lua", "transient") then
+        if not wear and from(admit, "ActionQueueToolGrips.lua", "transient") then return true end
+        return (wear or kind == "ISUnequipAction") and from(admit, "ActionQueueToolWear.lua", "transient")
+    end
+    if wear then return false end
+    if from(bound, "ActionQueueFishingRestoration.lua", "transient") then
+        return from(admit, "ActionQueueFishingRestoration.lua", "transient")
+    end
+    return from(bound, "ActionQueueRazorRestoration.lua", "transient")
+        and from(admit, "ActionQueueRazorRestoration.lua", "transient")
+end
+
 -- Required cleanup uses the same native observation/ACK gate as preparation,
 -- but must retain its existing private cleanup role and earned prerequisites.
 -- Calling observePreparation here would retag a pending cleanup as preparation.
 -- Bind children after their actual cleanup expansion: cancellation moves
 -- retained work to a fresh operation and must not revive an old effect handle.
 -- Observation alone grants no admission or stop authority. An expanding
--- tool cleanup can explicitly enroll its inherited Wear for a last slot
--- check. Only return dependencies can opt into native failure isolation.
-function Settlement.observeCleanupEffect(action, specification, wearParent)
+-- producer can enroll an inherited equipment action for a final check.
+-- Only return dependencies can opt into native failure isolation.
+function Settlement.observeCleanupEffect(action, specification, parent)
     if type(action) ~= "table" or type(specification) ~= "table" or getmetatable(specification) ~= nil
         or type(specification.guard) ~= "function" or type(specification.capture) ~= "function"
         or type(specification.observed) ~= "function"
@@ -2200,13 +2219,12 @@ function Settlement.observeCleanupEffect(action, specification, wearParent)
             and action.action == nil and not action.started and action.Type ~= "ISInventoryTransferAction"
     end
     local owner
-    if wearParent then
-        if type(wearParent) ~= "table" or not step or not step.required or step.kind ~= "ISWearClothing"
-            or not pendingCleanup() or not sourceGuard or not admit then return end
-        owner = Cleanup.parent(action, wearParent)
+    if parent then
+        if type(parent) ~= "table" or not step or not step.required or not pendingCleanup()
+            or guard ~= sourceGuard or not admit then return end
+        owner = Cleanup.parent(action, parent)
         if not owner or step.operation ~= owner.operation or step.prerequisites ~= owner.prerequisites
-            or not executionProof.closure(sourceGuard, "ActionQueueWorldScrap.lua", "transient")
-            or not executionProof.closure(admit, "ActionQueueToolWear.lua", "transient") then return end
+            or not Cleanup.equipmentGuards(step.kind, sourceGuard, admit) then return end
     end
     if not step or not pendingCleanup() or not requiredCleanup(action, false)
         or not Settlement.preparationAvailable() or not pendingCleanup()
@@ -2216,7 +2234,7 @@ function Settlement.observeCleanupEffect(action, specification, wearParent)
     if owner and not Cleanup.attached(owner, action) then return end
     step.preparation = {guard = guard, capture = capture, observed = observed, sourceGuard = sourceGuard, admit = admit, requireEffect = true}
     if owner then
-        step.preparation.wearAdmission = true
+        step.preparation.equipmentAdmission = true
         Cleanup.enableAdmission(step)
     end
     return step.handle
@@ -4495,7 +4513,7 @@ function Settlement.beginCleanupEffect(action)
     local list, generation = queue.queue, queue.toolkitOperationGeneration or 0
     local function current()
         return rawget(action, cleanupAdmissionMarker) == capsule and record.actions[action] == step
-            and step.preparation == watch and step.phase == "cleanup" and (step.returnSuccessPlans or watch.wearAdmission)
+            and step.preparation == watch and step.phase == "cleanup" and (step.returnSuccessPlans or watch.equipmentAdmission)
             and watch.sourceGuard and watch.admit and not step.started and not watch.started
             and not action.started and not action.action and action.character == actor
             and action.toolkitQueueOperation == record.token and not record.token.toolkitCancelled and action.Type == step.kind
@@ -4533,7 +4551,7 @@ function Settlement.beginCleanupEffect(action)
         watch.declined, watch.failed = nil, nil
         return true, true
     end
-    -- Retire only this never-issued Wear. No return continuation depends on it.
+    -- Retire only this never-issued action. No return continuation depends on it.
     if not step.returnSuccessPlans then return true, false, true end
     for _, plan in ipairs(step.returnSuccessPlans) do if not plan.failure then return true, false end end
     if Settlement.advanceCleanupReturns(queue, action) ~= true or not current() then return true, false end

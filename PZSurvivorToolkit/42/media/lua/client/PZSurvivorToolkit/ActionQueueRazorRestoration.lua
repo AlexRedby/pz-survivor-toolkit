@@ -221,8 +221,10 @@ local function restore(episode, parent)
         return getmetatable(value) == ISUnequipAction and value.character == actor and value.item == borrowed
             and attachmentSafe and value.reason == nil and Toolkit.ActionQueuePolicy.matchesNative(value)
     end
+    -- Belt scissors have no loan to enroll the hand check for them.
+    local beltParent = episode.belt and not loan and parent or nil
     local effect = settlement.observeCleanupEffect(action, {
-        guard = function(value)
+        guard = beltParent and bound or function(value)
             local receipt = generator and generator.receipt
             return bound(value) and not (receipt and (receipt.skipped or receipt.unknown))
         end, sourceGuard = bound,
@@ -252,7 +254,7 @@ local function restore(episode, parent)
                 and before.primary.item == currentTool(episode)
                 and (after.secondary and after.secondary.item) == (plan.expected.secondary and plan.expected.secondary.item)
         end,
-    })
+    }, beltParent)
     if not effect then report('return', 'effect-unobserved'); return end
     if not loan then ISTimedActionQueue.add(action); return end
     local continuation = command(actor, function()

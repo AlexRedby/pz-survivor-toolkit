@@ -572,6 +572,7 @@ return function(client,options)
         end
     end
     local nativeTransaction=90
+    local beforeAllocation
     local function start(action,lateStarted)
         action.action.started=true
         if client and (action.Type=='ISEquipWeaponAction'or action.Type=='ISWringClothing'or action.Type=='ISDryMyself'
@@ -585,6 +586,8 @@ return function(client,options)
             if not lateStarted then acknowledge(action,'started')end
         end
         action:start()
+        -- An expansion may have queued the next row without allocating it.
+        if beforeAllocation and action.Type=='ISQueueActionsAction' then beforeAllocation(queue.queue[2]) end
     end
     local function deliver(action)
         if not client then return end
@@ -629,6 +632,16 @@ return function(client,options)
         dispatch=dispatch,phase=phase,remove=remove,start=start,deliver=deliver,stop=stop,transactions=transactions,events=events,adjacent=adjacent,
         effects=effects,engineTrace=engineTrace,bag=bag,createCarriedBag=carriedBag,hotbar=hotbar,acknowledge=acknowledge,world=world,origin=origin,
         duringReturnLookup=duringReturnLookup,
+        beforeAllocation=function(kind,item,callback)
+            assert(not beforeAllocation)
+            beforeAllocation=function(row)
+                if row and row.Type==kind and row.item==item then
+                    assert(not row.action)
+                    beforeAllocation=nil
+                    callback(row)
+                end
+            end
+        end,
         -- queue:tick() calls Lifecycle.started for the next row before the
         -- fixture drives its native start. Change hands before that boundary.
         afterEquip=function(item,callback)

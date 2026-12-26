@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.234
+
+- When you change what you are holding after tool work, fishing or a trim with belt scissors, a queued hand restoration rechecks your choice before it starts.
+
 ### 0.2.233
 
 - After you take off a welding mask, restoring your previous helmet now respects caps and other incompatible headwear you chose. Toolkit rechecks the slot just before putting clothing back on.

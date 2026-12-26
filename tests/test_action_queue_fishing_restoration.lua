@@ -215,7 +215,8 @@ end
 -- body callbacks and shared receipt/cleanup policy are the actual sources.
 for _,editor in ipairs({true,false})do
 for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='changeHook'},{method='changeLine'},
-    {method='addLure',spent=true},{method='changeLine',spent=true},{method='addLure',proxy=true}})do
+    {method='addLure',spent=true},{method='changeLine',spent=true},{method='addLure',proxy=true},
+    {method='changeLine',late=true}})do
     local method=scenario.method
     local f=fixture(editor,method,{client=true,food=method=='addLure',
         deplete=scenario.spent and method=='changeLine',depleteFood=scenario.spent and method=='addLure'})
@@ -293,9 +294,18 @@ for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='chan
             and f.rod.container==f.inventory,'alive empty fishing item was accepted as a consumed item')
         f.inventory:DoRemoveItem(f.item);f.queue:tick()
     end
+    local skipped
+    if scenario.late then
+        expectedSecondary=f.tool(2122,'Base.Pen',f.inventory)
+        f.beforeAllocation('ISEquipWeaponAction',f.secondary,function(row)
+            skipped=row
+            p:setSecondaryHandItem(expectedSecondary)
+        end)
+    end
     local book=f.book(2110,f.inventory);e.ISInventoryPaneContextMenu.readItem(book,0)
     local tail=f.queue.queue[#f.queue.queue]
     hostDrive(tail)
+    assert(not scenario.late or skipped and not skipped.action,'late Host hand update lost to a queued equip')
     assert(p.primary==f.primary and p.secondary==expectedSecondary,'Host fishing lost exact baseline '..method..'/'..tostring(editor)..' hands='..tostring(p.primary and p.primary:getFullType())..'/'..tostring(p.secondary and p.secondary:getFullType()))
     assert(f.rod.container==f.source,'Host rod loan did not return '..method)
     if method=='removeLure'then assert(output.container==f.inventory,'Host native artificial output moved')
@@ -455,15 +465,24 @@ for _,editor in ipairs({true,false})do
     assert(p.secondary==f.item and f.rod.container==f.source,'manual line equip or rod return failed')
 end
 
--- A physical update can also arrive without a local menu request.
-do
+-- A physical update can arrive before or after queuing the second equip.
+for _,late in ipairs({false,true})do
     local f=startLineCleanup(true)
     advance(f,f.queue.current)
     local chosen=f.tool(2122,'Base.Pen',f.inventory)
-    f.player.secondary=chosen
+    local skipped
+    if late then
+        f.beforeAllocation('ISEquipWeaponAction',f.secondary,function(row)
+            skipped=row
+            f.player.secondary=chosen
+        end)
+    else
+        f.player.secondary=chosen
+    end
     drive(f)
-    assert(f.player.secondary==chosen and f.rod.container==f.source,
-        'fishing cleanup replaced a new secondary item or lost the rod return')
+    assert(not late or skipped and not skipped.action,'stale fishing grip reached native allocation')
+    assert(f.player.secondary==chosen and f.player.primary==f.primary and f.rod.container==f.source
+        and f.item.container==f.source,'fishing cleanup replaced a new hand or lost the rod or line return')
 end
 
 -- A single prior grip needs both slots, even for a secondary-only request.
