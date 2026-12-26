@@ -665,6 +665,11 @@ function Invoke-OptimizerTrial {
     if ($record) {
         $jfrTools = Resolve-TrialJfrTools $package $game $JdkDir
         $frameClient = Get-TrialCapFrameX $CapFrameXPort -Directory $CapFrameXDir
+        if ($frameClient.SavedJavaFilter -eq 'Ignored') {
+            $hint = 'CapFrameX has java on its saved ignore list. ' + (Get-TrialJavaCaptureHint)
+            if ($CheckOnly) { throw $hint }
+            Write-Warning ($hint + ' You can fix this while the game loads.')
+        }
     }
     # One root lock keeps Control and Optimized sequential even with separate caches.
     $lock = Get-ProfileLock $cacheRoot
@@ -712,7 +717,7 @@ function Invoke-OptimizerTrial {
         Save-TrialPlan $plan $log
         Write-Host "Checked $Mode trial. Profile and logs: $cache"
         if ($PrepareWorld) { Write-Host 'Preparing one starter for both modes. Exit normally once READY, without driving.' }
-        elseif ($record) { Write-Host 'CapFrameX remote control is ready. The capture will be bound to the launched game PID.' }
+        elseif ($record) { Write-Host 'CapFrameX API connected. Waiting for the game to load before verifying java capture.' }
         else { Write-Host 'MENU: launch without automatic recording; CapFrameX, recording JDK and WPR are not required.' }
         if ($CheckOnly) { Write-Host 'Setup checks only; game startup and activation have not been verified.'; return }
         if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw 'Start Steam and sign in first.' }
@@ -760,7 +765,7 @@ function Invoke-OptimizerTrial {
             $nextHint = [DateTime]::UtcNow.AddSeconds(35)
             $readyAnnounced = $false; $failureAnnounced = $false
             if ($Menu) { Write-Host 'MENU: automatic world creation and recording are disabled.' }
-            elseif ($Mode -eq 'Optimized') { Write-Host 'Wait for READY, then press Ctrl+Shift+F8 IN THE GAME. Exit normally after DIAGNOSTICS DONE.' }
+            elseif ($Mode -eq 'Optimized') { Write-Host 'Wait for READY FOR CAPTURE, then press Ctrl+Shift+End IN THE GAME. Exit normally after DIAGNOSTICS DONE.' }
             else { $plan.Activation = 'ControlPending'; Save-TrialPlan $plan $log; Write-Host 'CONTROL: candidate disabled. Wait for the test world and full-pack READY.' }
             while ($true) {
                 $exited = $process.WaitForExit(1000)

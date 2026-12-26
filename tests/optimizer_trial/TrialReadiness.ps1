@@ -88,7 +88,27 @@ function Get-TrialSensorSelection([string]$Path) {
     return [pscustomobject]@{file=[IO.Path]::GetFileName($Path); status=$status; selected=@($selected); disabled=@($disabled); invalidKeys=@($invalid)}
 }
 
-function Get-TrialCaptureReadiness($FrameClient, [string]$OptionsPath) {
+function Get-TrialSavedModToggles([string]$Cache) {
+    # Old F8 captures could persist both toggles in this arm's own profile.
+    # Retain only the relevant booleans. ModOptions.ini can contain private text.
+    $values = [ordered]@{ PeekAView=$null; ToolkitHighlight=$null }
+    if ($Cache) {
+        try {
+            $path = Join-Path $Cache 'Lua/ModOptions.ini'
+            foreach ($line in [IO.File]::ReadAllLines($path)) {
+                if ($line -cmatch '^tickbox\|PeekAView\|enable\|(true|false)$') {
+                    $values.PeekAView = $Matches[1] -eq 'true'
+                } elseif ($line -cmatch '^tickbox\|PZSurvivorToolkit\|Enabled\|(true|false)$') {
+                    $values.ToolkitHighlight = $Matches[1] -eq 'true'
+                }
+            }
+        } catch { } # Optional, including a new profile before its first save.
+    }
+    return [pscustomobject]$values
+}
+
+function Get-TrialCaptureReadiness($FrameClient, [string]$OptionsPath, [string]$Cache) {
+    $toggles = Get-TrialSavedModToggles $Cache
     $options=Get-TrialSavedOptions $OptionsPath
     $configPath=[string](Get-TrialReadinessProperty $FrameClient 'ConfigPath')
     $read=Read-TrialReadinessJson $configPath
@@ -126,8 +146,15 @@ function Get-TrialCaptureReadiness($FrameClient, [string]$OptionsPath) {
     foreach ($file in $selection) { $selectedCount += @($file.selected).Count }
     $summary += ('Saved sensor selection entries: '+$selectedCount+' (identifier and stable-identifier files may overlap). Check CPU/GPU sensor selections in CapFrameX if none are listed; unavailable metadata does not block capture.')
     $summary += 'Missing or unsupported CPU/GPU load, clocks, temperatures, power, RAM/VRAM and limit sensors remain unknown; they do not block capture.'
+    # Keep actionable warnings visible next to the hotkey prompt.
+    if ($toggles.PeekAView -is [bool] -and -not $toggles.PeekAView) {
+        $summary += 'PeekAView is saved OFF. Check Options > Mods > Peek a View > Enable before driving. Match both runs. Do not use F8.'
+    }
+    if ($toggles.ToolkitHighlight -is [bool] -and -not $toggles.ToolkitHighlight) {
+        $summary += 'Toolkit highlight is saved OFF. Check Options > Mods > PZ Survivor Toolkit > Highlight loose items. Match both runs. Do not use F8.'
+    }
     return [pscustomobject]@{
-        format=1; collectedUtc=[DateTime]::UtcNow.ToString('o'); gameOptions=$options
+        format=1; collectedUtc=[DateTime]::UtcNow.ToString('o'); gameOptions=$options; savedModToggles=$toggles
         capFrameX=[pscustomobject]@{
             version=(Get-TrialReadinessProperty $FrameClient 'Version'); configStatus=$read.status
             savedSensorLoggingStatus=$loggingStatus; savedUseSensorLogging=$enabled; selectionFiles=@($selection)
@@ -156,9 +183,16 @@ function Compare-TrialCaptureSettings($Reference, $Candidate) {
         $a=Get-TrialReadinessProperty $left $name; $b=Get-TrialReadinessProperty $right $name
         if ($a -cne $b) { $changes += [pscustomobject]@{key=$name; reference=$a; candidate=$b} }
     }
+    foreach ($name in @('PeekAView','ToolkitHighlight')) {
+        $a=Get-TrialReadinessProperty (Get-TrialReadinessProperty $Reference 'savedModToggles') $name
+        $b=Get-TrialReadinessProperty (Get-TrialReadinessProperty $Candidate 'savedModToggles') $name
+        if ($a -is [bool] -and $b -is [bool] -and $a -ne $b) {
+            $changes += [pscustomobject]@{key=('savedModToggles.'+$name); reference=$a; candidate=$b}
+        }
+    }
     $status='Matches'
     if ($changes.Count) { $status='Mismatch' }
-    return [pscustomobject]@{status=$status; differences=@($changes); reason='All parsed saved options compared; runtime state and driver overrides are not queried.'}
+    return [pscustomobject]@{status=$status; differences=@($changes); reason='Compared saved game options and known mod toggles. Live state and driver overrides are not queried.'}
 }
 
 function Get-TrialSensorCategory([string]$Name, [string]$Type, [string]$Identifier) {

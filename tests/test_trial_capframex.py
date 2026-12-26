@@ -326,11 +326,71 @@ if ([Environment]::OSVersion.Platform -ne 'Win32NT' -and $null -ne (Get-TrialLim
             self.assertEqual(result['Version'], '1.9.1.5')
             self.assertEqual(len(calls), 2)
 
+    def test_java_filter_reads_the_active_portable_list_as_advice_only(self):
+        (self.root / 'portable.json').write_text(json.dumps({'portable': True, 'paths': {'config': './user'}}))
+        self.config({}, self.root / 'user/AppSettings.json')
+        saved = self.root / 'user/Processes.json'
+        self.config([{'Name': 'java', 'IsBlacklisted': False}], self.root / 'CapFrameX/Configuration/Processes.json')
+        with api_fixture({('GET', '/api/version'): (200, {'Version': '1.9.3.3'})}) as (port, calls):
+            for value, expected in ((True, 'Ignored'), (False, 'Allowed'), ('false', 'Unknown')):
+                saved.write_text(json.dumps([{'Name': 'javaw', 'IsBlacklisted': False},
+                                             {'Name': 'java', 'IsBlacklisted': value}]))
+                original = saved.read_bytes()
+                result = self.invoke('Get-TrialCapFrameX -Port ([int]$env:PZ_CX_PORT) | ConvertTo-Json -Compress', port)
+                self.assertEqual(result['SavedJavaFilter'], expected)
+                self.assertEqual(saved.read_bytes(), original)
+            self.assertTrue(all(path == '/api/version' for _, path, _ in calls))
+
+    trigger_setup = r"""
+. (Join-Path (Split-Path -Parent $env:PZ_CX_SCRIPT) 'TrialDiagnostics.ps1')
+$script:Utf8=[Text.UTF8Encoding]::new($false)
+$plan=[pscustomobject]@{Java='/owned/java'}
+$status=[ordered]@{status='Preparing'}
+$path=Join-Path $env:APPDATA 'diagnostics.json'
+$script:keys=0
+function Wait-TrialCaptureHotkey { $script:keys++; return [pscustomobject]@{attempt=$script:keys} }
+function Start-Sleep {}
+function Write-Host {}
+function Write-Warning {}
+"""
+
+    def test_delayed_java_and_loss_at_trigger_require_fresh_key_before_single_post(self):
+        responses = iter([[], ['background', 'java'], ['javaw'], ['java'], ['java'], ['java']])
+        with api_fixture({('GET', '/api/processes'): lambda: (200, next(responses))}) as (port, calls):
+            result = self.invoke(self.trigger_setup + r"""
+$key=Wait-TrialFrameTrigger $client $process $plan $expectedStart SinglePlayer $status $path $false
+$receipt=Start-TrialFrameCapture $client $process $plan.Java $expectedStart $env:PZ_CX_DIR 10 'test-token'
+@{key=$key.attempt;target=$status.capFrameXTarget;pid=$receipt.targetPid} | ConvertTo-Json -Depth 4 -Compress
+""", port)
+            self.assertEqual(result['key'], 2)
+            self.assertEqual(result['pid'], 4242)
+            self.assertEqual(result['target']['discardedHotkeys'], 1)
+            self.assertEqual(result['target']['misses'], 2)
+            self.assertTrue(result['target']['javaVisible'])
+            self.assertNotIn('background', (self.root / 'diagnostics.json').read_text())
+            self.assertEqual([method for method, _, _ in calls], ['GET'] * 6 + ['POST'])
+
+    def test_only_a_valid_missing_name_can_wait_and_never_arms_on_timeout(self):
+        for body, error in (([], 'Remove from ignore list'), ('java', 'process list'),
+                            ([['java']], 'process name'), ({'name': 'java'}, 'process list')):
+            with self.subTest(body=body), api_fixture({('GET', '/api/processes'): (200, body)}) as (port, calls):
+                result = self.invoke(self.trigger_setup + r"""
+$failure=''
+try { Wait-TrialFrameTrigger $client $process $plan $expectedStart SinglePlayer $status $path $false 0 | Out-Null }
+catch { $failure=$_.Exception.Message }
+@{failure=$failure;keys=$script:keys} | ConvertTo-Json -Compress
+""", port)
+                self.assertIn(error, result['failure'])
+                self.assertEqual(result['keys'], 0)
+                self.assertEqual(calls, [('GET', '/api/processes', None)])
+                self.assertFalse(self.directory.exists())
+
     def test_preflight_rejects_missing_instance_aggregation_and_fake_endpoint(self):
         self.failure('$script:cxProcesses=@(); Get-TrialCapFrameX', 'exactly one CapFrameX')
-        self.config({'UseAggregation': True, 'SaveAggregationOnly': True})
         with api_fixture() as (port, calls):
-            self.failure('Get-TrialCapFrameX -Port ([int]$env:PZ_CX_PORT)', 'SaveAggregationOnly', port)
+            for settings in ({'UseAggregation': True, 'SaveAggregationOnly': True}, {'UseAggregation': True}):
+                self.config(settings)
+                self.failure('Get-TrialCapFrameX -Port ([int]$env:PZ_CX_PORT)', 'SaveAggregationOnly', port)
             self.assertEqual(calls, [])
         self.config({})
         with api_fixture({('GET', '/api/version'): (200, {'Message': 'Error'})}) as (port, calls):

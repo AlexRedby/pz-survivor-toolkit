@@ -147,6 +147,57 @@ function Send-TrialCaptureSignal([string]$Stage) {
     } catch { } # Audio is advisory; receipts/logs are authoritative.
 }
 
+# Only an absent java in a valid process list is recoverable here. Ownership,
+# transport and protocol failures must still stop before any recording starts.
+function Wait-TrialFrameTrigger($FrameClient, $Process, $Plan, [DateTime]$IdentityUtc,
+    [string]$SessionType, $Status, [string]$StatusPath, [bool]$UseWpr, [int]$WaitSeconds = 120) {
+    $target = [ordered]@{
+        checks=0; misses=0; discardedHotkeys=0; savedJavaFilter=(Get-TrialFrameProperty $FrameClient 'SavedJavaFilter' 'Unknown')
+    }
+    $Status['capFrameXTarget'] = $target
+    $pending = $null
+    $trigger = $null
+    while ($true) {
+        $ready = Assert-TrialCapFrameXTarget $FrameClient $Process $Plan.Java $IdentityUtc -SessionType $SessionType -AllowPending -Evidence $target
+        if ($ready) {
+            if ($trigger) { return $trigger }
+            $pending = $null
+            $Status.status = 'WaitingForHotkey'
+            Write-TrialDiagnosticJson $StatusPath $Status
+            Write-Host ''
+            if ($UseWpr) { Write-Host 'JFR, CapFrameX and available WPR will start automatically. A high tone means START DRIVING.' }
+            else { Write-Host 'JFR and CapFrameX will start automatically. A high tone means START DRIVING.' }
+            $trigger = Wait-TrialCaptureHotkey $Process $Plan.Java $IdentityUtc
+            # Recheck after the hotkey, before arming JFR or WPR. If visibility was
+            # lost, require a fresh in-game keypress rather than starting later.
+            continue
+        }
+        $target.misses++
+        if ($trigger) {
+            $target.discardedHotkeys++
+            $trigger = $null
+            Write-Warning 'CapFrameX lost java. Nothing started. Press the hotkey again only after READY FOR CAPTURE returns.'
+        }
+        if ($null -eq $pending) {
+            $pending = [Diagnostics.Stopwatch]::StartNew()
+            $nextNotice = 0
+            $Status.status = 'WaitingForCapFrameX'
+            $target['savedJavaFilter'] = Get-TrialJavaIgnoreState (Get-TrialFrameProperty $FrameClient 'ConfigPath')
+            Write-Warning ('CapFrameX cannot see java. Saved filter: ' + $target.savedJavaFilter + '. ' + (Get-TrialJavaCaptureHint))
+        }
+        $left = $WaitSeconds - $pending.Elapsed.TotalSeconds
+        if ($left -le 0) {
+            throw ('CapFrameX still cannot see java. No recording started. ' + (Get-TrialJavaCaptureHint))
+        }
+        if ($pending.Elapsed.TotalSeconds -ge $nextNotice) {
+            Write-Host ("[CapFrameX] Waiting for java. Checking automatically for {0}s. Keep this game open. Do not drive yet." -f [Math]::Ceiling($left))
+            Write-TrialDiagnosticJson $StatusPath $Status
+            $nextNotice += 15
+        }
+        Start-Sleep -Milliseconds ([int][Math]::Min(2000.0, $left * 1000))
+    }
+}
+
 function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds = 120, [int]$DelaySeconds = 1,
                                  $FrameClient = $null, [int]$FrameSeconds = 90, [switch]$EnableWpr, [switch]$SkipWpr) {
     $useWpr = $EnableWpr -and -not $SkipWpr
@@ -193,24 +244,17 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
         else { Write-Host 'Lightweight capture: JFR + CapFrameX. WPR is NotRequested; no recorder helper or elevation.' }
         $options=Join-Path $Plan.Cache 'options.ini'
         Assert-NoReparsePoint $options
-        $readiness=Get-TrialCaptureReadiness $FrameClient $options
+        $readiness=Get-TrialCaptureReadiness $FrameClient $options $Plan.Cache
         Write-TrialCaptureReadiness $readiness
         Write-TrialDiagnosticJson (Join-Path $root 'capture-readiness-before.json') $readiness
-        Assert-TrialCapFrameXTarget $FrameClient $Process $Plan.Java $identityUtc -SessionType $sessionType | Out-Null
-        $status.status='WaitingForHotkey'
-        Write-TrialDiagnosticJson $statusPath $status
-        Write-Host ''
-        Write-Host 'READY FOR CAPTURE. In the game, press Ctrl+Shift+F8 once when ready to drive.'
-        if ($useWpr) { Write-Host 'JFR, CapFrameX and available WPR will start automatically. A high tone means START DRIVING.' }
-        else { Write-Host 'JFR and CapFrameX will start automatically. A high tone means START DRIVING.' }
-        $trigger=Wait-TrialCaptureHotkey $Process $Plan.Java $identityUtc
+        $trigger=Wait-TrialFrameTrigger $FrameClient $Process $Plan $identityUtc $sessionType $status $statusPath $useWpr
         $frameStatus.triggeredUtc=$trigger.Utc
         $status['triggeredUtc']=$trigger.Utc
         Write-TrialDiagnosticJson $frameStatusPath $frameStatus
         $options=Join-Path $Plan.Cache 'options.ini'
         Assert-NoReparsePoint $options
         if (Test-Path -LiteralPath $options -PathType Leaf) { Copy-Item -LiteralPath $options -Destination (Join-Path $root 'game-options.ini') }
-        $readiness=Get-TrialCaptureReadiness $FrameClient (Join-Path $root 'game-options.ini')
+        $readiness=Get-TrialCaptureReadiness $FrameClient (Join-Path $root 'game-options.ini') $Plan.Cache
         Write-TrialDiagnosticJson (Join-Path $root 'capture-readiness.json') $readiness
         Write-TrialCaptureReadiness $readiness
         $null=Assert-JfrTargetProcess $Process $Plan.Java $identityUtc

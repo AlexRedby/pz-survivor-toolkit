@@ -149,8 +149,9 @@ function Invoke-DrivingComparison {
 
         if ($choice -ne '3') {
             Write-Host 'Close other Project Zomboid and Java processes. Keep Steam and one CapFrameX instance running with its HTTP API enabled.'
+            Write-Host 'CapFrameX > Capture > Process ignore list: remove java if listed. Avoid F8: it can toggle Peek a View and Toolkit.'
             Write-Host 'Keep the same route, speed, zoom, and graphics settings for both recordings.'
-            Write-Host 'Wait for READY FOR CAPTURE and press Ctrl+Shift+F8 in the game. Drive for 90 seconds from the high tone or CAPTURING.'
+            Write-Host 'Wait for READY FOR CAPTURE and press Ctrl+Shift+End in the game. Drive for 90 seconds from the high tone or CAPTURING.'
             Write-Host 'Stop at the two low tones or FRAMES SAVED. Keep the game open until JFR finishes (about two minutes total). After DIAGNOSTICS DONE, exit normally and wait for RUN SAVED.'
             if (-not $PSBoundParameters.ContainsKey('CapFrameXPort')) {
                 do {
