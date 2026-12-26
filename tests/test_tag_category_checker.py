@@ -6,8 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from check_tag_categories import category_keys, inspect_lua, uncovered, load_baseline
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from check_tag_categories import OC_BASELINE, category_keys, inspect_lua, uncovered, load_baseline
 
 
 class TagCategoryCheckerTest(unittest.TestCase):
@@ -52,8 +53,33 @@ return {
         self.assertEqual(known, {"Known"})
         self.assertEqual(uncovered({"Known", "Missing"}, known), {"Missing"})
 
+    def test_item_overrides_cannot_supply_a_missing_display_category(self):
+        schema = """
+return {
+    categories = {
+        ["Shared"] = {"container"},
+        ["Retired"] = {},
+        -- ["Commented"] = {"toy"},
+    },
+    retiredCategories = {food = {Retired = true}},
+    items = {
+        ["base.capguncap"] = {"toy"},
+    },
+    labels = {["toy"] = "Toy"},
+}
+"""
+        self.assertEqual(category_keys(schema), {"Shared", "Retired"})
+
+    def test_checked_in_schema_matches_reviewed_hash(self):
+        schema = ROOT / "PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/ItemTagSchema.lua"
+        self.assertEqual(
+            hashlib.sha256(schema.read_bytes()).hexdigest(),
+            load_baseline(OC_BASELINE)["schema_sha256"],
+            "Review the Toolkit category mappings against the pinned sources before updating the schema hash",
+        )
+
     def run_cli(self, schema, *options):
-        script = Path(__file__).resolve().parents[1] / "tools" / "check_tag_categories.py"
+        script = ROOT / "tools" / "check_tag_categories.py"
         return subprocess.run(
             [sys.executable, str(script), "--schema", str(schema), *map(str, options)],
             capture_output=True, text=True,

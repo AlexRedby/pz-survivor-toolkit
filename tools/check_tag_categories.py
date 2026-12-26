@@ -70,12 +70,25 @@ def source_files(root, suffixes):
     return [p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in suffixes]
 
 
+def without_lua_comments(text):
+    text = re.sub(r'--\[(=*)\[.*?\]\1\]', "", text, flags=re.S)
+    return re.sub(r'--[^\n]*', "", text)
+
+
 def category_keys(schema):
-    match = re.search(r"categories\s*=\s*\{(.*?)\}\s*,?\s*labels\s*=\s*\{", schema, re.S)
-    if not match:
+    # ItemTagSchema stores a flat map of category IDs to literal tag lists.
+    # Consume that map only. Sibling item overrides have the same row shape.
+    text = without_lua_comments(schema)
+    field = re.search(r"\bcategories\s*=\s*\{", text)
+    if not field:
         return set()
-    body = match.group(1)
-    return set(re.findall(r'^\s*\["([^"]+)"\]\s*=\s*\{', body, re.M))
+    row = re.compile(r'\s*\[\s*"([^"]+)"\s*\]\s*=\s*\{[^{}]*\}\s*,?')
+    keys = set()
+    pos = field.end()
+    while entry := row.match(text, pos):
+        keys.add(entry[1])
+        pos = entry.end()
+    return keys if text[pos:].lstrip().startswith("}") else set()
 
 
 def uncovered(values, known):
@@ -105,9 +118,7 @@ def game_scripts_root(path):
 
 
 def inspect_lua(path):
-    text = path.read_text(errors="replace")
-    text = re.sub(r'--\[(=*)\[.*?\]\1\]', "", text, flags=re.S)
-    text = re.sub(r'--[^\n]*', "", text)
+    text = without_lua_comments(path.read_text(errors="replace"))
     constants = dict(re.findall(r'\b(?:local\s+)?(\w+)\s*=\s*["\']([^"\']+)["\']', text))
     values, dynamic = set(), set()
     calls = r'TweakItem\(\s*"[^"]*"\s*,\s*"DisplayCategory"\s*,\s*("([^"]+)"|\'([^\']+)\'|(\w+))'

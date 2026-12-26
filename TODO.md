@@ -2,7 +2,7 @@
 
 ## Build 42.23 compatibility
 
-- [ ] Review organizedCategories source drift before regenerating ItemCategoryData.lua. With the current Workshop classifier, test_item_category_generation compares unequal even on the previous selected INI. Compare the relevant type and category changes against organized_categories_baseline.json, then verify the reviewed input with generate_item_categories.py --check and the source-backed parity test.
+- [ ] Before importing newer organizedCategories data, check changed assignments such as Base.Book and new IDs such as literatureReadable_hardcover and foodRotten against saved rules. Verify the import with check_tag_categories.py, generate_item_categories.py --check and the source-backed parity test.
 - [ ] If the grouped Host `corpse-burn-last-starter` preparation check fails again, compare `CORPSE_FAILED` starts, exact hands, progress and server outcome. Require the exact transfer transaction and successful native callback before crediting any unsampled pickup. Preserve the body, early stop, debit and restoration checks.
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
 - [ ] If `razor-restoration` on Host times out at `running` in `empty-primary` after `restore-success`, compare `FAILED.actual` with `expected` and `RESTORE_BOUNDARY`. Trace the secondary hammer on both peers from `PREPARED` through the razor pickup and unequip before changing restoration or fixture setup.

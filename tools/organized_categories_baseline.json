@@ -346,8 +346,8 @@
   },
   "format": 1,
   "observed_at": "2026-10-18",
-  "review": "274 EN category IDs covered by the imported schema; all 274 EN labels match its ordered tag-label projection ignoring punctuation and case. Snapshot identity, not historical-byte or game-compatibility certification. Changes require manual review; do not regenerate to bypass a failure.",
-  "schema_sha256": "5c1a16a019eecf36c5df2af439b55f9954f5d4a32068a839dadeee6f130b17be",
+  "review": "Every EN category ID has an explicit mapping. Toolkit defines its own tag labels and roles. Hidden Food and General rules retain the original category sets. Review changes to the sources and schema before updating their hashes.",
+  "schema_sha256": "08cae8f74cd132f9600d7bcee1d72e17b3e0c7a9ea7d34c0a4bb1674107d7602",
   "scope": "Full bytes of EN IG_UI.json and B42 Lua files containing DisplayCategory or TweakItem, including conservative helper/reader matches.",
   "source": "Steam Workshop 3370707195 / organizedCategoriesCore / 42/media/lua"
 }
