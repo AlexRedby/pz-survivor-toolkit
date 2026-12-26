@@ -313,9 +313,11 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
     end
     return f,primary,secondary,hammer,saw,body,cleanup,props
 end
+local Placement=assert(loadfile(ProjectRoot..'/tests/support/queued_cursor.lua'))()
+
 -- Stock chopping pays during animation events, not complete(). Model only the
 -- Java tree hit/removal; execute the installed callback and body unchanged.
-local function prepChop(editor,emptySecondary,client,held)
+local function prepChop(editor,emptySecondary,client,held,manual)
     local controls={force=false}
     local f=create(client==true,{p4=false,carried=true,queue=editor,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
@@ -325,6 +327,13 @@ local function prepChop(editor,emptySecondary,client,held)
             nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
             nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
             nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.doChopTree = function(')
+            if manual then
+                nativeFunction('shared/luautils.lua','function luautils.walkAdj(')
+                nativeFunction('shared/luautils.lua','luautils.getCorrectSquareForWall = function(')
+                nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.onChopTree = function(')
+                native('server/BuildingObjects/ISBuildingObject.lua')
+                native('server/BuildingObjects/ISChopTreeCursor.lua')
+            end
             if not CleanUIInventoryContextMenuSource then
                 nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')
             end
@@ -332,6 +341,7 @@ local function prepChop(editor,emptySecondary,client,held)
             nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:walkToAndEquip(')
             nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:hasScrapTool(')
             native('shared/TimedActions/ISChopTreeAction.lua')
+            if manual then Placement.load(e,native,nativeFunction)end
         end})
     local e,p=f.env,f.player
     f.client=client==true
@@ -371,8 +381,14 @@ local function prepChop(editor,emptySecondary,client,held)
         for _,item in ipairs({lesser,axe,broken})do if predicate(item)then selected[#selected+1]=item end end
         return f.list(selected)
     end
-    e.luautils.walkAdj=function(actor,square,adjacent)
-        assert(actor==p and (square==f.origin or square==f.adjacent)and adjacent==true);return true
+    if manual then
+        e.IsoFlagType={collideN='collideN',collideW='collideW'}
+        e.showDebugInfoInChat=function()end
+        f.origin.has=function()return false end
+    else
+        e.luautils.walkAdj=function(actor,square,adjacent)
+            assert(actor==p and (square==f.origin or square==f.adjacent)and adjacent==true);return true
+        end
     end
     local function newTree(square)
         local tree={class='IsoTree',index=0,hits=0,health=2}
@@ -397,15 +413,31 @@ local function prepChop(editor,emptySecondary,client,held)
     local tree=newTree(f.origin)
     f.tree,f.controls,f.newTree=tree,controls,newTree
     scrap.installPlants()
-    e.ISWorldObjectContextMenu.doChopTree(p,tree)
+    if manual then
+        Placement.withGrip(f,drive,axe,'primary',f.origin,e.ISWorldObjectContextMenu.onChopTree,nil,p,tree)
+    else
+        e.ISWorldObjectContextMenu.doChopTree(p,tree)
+    end
     local body,pickups
     pickups=0
     for _,action in ipairs(f.queue.queue)do
         if action.Type=='ISChopTreeAction'then body=action end
         if action.Type=='ISInventoryTransferAction'and action.item==axe and action.destContainer==f.inventory then pickups=pickups+1 end
     end
-    assert(body and body.tree==tree and pickups==(held and 0 or 1),'chop producer changed its exact target or duplicated native axe selection/pickup')
+    assert(body and body.tree==tree,'chop producer changed its exact tree')
+    assert(pickups==(held and 0 or 1),manual and 'tree cursor queued a second axe transfer'
+        or 'chop producer duplicated native axe selection/pickup')
     return f,primary,secondary,axe,body
+end
+do
+    local f,_,secondary,axe=prepChop(true,false,false,false,true)
+    local book=f.book(966,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    drive(f)
+    assert(f.tree.hits==2 and f.tree.index==-1 and f.strain==2,'manual axe overlap altered chopping')
+    assert(#f.effects==1 and axe.container==f.inventory and f.player.primary==axe and f.player.secondary==secondary,
+        'chopping returned the manual axe or changed its grip')
+    assert(f.player.readItem==book and f.player.readCount==2,'chop cursor lost the independent reader')
 end
 for _,editor in ipairs({true,false})do
 for _,emptySecondary in ipairs({false,true})do
@@ -486,8 +518,8 @@ end
 end
 -- Client animations pay effects only. A modeled authority removes the exact
 -- target, then the genuine Started/Completed consumer releases cleanup.
-do
-    local f,primary,secondary,axe,body=prepChop(false,false,true)
+for _,manual in ipairs({false,true})do
+    local f,primary,secondary,axe,body=prepChop(manual,false,true,false,manual)
     local book=f.book(966,f.inventory)
     f.env.ISInventoryPaneContextMenu.readItem(book,0)
     local tail=f.queue.queue[#f.queue.queue]
@@ -505,10 +537,11 @@ do
         and axe.container==f.inventory and f.player.primary==axe,
         'Host chopping returned the axe before its exact terminal receipt')
     f.acknowledge(body,'completed');drive(f,tail)
-    assert(axe.container==f.source and f.player.primary==primary and f.player.secondary==secondary and f.queue.current==tail,
-        'Host chopping terminal lost its borrowed axe return, exact grips or independent reader')
+    assert(axe.container==(manual and f.inventory or f.source) and f.player.primary==(manual and axe or primary)
+        and f.player.secondary==secondary and f.queue.current==tail,
+        'Host chopping terminal lost the selected axe, exact grips or independent reader')
     assert(tail:complete());drive(f)
-    assert(f.player.readItem==book and f.player.readCount==1,'Host chopping skipped or replayed its independent reader')
+    assert(f.player.readItem==book and f.player.readCount==(manual and 2 or 1),'Host chopping skipped or replayed its independent reader')
 end
 
 -- Replicated removal can invalidate the body before native Done arrives. The
@@ -559,7 +592,7 @@ end
 -- The cursor's unchanged stock producer uses inventory equipWeapon (including
 -- its transferIfNeeded), rather than the world-menu equip path used by bushes.
 -- Keep its real BuildingObject ancestry and execute native area completion.
-local function prepScythe(editor,hand,client)
+local function prepScythe(editor,hand,client,manual)
     hand=hand==true
     local controls={force=false}
     local f=create(client==true,{p4=false,carried=true,queue=editor,
@@ -580,6 +613,10 @@ local function prepScythe(editor,hand,client)
             native('shared/TimedActions/ISScything.lua')
             native('server/BuildingObjects/ISBuildingObject.lua')
             native('server/Animal/ISScytheGrassCursor.lua')
+            if manual then
+                Placement.load(e,native,nativeFunction)
+                nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.onScytheGrass = function(')
+            end
         end})
     local e,p=f.env,f.player
     f.client=client==true;f.controls=controls
@@ -610,7 +647,9 @@ local function prepScythe(editor,hand,client)
     local squares,visited={},{}
     for x=0,2 do for y=0,2 do
         local key=x..':'..y
-        local square={getX=function()return x end,getY=function()return y end,getZ=function()return 0 end,grass=true}
+        local square=manual and x==0 and y==0 and f.origin
+            or {getX=function()return x end,getY=function()return y end,getZ=function()return 0 end}
+        square.grass=true
         square.removeGrass=function(self)
             assert(p.primary==cutter and (hand and p.secondary==f.expectedScytheSecondary or not hand and p.secondary==cutter)
                 and cutter.container==f.inventory,
@@ -637,6 +676,27 @@ local function prepScythe(editor,hand,client)
     scrap.installPlants()
     return f,primary,secondary,cutter,cursor,squares,ripe,immature
 end
+local function manualMowing(f,cutter,square)
+    local e=f.env
+    e.IsoUtils={DistanceTo=function(x,y,otherX,otherY)return math.sqrt((x-otherX)^2+(y-otherY)^2)end}
+    e.getCell=function()return {getGridSquare=function(_,x,y,z)return e.getSquare(x,y,z)end}end
+    Placement.withGrip(f,drive,cutter,'primary',square,e.ISWorldObjectContextMenu.onScytheGrass,f.player,cutter)
+end
+for _,editor in ipairs({false,true})do
+    local f,_,secondary,cutter,_,squares,ripe=prepScythe(editor,true,false,true)
+    local square=squares['0:0']
+    manualMowing(f,cutter,square)
+    local book=f.book(990,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    drive(f)
+    assert(not square.grass and ripe.harvested and f.grassSynced==3,'manual hand scythe overlap altered mowing')
+    local moves=0
+    for _,effect in ipairs(f.effects)do if effect.item==cutter then moves=moves+1 end end
+    assert(moves==1 and cutter.container==f.inventory and f.player.primary==cutter and f.player.secondary==secondary,
+        'mowing returned the manual cutter or changed its grip')
+    assert(f.player.readItem==book and f.player.readCount==2,'mowing cursor lost the independent reader')
+end
+
 -- The approach keeps the native cursor identity after an equip override.
 -- Mowing then uses stock equip and leaves the borrowed cutter in hand.
 do
@@ -851,9 +911,10 @@ for _,choice in ipairs({'queued','late','moved','activation','pistol'})do
 end
 -- Client native Done can precede the terminal acknowledgement. The unchanged
 -- body pays on the modeled authority, while cleanup waits for exact completion.
-do
-    local f,primary,secondary,cutter,cursor=prepScythe(false,false,true)
-    cursor:create(0,0,0,false,nil)
+for _,manual in ipairs({false,true})do
+    local f,primary,secondary,cutter,cursor,squares=prepScythe(false,manual,true,manual)
+    if manual then manualMowing(f,cutter,squares['0:0'])
+    else cursor:create(0,0,0,false,nil)end
     local body
     for _,action in ipairs(f.queue.queue)do if action.Type=='ISScything'then body=action end end
     assert(body,'Host scything body missing')
@@ -869,13 +930,14 @@ do
     assert(cleanup and cleanup~=tail and cleanup.Type=='ISQueueActionsAction','Host scything cleanup missing')
     assert(cleanup:waitToStart() and cleanup:waitToStart(),'Host cleanup skipped its native wait gate')
     assert(not cleanup.action.forced and cutter.container==f.inventory
-        and f.player.primary==cutter and f.player.secondary==cutter,
+        and f.player.primary==cutter and f.player.secondary==(manual and secondary or cutter),
         'Host scything restored equipment before its terminal acknowledgement')
     f.acknowledge(body,'completed');drive(f,tail)
-    assert(cutter.container==f.source and f.player.primary==primary and f.player.secondary==secondary and f.queue.current==tail,
-        'Host scything terminal lost the earned cutter return, prior grips or independent reader')
+    assert(cutter.container==(manual and f.inventory or f.source) and f.player.primary==(manual and cutter or primary)
+        and f.player.secondary==secondary and f.queue.current==tail,
+        'Host scything terminal lost the selected cutter, exact grips or independent reader')
     assert(tail:complete());drive(f)
-    assert(f.player.readItem==book and f.player.readCount==1,'Host scything lost its independent reader')
+    assert(f.player.readItem==book and f.player.readCount==(manual and 2 or 1),'Host scything lost its independent reader')
 end
 -- Interrupted mowing earns no world effect or borrowed-item return. The
 -- stopped knife or tool preparation keeps the native hand disposition.

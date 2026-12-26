@@ -194,6 +194,37 @@ do
     env.ItemTag = {CLEAN_STAINS={}}
     check(fuel.preparation, 'Base.PetrolCan', true)
     check(cleaning.preparation, 'Base.Mop', false)
+
+    -- The second transferIfNeeded may arrive while the first pickup is
+    -- represented by a command, not the native transfer. A matching item
+    -- and operation alone cannot prove this command still owns that row.
+    local selected = item(13, 'Base.Mop', bag)
+    local first, repeated = pickup(selected), pickup(selected)
+    first.transactionId, first.queueList = 0, {{items={selected}}}
+    local loan = {action=first, source=bag, item=tools.reference(selected)}
+    local queued
+    local episode = {actor={bag=bag}, root=inventory, seen={},
+        queue={indexOf=function(_, row) return row==queued and 1 or -1 end}}
+    local toolkit = env.PZSurvivorToolkit
+    toolkit.Settings = {actionQueue=function() return true end}
+    toolkit.ActionQueueTidyIntent = {pendingGrip=function() return true end}
+    toolkit.ActionQueueOperations.adopt = function(row, owner) row.toolkitQueueOperation=owner end
+    env.ISTimedActionQueue = {add=function(row) queued=row end}
+    tools.deferPickup(episode, inventory, loan, nil, function() return {character=episode.actor, owned=true} end)
+    local function repeats() return tools.repeatsQueuedPickup(repeated, episode, loan, policy) end
+    assert(queued and first.ignoreAction and repeats())
+    local original = queued
+    queued = nil
+    assert(not repeats(), 'removed command suppressed a pickup')
+    queued = original
+    queued.toolkitQueueOperation = {}
+    assert(not repeats(), 'reassigned command suppressed a pickup')
+    queued.toolkitQueueOperation = token
+    first.destContainer = {}
+    assert(not repeats(), 'redirected original suppressed a pickup')
+    first.destContainer = inventory
+    loan.action = pickup(selected)
+    assert(not repeats(), 'a different transfer inherited the queued command')
 end
 
 -- Policy hooks may reenter while classifying a pickup. The result belongs

@@ -636,9 +636,11 @@ return function(client,options)
     end
     -- Queue the real inventory menu before a work menu selects the same
     -- tool. Keep the actual rows so callers can distinguish later jobs.
-    local function queueManualEquip(item,bothHands)
+    local function queueManualEquip(item,grip)
         local menu=env.ISInventoryPaneContextMenu
-        local choose=bothHands and menu.OnTwoHandsEquip or menu.OnPrimaryWeapon
+        local bothHands,secondaryGrip=grip=='both',grip=='secondary'
+        assert(not grip or grip=='primary' or bothHands or secondaryGrip,'unknown manual grip')
+        local choose=bothHands and menu.OnTwoHandsEquip or secondaryGrip and menu.OnSecondWeapon or menu.OnPrimaryWeapon
         local from=item:getContainer()
         local primary,secondary=player:getPrimaryHandItem(),player:getSecondaryHandItem()
         local index=#queue.queue+1
@@ -651,8 +653,8 @@ return function(client,options)
             index=index+1
         end
         local equip=assert(queue.queue[index])
-        assert(equip.Type=='ISEquipWeaponAction' and equip.item==item and (bothHands or equip.primary)
-            and (equip.twoHands==true)==(bothHands==true),'unexpected manual grip')
+        assert(equip.Type=='ISEquipWeaponAction' and equip.item==item and (bothHands or equip.primary==(not secondaryGrip))
+            and (equip.twoHands==true)==bothHands,'unexpected manual grip')
         assert(item:getContainer()==from and player:getPrimaryHandItem()==primary and player:getSecondaryHandItem()==secondary,
             'manual equipment ran before the next menu opened')
         return pickup,equip

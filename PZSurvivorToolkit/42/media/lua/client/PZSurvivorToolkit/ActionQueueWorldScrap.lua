@@ -217,6 +217,8 @@ local function prepare(actor,target,callback,mode)
     if not watch then return end
     local episode={actor=actor,root=actor:getInventory(),queue=ISTimedActionQueue.getTimedActionQueue(actor),
         target=target,mode=mode,clientTool=tool,keepItem=keepItem,loans={},equipment={},handles={},seen={}}
+    episode.checkQueuedTool=tool and tool.checkQueuedTool or Cleaning.applies(episode)
+        or mode=='tree' or mode=='scythe'
     if binding then episode.source=function() return binding.current() and watch() end
     else episode.source=watch end
     if live(episode) then return episode end

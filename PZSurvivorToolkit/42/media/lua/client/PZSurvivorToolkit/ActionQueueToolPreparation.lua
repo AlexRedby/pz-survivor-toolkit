@@ -229,9 +229,16 @@ end
 -- Cleaning and vehicle fuel also require the original row in this operation.
 -- Each menu decides which loan and item identity can qualify.
 function Preparation.repeatsQueuedPickup(action,episode,loan,policy)
-    return repeatsTransfer(action,loan.source,episode.root,policy)
-        and loan.action.toolkitQueueOperation==action.toolkitQueueOperation
-        and episode.queue:indexOf(loan.action)>0
+    if not repeatsTransfer(action,loan.source,episode.root,policy)
+        or loan.action.toolkitQueueOperation~=action.toolkitQueueOperation then return false end
+    -- The original transfer can be waiting inside its own slot check.
+    -- A removed command or another check for this item is not a pickup.
+    local check=loan.pickupCheck
+    if not check then return episode.queue:indexOf(loan.action)>0 end
+    return rawget(check,deferredGear)==loan.action and check.character==episode.actor
+        and check.toolkitQueueOperation==action.toolkitQueueOperation
+        and samePickup(loan.action,loan.item.item,loan.source,episode.root)
+        and Toolkit.ActionQueueOperations.isCommand(check) and episode.queue:indexOf(check)>0
 end
 
 -- A menu, pickup, equip or body can reveal the tool first. Check eligibility
@@ -291,7 +298,7 @@ local function defer(episode,action,command,satisfied)
     end
     ISTimedActionQueue.add(check)
     action.ignoreAction=true
-    return true
+    return check
 end
 
 local function soleEntry(value)
@@ -316,7 +323,7 @@ function Preparation.deferPickup(episode,inventory,loan,native,command)
             and samePickup(action,saved.item,source,inventory)
     end
     if not ordinary()then return end
-    loan.deferred=defer(episode,action,command,function()
+    loan.pickupCheck=defer(episode,action,command,function()
         -- Source checks can reenter. Read the actual destination last.
         if not native(action,episode) or not ordinary() or actor:getInventory()~=inventory then return end
         local item=inRoot(inventory,saved)
@@ -331,7 +338,7 @@ end
 
 local function deferredPickup(episode,item)
     for _,loan in ipairs(episode.loans)do
-        if loan.deferred and matches(item,loan.item)then return true end
+        if loan.pickupCheck and matches(item,loan.item)then return true end
     end
 end
 

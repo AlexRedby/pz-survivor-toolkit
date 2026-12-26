@@ -123,7 +123,7 @@ local function fixture(kind,client,options)
     assert(e.ISWorldObjectContextMenu.doRemoveGrass==grass,'bare-hand producer gained restoration')
     local method=kind=='grave' and 'onFillGrave' or kind=='stump' and 'onRemoveGroundCoverItemStump'
         or kind=='rock' and 'onRemoveGroundCoverItemHammerOrPickAxe' or 'onRemoveGroundCoverItemPickAxe'
-    if options.manual then f.pickup,f.equip=f.queueManualEquip(tool,options.manual=='both')end
+    if options.manual then f.pickup,f.equip=f.queueManualEquip(tool,options.manual)end
     if options.context then f.getUp=f.queueGetUpOption(e.ISWorldObjectContextMenu[method],{},0,target)
     elseif kind=='grass'then e.ISWorldObjectContextMenu.doRemoveGrass(p,square)
     elseif kind=='grave'then e.ISWorldObjectContextMenu[method](target,0,tool)

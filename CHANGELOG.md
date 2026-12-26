@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.242
+
+- Cleaning, tree chopping and mowing now respect equipment selected while the cursor is opening. They skip a duplicate pickup and keep the item you chose in hand, while returning tools and cleaners borrowed for the job.
+
 ### 0.2.241
 
 - Fertilizing, shearing and butchering now keep supplies and tools that you just equipped from a bag. These jobs no longer interrupt later actions with a second pickup.

@@ -5,6 +5,7 @@ if not NativeActionRoot then
     return
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
+local Placement=assert(loadfile(ProjectRoot..'/tests/support/queued_cursor.lua'))()
 local function text(path)
     if NativeReadText then return NativeReadText(path):gsub('\r','')end
     local file=assert(io.open(path));local source=file:read('*a');file:close();return source:gsub('\r','')
@@ -32,6 +33,13 @@ local function prep(kind,options)
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
+            if options.manual then
+                nativeFunction('shared/luautils.lua','function luautils.walkAdj(')
+                nativeFunction('shared/luautils.lua','luautils.getCorrectSquareForWall = function(')
+                local handler=kind=='blood'and'onCleanBlood'or'onCleanGraffiti'
+                nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.'..handler..'(')
+                Placement.load(e,native,nativeFunction)
+            end
             e.PZSurvivorToolkit.Settings.forceReequip=function()return controls.force end
             for _,signature in ipairs({'function predicateCleaningLiquid(', 'function predicateNotBroken(',
                 'function ISWorldObjectContextMenu.transferIfNeeded(', 'ISWorldObjectContextMenu.equip = function(',
@@ -110,7 +118,12 @@ local function prep(kind,options)
     end
     square.removeGrime=function(self)assert(kind=='blood'and f.bloodRemoved and not f.grimeRemoved);f.grimeRemoved=true end
     square.removeGraffiti=function(self)assert(kind=='graffiti'and f.payments==1 and self.dirty);self.dirty=false;f.graffitiRemoved=true end
-    e.luautils.walkAdj=function()return true end
+    if options.manual then
+        e.IsoFlagType={collideN='collideN',collideW='collideW'}
+        square.has=function()return false end
+    else
+        e.luautils.walkAdj=function()return true end
+    end
     e.getWorld=function()return {getCell=e.getCell}end;e.showDebugInfoInChat=function()end
     scrap.installCleaning()
     local cursor=(kind=='blood'and e.ISCleanBloodCursor or e.ISCleanGraffitiCursor):new('','',p)
@@ -125,6 +138,7 @@ local function prep(kind,options)
     end
     f.originalPrimary,f.originalSecondary=originalPrimary,originalSecondary
     f.cleanTool,f.cleaner,f.fluid,f.square,f.cost=tool,cleaner,fluid,square,cost
+    f.initial=fluid.amount
     f.enqueue=enqueue;f.candidates=candidates
     return f
 end
@@ -164,7 +178,7 @@ local function tail(f)
     return f.queue.queue[#f.queue.queue],book
 end
 local function unchanged(f)
-    assert(f.fluid.amount==(f.initial or f.cost*2)and not f.payments and f.square.dirty and not f.synced,
+    assert(f.fluid.amount==f.initial and not f.payments and f.square.dirty and not f.synced,
         'preparation or cancellation paid a cleaning effect')
 end
 local function sparePetrol(f)
@@ -175,6 +189,73 @@ local function sparePetrol(f)
     decoy.getFluidContainer=function()return decoyFluid end
     f.candidates[#f.candidates+1]=decoy
     return decoy,decoyFluid
+end
+local function manualCleaning(kind,client,grip,scenario)
+    local both=grip=='both'
+    local bottle=grip=='secondary'
+    local cleared=scenario=='walk-cleared'
+    local f=prep(kind,{manual=true,editor=not cleared,client=client,exact=true,twoHanded=both})
+    local menu=f.env.ISWorldObjectContextMenu
+    local select=kind=='blood' and menu.onCleanBlood or menu.onCleanGraffiti
+    local item=bottle and f.cleaner or f.cleanTool
+    if cleared then
+        local pickup,equip=Placement.click(f,drive,item,grip,f.square,select,{},f.square,0)
+        assert(f.queue:indexOf(pickup)<1 and f.queue:indexOf(equip)<1 and item.container==f.source,
+            'the native approach did not clear the unstarted manual equipment')
+    else
+        Placement.withGrip(f,drive,item,grip,f.square,select,{},f.square,0)
+    end
+    local body
+    for _,row in ipairs(f.queue.queue)do
+        if row.Type=='ISCleanBlood'or row.Type=='ISCleanGraffiti'then assert(not body);body=row end
+    end
+    assert(body and body.cleaner==f.cleaner and body.square==f.square,'cleaning lost the selected inputs')
+    local reader,book=tail(f)
+    drive(f,body);unchanged(f)
+    assert(f.queue.current==body and f.player.primary==f.cleanTool
+        and f.player.secondary==(both and f.cleanTool or f.cleaner),'cleaning lost the required grips')
+    if client then
+        f.start(body)
+        body.toolkitNativeTransaction,body.toolkitNativeKind=114,body.Type;f.acknowledge(body,'started')
+        assert(body:complete());f.dispatch(body,'perform')
+        local cleanup=f.queue.current
+        assert(cleanup and cleanup.Type=='ISQueueActionsAction' and cleanup:waitToStart() and cleanup:waitToStart()
+            and f.cleaner.container==f.inventory and f.cleanTool.container==f.inventory,
+            'cleaning returned a borrowed item before the exact Host receipt')
+        if scenario=='no-terminal' then
+            f.advance(31000)
+            assert(not cleanup:waitToStart(),'Host cleanup did not release its wait after timeout')
+        else
+            f.acknowledge(body,'completed')
+        end
+    end
+    drive(f,reader)
+    assert(f.payments==1 and f.synced==1 and f.fluid.amount==0 and not f.square.dirty,'cleaning skipped or repeated the final dose')
+    if scenario=='no-terminal' then
+        assert(f.cleanTool.container==f.inventory and f.cleaner.container==f.inventory
+            and f.player.primary==f.cleanTool and f.player.secondary==f.cleaner,
+            'unconfirmed cleaning granted a return')
+    elseif cleared then
+        assert(f.cleanTool.container==f.source and f.cleaner.container==f.source
+            and f.player.primary==f.originalPrimary and f.player.secondary==f.originalSecondary,
+            'cleared manual equipment displaced a real cleaning pickup')
+    else
+        assert(f.cleanTool.container==(bottle and f.source or f.inventory)
+            and f.cleaner.container==(bottle and f.inventory or f.source)
+            and f.player.primary==(bottle and f.originalPrimary or f.cleanTool)
+            and f.player.secondary==(both and f.cleanTool or bottle and f.cleaner or f.originalSecondary),
+            'cleaning did not return just the borrowed item or reassigned the manual grip')
+    end
+    assert(f.queue.current==reader)
+    if client then assert(reader:complete())end
+    drive(f)
+    assert(f.player.readItem==book and f.player.readCount==2,'cleaning lost or repeated the independent reading')
+end
+for _,kind in ipairs({'blood','graffiti'})do
+    for _,client in ipairs({false,true})do
+        for _,grip in ipairs({'primary','secondary','both'})do manualCleaning(kind,client,grip)end
+        manualCleaning(kind,client,'primary',client and 'no-terminal' or 'walk-cleared')
+    end
 end
 for _,kind in ipairs({'blood','graffiti'})do
 for _,editor in ipairs({true,false})do
