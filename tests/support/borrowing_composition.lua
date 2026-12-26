@@ -659,8 +659,26 @@ return function(client,options)
             'manual equipment ran before the next menu opened')
         return pickup,equip
     end
+    -- Only the actual manual rows may transfer, equip or remove these items.
+    local function queueManualGear(f,mask,handTool)
+        if mask then f.env.ISInventoryPaneContextMenu.wearItem(mask,f.player:getPlayerNum())end
+        if handTool then f.queueManualEquip(handTool)end
+        local manual={}
+        for _,row in ipairs(f.queue.queue)do manual[row]=true end
+        local start=f.start
+        f.start=function(row)
+            if (mask and row.item==mask or handTool and row.item==handTool) and
+                    (row.Type=='ISInventoryTransferAction' or row.Type=='ISWearClothing'
+                        or row.Type=='ISEquipWeaponAction' or row.Type=='ISUnequipAction')then
+                assert(manual[row],'work repeated manual preparation via '..row.Type)
+                manual[row]=nil
+            end
+            start(row)
+        end
+    end
+
     return {env=env,player=player,queue=queue,source=source,inventory=inventory,book=book,garment=garment,list=list,tool=tool,weapon=weapon,
-        queueManualEquip=queueManualEquip,
+        queueManualEquip=queueManualEquip,queueManualGear=queueManualGear,
         -- ISWorldObjectContextMenuLogic uses addGetUpOption even when
         -- standing. Its callback selects tools only after this native row.
         queueGetUpOption=function(callback,...)

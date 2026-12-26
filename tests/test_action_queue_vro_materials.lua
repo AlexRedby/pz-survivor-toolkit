@@ -274,6 +274,73 @@ if VROFixingSource then
   end
   action.fixerIndex=2
   assert(not bind.paid(action,target,snapshot),'mutated repair selection retained payment authority')
+  action.fixerIndex=1
+
+  -- Exercise the same selected request with stale hand and payment details.
+  local selected=preparation.reference(gear)
+  local function eligible()
+   return bind.gearRequest(target,selected)and bind.gearRequest(target,selected,action)
+  end
+  assert(not bind.gearRequest(target,preparation.reference(broken)),'detached repair target became optional gear')
+  assert(not bind.gearRequest(target,preparation.reference(material)),'staged material became optional gear')
+  if resourceKind=='VRO.FixAFlat'then
+   assert(not eligible(),'consumed sealant became optional gear')
+  else
+   assert(eligible(),'exact retained hand gear could not reuse an earlier choice')
+   local other=item(33,'Base.DuctTape',bag,6)
+   assert(bind.preparation({Type='ISEquipWeaponAction',item=other,primary=true},target)=='gear')
+   assert(not bind.gearRequest(target,preparation.reference(other)),'another stack could pay the material cost')
+   target.kept[gear]=selected
+   assert(not eligible(),'staged global keep transfer became optional gear')
+   target.kept[gear]=nil
+   local second=item(34,gear.kind,bag,gear.uses)
+   action.expectedPrimary=second
+   assert(not eligible(),'a different selected tool matched the old request')
+   action.expectedPrimary=nil;action.expectedSecondary=gear
+   assert(not eligible(),'the opposite hand matched the old request')
+   action.expectedPrimary=gear;action.expectedSecondary=nil
+   if resourceKind=='Base.BlowTorch'then
+    assert(bind.preparation({Type='ISEquipWeaponAction',item=second,primary=false},target)=='gear')
+    action.expectedSecondary=second
+    assert(not bind.gearRequest(target,preparation.reference(second),action),
+     'a non-paying secondary torch satisfied the work request')
+    action.expectedSecondary=nil
+    action.torchUses=0
+    assert(not eligible(),'an unrelated torch in a bundle became optional gear')
+    action.torchUses=3
+   else
+    parts[1].item=second
+    assert(not eligible(),'a changed payment bundle lost its native transfer')
+    parts[1].item=material
+   end
+   assert(bind.preparation({Type='ISEquipWeaponAction',item=gear,primary=false},target)=='gear')
+   assert(not eligible(),'conflicting requests shared an equipment slot')
+  end
+
+  -- Host updates the inventory item in queued records independently of
+  -- the table key used when the repair was submitted.
+  local mask=item(35,'Base.WeldingMask',bag)
+  mask.IsClothing=function()return true end
+  assert(bind.preparation({Type='ISInventoryTransferAction',item=mask},target)=='gear')
+  local wearing=preparation.reference(mask)
+  assert(bind.gearRequest(target,wearing))
+  assert(bind.preparation({Type='ISWearClothing',item=mask},target)=='gear')
+  bag:Remove(mask)
+  local received=item(mask.id,mask.kind,root)
+  received.IsClothing=mask.IsClothing
+  wearing.item=received
+  action.keepFlagTargets[2]={item=received}
+  assert(not bind.gearRequest(target,wearing,action),'foreign SP mask answered a queued Wear')
+  env.isClient=function()return true end
+  assert(not bind.gearRequest(target,wearing,action),'an unrelated same-ID record claimed the mask')
+  target.preparations[mask].item=received
+  assert(bind.gearRequest(target,wearing,action),'Host lost a queued mask after replacing its bag item')
+  action.keepFlagTargets[2].item=item(mask.id,mask.kind,bag)
+  assert(not bind.gearRequest(target,wearing,action),'unowned Host mask matched the received item')
+  action.keepFlagTargets[2].item=received
+  root:Remove(received)
+  assert(not bind.gearRequest(target,wearing,action),'missing root receipt answered a queued Wear')
+  env.isClient=function()return false end
  end
  for _,installed in ipairs({false,true})do
   bindingCase(installed)

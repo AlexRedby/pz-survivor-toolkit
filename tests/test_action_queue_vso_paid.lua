@@ -5,7 +5,7 @@ if not NativeActionRoot or not VSOVehicleMenuSource or not VSOVehicleActionSourc
  return
 end
 VROPaidSetupOnly=true
-local setup,selectGear=assert(loadfile(ProjectRoot..'/tests/test_action_queue_vro_special.lua'))()
+local setup=assert(loadfile(ProjectRoot..'/tests/test_action_queue_vro_special.lua'))()
 VROPaidSetupOnly=nil
 local function execute(env,source,path)
  local chunk=assert(loadstring(source,'@media/lua/'..path));setfenv(chunk,env);return chunk()
@@ -73,7 +73,7 @@ for _,editor in ipairs({true,false})do
  -- Only the other item belongs to the loan.
  for _,wear in ipairs({false,true})do
   local f,item,commands,drain,idle,torch,mask,vehicle,decoy,secondary,pay,queue=fixture(editor,'bag',true)
-  selectGear(f,wear and mask,not wear and torch)
+  f:queueManualGear(wear and mask,not wear and torch)
   local body=queue();drain(body)
   assert(f.player.primary==torch and f.player:isEquippedClothing(mask))
   f.start(body);f.dispatch(body,'perform');drain();pay();drain();idle()

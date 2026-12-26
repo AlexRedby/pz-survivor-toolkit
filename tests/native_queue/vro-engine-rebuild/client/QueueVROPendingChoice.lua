@@ -95,6 +95,18 @@ function C.finished(trace,action,boundary,ok)
   trace.record.separateMaskId=action.item:getID()
  end
  local row=record(trace,action)
+ -- With the editor off, SP starts the next row inside perform(). Only
+ -- complete() puts the manually selected tool in hand. Account for that
+ -- exact change while the following command is still waiting to start.
+ local guard=trace.guard
+ if not isClient()and guard and boundary=='complete'and ok and row and row.explicit
+  and row.type=='ISEquipWeaponAction'and not guard.equipped then
+  assert(performedOnce(row)and trace.queue.current==guard.action and not guard.action:isStarted()
+   and action.item:getContainer()==guard.container and equipped(trace,action.item),
+   'manual equip did not complete before the pending gear check')
+  guard.equipped=true
+  row.completedBeforeCheck=true
+ end
  if row and boundary=='perform'and ok then
   row.allocated=action.action~=nil
   row.performs=row.performs+1

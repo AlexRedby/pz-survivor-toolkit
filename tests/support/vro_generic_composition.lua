@@ -93,7 +93,7 @@ local function setup(installed,kind,editor,scenario)
   local cuttingTag=scenario=='kept-knife'and 'SharpKnife'or 'Scissors'
   kept=item(513,scenario=='kept-knife'and 'Base.KitchenKnife'or 'Base.Scissors',f.source,nil,cuttingTag)
   recipe.globalItems={{tags={'Scissors','SharpKnife'},consume=false}}
- elseif scenario=='mask'or scenario=='worn-mask'then
+ elseif scenario=='mask'or scenario=='worn-mask'or scenario=='manual-mask'or scenario=='manual-torch'or scenario=='manual-both'then
   mask=item(514,'Base.WeldingMask',f.source,nil,'WeldingMask')
   mask.class='Clothing';mask.IsClothing=function()return true end
   mask.getCategory=function()return 'Clothing'end;mask.getBodyLocation=function()return 'MaskEyes'end
@@ -173,7 +173,21 @@ local function setup(installed,kind,editor,scenario)
   end
   error('actual generic producer queued no repair')
  end
+ local manualMask=scenario=='manual-mask'or scenario=='manual-both'
+ local manualGear=scenario=='manual-gear'or scenario=='manual-torch'or scenario=='manual-both'
+ local pickup
+ if manualMask or manualGear then
+  assert(e.PZSurvivorToolkit.ActionQueueRestoration.prepareOwnHandIntent())
+  f:queueManualGear(manualMask and mask,manualGear and gear)
+ elseif scenario=='withdrawn'then
+  local menu=e.ISInventoryPaneContextMenu
+  menu.readItem(f.book(514,f.inventory),p:getPlayerNum())
+  if menu.onGrabItems then menu.onGrabItems({gear},0)else menu.transferIfNeeded(p,gear)end
+  pickup=assert(f.queue.queue[2])
+  assert(pickup.Type=='ISInventoryTransferAction'and pickup.item==gear)
+ end
  local body=queueRepair(broken)
+ if pickup then f.queue:removeFromQueue(pickup)end
  if scenario~='root'and scenario~='held'then assert(#f.queue.queue>=3,'generic repair got no borrowed cleanup continuation')end
  local command
  e.sendClientCommand=function(actor,module,name,args)command={actor=actor,module=module,name=name,args=args}end
@@ -270,7 +284,7 @@ local function setup(installed,kind,editor,scenario)
  end
  if scenario=='depleted'then
   assert(gear:getContainer()==nil,'depleted FixAFlat was recreated or returned')
- elseif fixed or scenario=='root'or scenario=='held'or scenario=='pending-stop'then
+ elseif fixed or scenario=='root'or scenario=='held'or scenario=='pending-stop'or manualGear then
   assert(gear:getContainer()==f.inventory and p.primary==gear,'generic cleanup changed retained native gear')
  elseif scenario=='explicit-primary'or scenario=='explicit-secondary'or scenario=='explicit-both'then
   assert(gear:getContainer()==f.inventory,'generic cleanup returned gear retained by explicit intent')
@@ -280,12 +294,20 @@ local function setup(installed,kind,editor,scenario)
  else assert(gear:getContainer()==f.source and p.primary==nil,'paid generic exact gear was not released and returned '..kind..' installed='..tostring(installed)..' editor='..tostring(editor))end
  if kept then assert(kept:getContainer()==f.source,'separate kept tool was stranded with consumed materials')end
  if mask then
-  if scenario=='worn-mask'then assert(mask:getContainer()==f.inventory and p:isEquippedClothing(mask),'preworn mask was removed')
+  if scenario=='worn-mask'or manualMask then assert(mask:getContainer()==f.inventory and p:isEquippedClothing(mask),'preworn mask was removed')
   else assert(mask:getContainer()==f.source and not p:isEquippedClothing(mask),'borrowed welding mask was not returned')end
  end
+ if manualGear and welding then assert(gear.uses==5,'manual torch did not pay exactly three charges')end
  if not foam then assert(material:getContainer()==f.inventory and material.uses==4,'staged materials were incorrectly returned')end
 end
 for _,installed in ipairs({false,true})do
+ for _,editor in ipairs({true,false})do
+  setup(installed,'Base.BlowTorch',editor,'manual-mask')
+  setup(installed,'Base.BlowTorch',editor,'manual-torch')
+  setup(installed,'Base.Wrench',editor,'manual-gear')
+  setup(installed,'Base.BlowTorch',editor,'manual-both')
+  setup(installed,'Base.BlowTorch',editor,'withdrawn')
+ end
  for _,kind in ipairs({'Base.Hammer','Base.Screwdriver','Base.Needle','Base.Wrench','Base.BlowTorch','VRO.FixAFlat'})do
   setup(installed,kind,true)
   setup(installed,kind,false)

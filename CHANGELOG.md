@@ -55,6 +55,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.247
+
+- Ordinary VRO repairs now respect an earlier command to take or equip the selected work gear, including a welding mask or the primary blowtorch. Both the mechanics menu and detached-part repairs still require the original material costs and the actual repair result before returning borrowed tools.
+
 ### 0.2.246
 
 - Heater repair and vehicle salvage now respect an earlier Grab, Wear or Equip command for a welding mask or blowtorch. Tools you fetched stay in your inventory. Toolkit keeps the gear you chose equipped and returns gear borrowed for the job, even with the queue editor off.

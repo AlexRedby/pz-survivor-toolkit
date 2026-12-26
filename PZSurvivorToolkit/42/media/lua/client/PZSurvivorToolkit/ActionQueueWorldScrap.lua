@@ -43,7 +43,8 @@ local clientTools={
     engineRebuild={body='ISRebuildEngine', vehicle=true},
     heaterRepair={paid=true,equip=true,checkQueuedGear=true},
     vehicleSalvage={paid=true,equip=true,checkQueuedGear=true},
-    vroRepair={paid=true,equip=true,checkStorageRoom=true,keepItemFrom=Integrations.vroSource},
+    vroRepair={paid=true,equip=true,checkQueuedGear=true,checkStorageRoom=true,
+        keepItemFrom=Integrations.vroSource,gearRequestFrom=Integrations.vroSource},
     inventoryRepair={paid=true,nativeOutcome=true,checkStorageRoom=true,keepItemFrom=inventoryRepairSource},
     farming={paid=true,nativeOutcome=true,checkQueuedTool=true},
     animal={paid=true,nativeOutcome=true,checkQueuedTool=true,workTool=true},
@@ -194,6 +195,11 @@ local function prepare(actor,target,callback,mode)
         keepItem=binding.keepItem
         if not Proof.closure(keepItem,tool.keepItemFrom) then return end
     end
+    local gearRequest
+    if tool and tool.gearRequestFrom then
+        gearRequest=binding.gearRequest
+        if not Proof.closure(gearRequest,tool.gearRequestFrom) then return end
+    end
     if not install() then return end
     local watch=Proof.captureBindings({
         {owner=_G,keys={'PZSurvivorToolkit','getActivatedMods','getSpecificPlayer','ISMoveableSpriteProps',
@@ -215,7 +221,7 @@ local function prepare(actor,target,callback,mode)
     })
     if not watch then return end
     local episode={actor=actor,root=actor:getInventory(),queue=ISTimedActionQueue.getTimedActionQueue(actor),
-        target=target,mode=mode,clientTool=tool,keepItem=keepItem,loans={},equipment={},handles={},seen={}}
+        target=target,mode=mode,clientTool=tool,keepItem=keepItem,gearRequest=gearRequest,loans={},equipment={},handles={},seen={}}
     episode.checkQueuedTool=tool and (tool.checkQueuedTool or tool.checkQueuedGear) or Cleaning.applies(episode)
         or mode=='tree' or mode=='scythe'
     if binding then episode.source=function() return binding.current() and watch() end

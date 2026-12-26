@@ -238,23 +238,7 @@ local function setup(manual,editor,closedHood,paidMode,client)
  return f,item,part,commands,drain,idle
 end
 
-local function selectGear(f,mask,torch)
- if mask then f.env.ISInventoryPaneContextMenu.wearItem(mask,f.player:getPlayerNum())end
- if torch then f.queueManualEquip(torch)end
- local manual={}
- for _,row in ipairs(f.queue.queue)do manual[row]=true end
- local start=f.start
- f.start=function(row)
-  if (mask and row.item==mask or torch and row.item==torch) and
-    (row.Type=='ISInventoryTransferAction' or row.Type=='ISWearClothing'
-     or row.Type=='ISEquipWeaponAction' or row.Type=='ISUnequipAction')then
-   assert(manual[row],'vehicle work repeated manual preparation via '..row.Type)
-  end
-  start(row)
- end
-end
-
-if VROPaidSetupOnly then return setup,selectGear end
+if VROPaidSetupOnly then return setup end
 
 local function serverRepair(f,part,source,command)
  local e=f.env;local vehicle=part:getVehicle()
@@ -353,7 +337,7 @@ for _,editor in ipairs({true,false})do
   local material=item(1052,'Base.SmallSheetMetal')
   local heater,book=part('Heater'),f.book(1053,f.inventory)
   local wear,equip=choice~='torch',choice~='mask'
-  selectGear(f,wear and mask,equip and torch)
+  f:queueManualGear(wear and mask,equip and torch)
   e.ISVehicleMechanics.EHR_onRepairHeater(f.player,heater,{['Base.SmallSheetMetal']=1},torch,mask,84,1,2)
   e.ISInventoryPaneContextMenu.readItem(book,0)
   local body

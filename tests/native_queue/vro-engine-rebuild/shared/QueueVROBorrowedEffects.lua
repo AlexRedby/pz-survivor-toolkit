@@ -1,6 +1,8 @@
 -- Test-only native producers and physical receipts for the remaining VRO loans.
 local E={}
 local explicitChoices={
+ ['borrowed-generic-pending-wear']={kind='borrowed-generic-repair',choice='wear'},
+ ['borrowed-generic-pending-grip-editor-off']={kind='borrowed-generic-repair',choice='grip'},
  ['borrowed-heater-pending-wear']={kind='borrowed-heater',choice='wear'},
  ['borrowed-whole-salvage-pending-grip']={kind='borrowed-whole-salvage',choice='grip'},
  ['borrowed-heater-pending-grab']={kind='borrowed-heater',choice='grab'},

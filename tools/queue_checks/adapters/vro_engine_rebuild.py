@@ -12,6 +12,8 @@ EXTENDED = ['borrowed-heater', 'borrowed-heater-cancel-force', 'borrowed-generic
             'detached-salvage-kept-tools', 'borrowed-whole-salvage']
 CASES += [case + suffix for case in EXTENDED for suffix in ('', '-editor-off')]
 PENDING = {
+    'borrowed-generic-pending-wear': ('borrowed-generic-repair', 'wear'),
+    'borrowed-generic-pending-grip-editor-off': ('borrowed-generic-repair', 'grip'),
     'borrowed-heater-pending-wear': ('borrowed-heater', 'wear'),
     'borrowed-whole-salvage-pending-grip': ('borrowed-whole-salvage', 'grip'),
     'borrowed-heater-pending-grab': ('borrowed-heater', 'grab'),

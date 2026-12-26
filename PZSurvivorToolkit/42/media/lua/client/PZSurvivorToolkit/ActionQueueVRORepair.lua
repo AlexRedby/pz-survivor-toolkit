@@ -67,8 +67,52 @@ local function keepItem(pending,_,saved,worldParent)
  return worldParent and pending.Type=='VRO_DoFixAction'and not pending.item
   and Preparation.referencesItem(pending.brokenItem,saved)
 end
+-- A mod can replace an entry in place. VRO charges any stack of this type.
+local function staged(bundle,kind)
+ if not bundle then return false end
+ for _,entry in ipairs(bundle)do
+  local item=type(entry)=='table'and entry.item
+  if not item or not item.getFullType or item:getFullType()==kind then return true end
+ end
+ return false
+end
+
+-- Keep detached targets, global keep transfers and consumed stacks native.
+-- Only a separate, unambiguous equip or wear request can reuse a prior choice.
+local function gearRequest(target,saved,body)
+ local item=saved.item
+ local request=target.preparations[item]
+ -- On Host a completed pickup can update saved.item in queued tables
+ -- without replacing the original key in the menu's preparation map.
+ if not request and body and isClient()and item==inRoot(body.character:getInventory(),saved)then
+  for original,entry in pairs(target.preparations)do
+   if entry.item==saved.item and same(original,saved)and same(entry.item,entry) then
+    if request then return false end
+    item,request=original,entry
+   end
+  end
+ end
+ if not request or item==target.broken or target.kept[item]or saved.kind=='VRO.FixAFlat'
+  or target.counts[saved.kind]and not torch(item)then return false end
+ if not body then return true end
+ if not request.slot then return false end
+ if torch(item)then
+  -- VRO pays from the primary hand when that hand names a torch.
+  local charge=tonumber(body.torchUses)
+  if request.slot~='expectedPrimary'or not (charge and charge>0)then return false end
+ elseif staged(body.fixerBundle,saved.kind)or staged(body.globalBundle,saved.kind)then return false end
+ local function selected(value)
+  return same(value,saved)and (value==item or isClient()and value==inRoot(body.character:getInventory(),saved))
+ end
+ if request.slot=='wear'then
+  if not item:IsClothing()then return false end
+  for _,entry in ipairs(body.keepFlagTargets or {})do if selected(entry.item)then return true end end
+  return false
+ end
+ return selected(body[request.slot])
+end
 local function makeBinding(callback,current,class,target,fixedStorage)
- local binding={callback=callback,current=current,class=class,methods=methods,body='VRO_DoFixAction',keepItem=keepItem}
+ local binding={callback=callback,current=current,class=class,methods=methods,body='VRO_DoFixAction',keepItem=keepItem,gearRequest=gearRequest}
  if target.origin then
   binding.worldSource=function(source,actor)
    if source==target.origin then return fixedStorage(source,actor)end
@@ -94,7 +138,14 @@ local function makeBinding(callback,current,class,target,fixedStorage)
   elseif action.Type~='ISEquipWeaponAction'and action.Type~='ISWearClothing'then return false end
   if not item or item==target.broken or target.materials[item]and not handResource(item)then return false end
   if action.Type=='ISEquipWeaponAction'and (action.twoHands or action.fromHotbar or action.alwaysTurnOn)then return false end
-  target.preparations[item]=target.preparations[item]or ref(item)
+  local saved=target.preparations[item]or ref(item)
+  if action.Type~='ISInventoryTransferAction'then
+   -- Keep ambiguous multi-slot requests on VRO's native path.
+   if saved.slot~=nil then saved.slot=false
+   elseif action.Type=='ISWearClothing'then saved.slot='wear'
+   else saved.slot=action.primary and 'expectedPrimary'or 'expectedSecondary'end
+  end
+  target.preparations[item]=saved
   return 'gear'
  end
  binding.matchesBody=function(action,value)

@@ -7,15 +7,15 @@ from tools.queue_checks.adapters import vro_engine_rebuild as A
 
 
 def fixture(case):
-    base = case.removesuffix('-editor-off')
-    wear = case == 'borrowed-heater-pending-wear'
-    grab_torch = case == 'borrowed-heater-grab-torch-editor-off'
-    grip = case == 'borrowed-whole-salvage-pending-grip' or grab_torch
-    grab = case == 'borrowed-heater-pending-grab'
+    base, selection = A.PENDING.get(case, (case.removesuffix('-editor-off'), None))
+    wear = selection == 'wear'
+    grab_torch = selection == 'grab-torch'
+    grip = selection == 'grip' or grab_torch
+    grab = selection == 'grab'
     cancel = base == 'borrowed-heater-cancel-force'
     craft = base == 'detached-salvage-kept-tools'
     generic = base == 'borrowed-generic-repair'
-    salvage = base == 'borrowed-whole-salvage' or grip and not grab_torch
+    salvage = base == 'borrowed-whole-salvage'
     types = ['Base.NormalCarSeat1'] if craft else [] if salvage else ['Base.SheetMetal'] * 2 if generic else ['Base.SmallSheetMetal'] * 3
     seed = dict(case=case, vehicleId=55, bagId=1, toolId=2, primaryId=3, secondaryId=4, maskId=False if craft else 5,
                 toolType='Base.Scissors' if craft else 'Base.BlowTorch', partIds=list(range(10, 10 + len(types))),
@@ -123,7 +123,8 @@ class BorrowedEffectsTests(unittest.TestCase):
         with self.assertRaises(ValueError): A.check(seed,after,evidence)
 
     def test_pending_explicit_actions_must_be_real_and_execute_once(self):
-        for case in ('borrowed-heater-pending-wear', 'borrowed-whole-salvage-pending-grip'):
+        for case in ('borrowed-heater-pending-wear', 'borrowed-whole-salvage-pending-grip',
+                     'borrowed-generic-pending-wear', 'borrowed-generic-pending-grip-editor-off'):
             self.assertIn(case, A.CASES)
             A.check(*fixture(case))
             for mutation in (
@@ -158,6 +159,21 @@ class BorrowedEffectsTests(unittest.TestCase):
                 seed, after, evidence = fixture(case)
                 after.update(invalid)
                 with self.subTest(case=case, invalid=invalid), self.assertRaises(ValueError):
+                    A.check(seed, after, evidence)
+
+    def test_pending_hood_repair_must_still_pay_from_the_chosen_torch(self):
+        for case, choice in (('borrowed-generic-pending-grip-editor-off', 'grip'),
+                             ('borrowed-generic-pending-wear', 'wear')):
+            seed, after, evidence = fixture(case)
+            self.assertEqual(evidence['pendingChoice']['choice'], choice)
+            self.assertEqual(after['primary'], seed['toolId'] if choice == 'grip' else False)
+            self.assertIs(after['maskWorn'], choice == 'wear')
+            A.check(seed, after, evidence)
+            for bad in (dict(toolUses=100), dict(toolUses=90), dict(hbr=0), dict(condition=40),
+                        dict(toolSource='bag' if choice == 'grip' else 'root')):
+                seed, after, evidence = fixture(case)
+                after.update(bad)
+                with self.subTest(case=case, bad=bad), self.assertRaises(ValueError):
                     A.check(seed, after, evidence)
 
     def test_manual_torch_transfer_cannot_absorb_the_automatic_mask_pickup(self):

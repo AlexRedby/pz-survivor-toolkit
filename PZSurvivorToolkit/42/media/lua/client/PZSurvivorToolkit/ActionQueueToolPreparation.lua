@@ -319,12 +319,23 @@ local function pendingGear(episode,saved,native,source)
     end
 end
 
+-- Some menus stage inputs before naming the actual gear on their body.
+-- Check eligibility at enqueue, then require the original, still queued
+-- body to confirm the request before skipping a native step.
+local function selectedGear(episode,saved,native)
+    if not episode.gearRequest then return true end
+    if not native then return episode.gearRequest(episode.target,saved)end
+    local body=episode.body
+    return not episode.invalid and body and episode.source() and native(body,episode)
+        and episode.gearRequest(episode.target,saved,body) and episode.queue:indexOf(body)>1
+end
+
 -- A second transfer whose item has already arrived starts no Host
 -- transaction. Never wait for that receipt or borrow the manual pickup.
 function Preparation.deferPickup(episode,inventory,loan,native,command)
     local actor,policy=episode.actor,Toolkit.ActionQueuePolicy
     local action,saved,source=loan.action,loan.item,loan.source
-    if loan.worldParent or loan.nativeReturn or source==inventory
+    if loan.worldParent or loan.nativeReturn or source==inventory or not selectedGear(episode,saved)
         or not (Toolkit.ActionQueueTidyIntent.pendingGrip(actor,saved.item)
             or pendingGear(episode,saved,native,source))then return end
     local function ordinary()
@@ -338,7 +349,8 @@ function Preparation.deferPickup(episode,inventory,loan,native,command)
     if not ordinary()then return end
     loan.pickupCheck=defer(episode,action,command,function()
         -- Source checks can reenter. Read the actual destination last.
-        if not native(action,episode) or not ordinary() or actor:getInventory()~=inventory then return end
+        if not selectedGear(episode,saved,native) or not native(action,episode)
+            or not ordinary() or actor:getInventory()~=inventory then return end
         local item=inRoot(inventory,saved)
         if not item or item:getWorldItem()then return end
         -- A skipped pickup has no return. A later real equip can still earn
@@ -369,6 +381,7 @@ end
 -- after earlier native effects, independently of later restoration settings.
 function Preparation.deferEquipment(episode,inventory,action,saved,native,command)
     local actor=episode.actor
+    if not selectedGear(episode,saved)then return end
     local arriving=action.item:getContainer()~=inventory
     if arriving and not deferredPickup(episode,action.item)then return end
     local wear=action.Type=='ISWearClothing'
@@ -386,7 +399,7 @@ function Preparation.deferEquipment(episode,inventory,action,saved,native,comman
 
     local unchanged=Preparation.bindEquipmentRequest(action)
     defer(episode,action,command,function()
-        if not native(action,episode) or actor:getInventory()~=inventory
+        if not selectedGear(episode,saved,native) or not native(action,episode) or actor:getInventory()~=inventory
             or not matches(action.item,saved) or not unchanged(action)then return end
         local item=inRoot(inventory,saved)
         if not item or not satisfied(item) then return end
