@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.224
+
+- Generator refuelling and fuel pumps now use the same inventory checks to identify the selected can before restoring gear. Fuel amounts and return rules are unchanged.
+
 ### 0.2.223
 
 - Waiting weapon attachment changes and CleanUI repairs now skip stale items or detached bags before fetching supplies. Later independent actions stay in the queue.

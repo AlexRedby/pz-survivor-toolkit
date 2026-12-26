@@ -13,6 +13,7 @@ local Generators = {}
 Toolkit.ActionQueueGenerators = Generators
 local Operations, Policy = Toolkit.ActionQueueOperations, Toolkit.ActionQueuePolicy
 local Overlay = require "PZSurvivorToolkit/ActionQueueGeneratorOverlay"
+local Preparation = require "PZSurvivorToolkit/ActionQueueToolPreparation"
 local overlayMatches, overlayScope = Overlay.matches, Overlay.powerScopeKnown
 local function overlayUnchanged()
     return Toolkit.ActionQueueGeneratorOverlay == Overlay and Overlay.matches == overlayMatches
@@ -170,10 +171,7 @@ local function liveItem(character, saved)
     if item and item:getFullType() == saved.kind and fluid and fluid:contains(Fluid.Petrol) and fluid:getAmount() > 0 then return item end
 end
 local fuelMethods = {"new", "isValid", "waitToStart", "update", "start", "stop", "perform", "complete", "getDuration"}
-local function sameCan(item, target)
-    return item and item:getID() == target.id and item:getFullType() == target.kind
-        and (isClient() or item == target.can)
-end
+local sameCan, inRoot = Preparation.matches, Preparation.inRoot
 local function selectedGenerator(target)
     return target.object:getObjectIndex() >= 0 and target.object:getSquare() == target.square
 end
@@ -199,12 +197,8 @@ local function fuelPreparation(action, target)
     elseif action.Type ~= "ISEquipWeaponAction" or action.primary ~= true or action.twoHands or action.fromHotbar or action.alwaysTurnOn then return end
     return "gear"
 end
-local function currentCan(target)
-    local item = target.root:getItemById(target.id)
-    if sameCan(item, target) and item:getContainer() == target.root then return item end
-end
 local function fuelStarted(action, target)
-    local item = currentCan(target)
+    local item = inRoot(target.root, target)
     local fluid = item and item:getFluidContainer()
     if not fuelBody(action, target) or not selectedGenerator(target) or not fluid or (not isClient() and fluid ~= target.fluid)
         or not sameCan(target.actor:getPrimaryHandItem(), target) or not fluid:contains(Fluid.Petrol) then return end
@@ -215,7 +209,7 @@ local function fuelStarted(action, target)
 end
 local function fuelPaid(action, target, snapshot, outcome)
     if not snapshot or not fuelBody(action, target) or not selectedGenerator(target) or isClient() and outcome ~= "completed" then return false end
-    local item = currentCan(target)
+    local item = inRoot(target.root, target)
     local fluid = item and item:getFluidContainer()
     return fluid ~= nil and (isClient() or fluid == snapshot.fluid)
         and target.object:getMaxFuel() == snapshot.maximum
@@ -248,8 +242,10 @@ local function withFuelRestoration(callback, character, object, selected, ...)
         return scrap.deviceFuelBatch(callback, character, object, binding, worldobjects, list, item, player)
     end
     local item = selected[1]
-    local target = {actor = character, object = object, square = object:getSquare(), root = character:getInventory(),
-        can = item, id = item:getID(), kind = item:getFullType(), source = item:getContainer(), fluid = item:getFluidContainer()}
+    local square, root = object:getSquare(), character:getInventory()
+    local target = Preparation.fromSource(item)
+    target.actor, target.object, target.square, target.root = character, object, square, root
+    target.fluid = item:getFluidContainer()
     return scrap.deviceFuel(callback, character, target, binding, ...)
 end
 

@@ -34,7 +34,8 @@ local function nextTarget(batch)
         local can = saved.source:getItemById(saved.id)
         if matches(can, saved) and can:getContainer() == saved.source
             and batch.policy.isCarriedContainer(saved.source, actor) and batch.eligible(actor, object, can) then
-            return {actor=actor, object=object, square=batch.square, root=batch.root, can=can,
+            -- Pass the live Host replica to the native menu, retaining the selected identity and source.
+            return {actor=actor, object=object, square=batch.square, root=batch.root, item=can,
                 id=saved.id, kind=saved.kind, source=saved.source, fluid=can:getFluidContainer()}
         end
     end

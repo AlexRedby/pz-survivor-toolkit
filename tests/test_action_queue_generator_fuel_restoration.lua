@@ -311,6 +311,17 @@ local function payPumpDose(f,can)
     end
     f.dispatch(body,'perform')
 end
+-- Simulate a new inventory proxy arriving between the two native menu calls.
+local function replaceSecondCan(replaced,kind)
+    local selected=replaced.otherCan
+    local selectedFluid=selected:getFluidContainer()
+    replaced.source:DoRemoveItem(selected)
+    local replacement=replaced.tool(selected:getID(),kind,replaced.source)
+    local replacementFluid=setmetatable({amount=4},{__index=selectedFluid})
+    replacement.getFluidContainer=function()return replacementFluid end
+    replacement.syncItemFields=selected.syncItemFields
+    return replacement,selectedFluid,replacementFluid
+end
 local function checkPump(client,editor)
     local f=fixture({pump=true,client=client,editor=editor,amount=0})
     local nativeReturn
@@ -381,6 +392,18 @@ end
 end
 end
 for _,client in ipairs({false,true})do
+    local pump=fixture({pump=true,client=client,amount=0,multiple=true})
+    drive(pump,true)
+    local replacement,originalFluid,currentFluid=replaceSecondCan(pump,'Base.PetrolCan')
+    payPumpDose(pump,pump.can)
+    drive(pump,true)
+    if client then payPumpDose(pump,replacement) end
+    drive(pump)
+    assert(originalFluid.amount==3 and currentFluid.amount==(client and 10 or 4)
+        and pump.object.fuel==(client and 4 or 10) and replacement.container==pump.source
+        and #pump.effects==(client and 4 or 2) and pump.player.secondary==pump.secondary,
+        'Fill All used a stale can, accepted a replacement in SP or lost the return')
+
     local deferred=fixture({client=client,deferred=true})
     drive(deferred)
     assert(deferred.object.fuel==30 and deferred.can.container==deferred.source
@@ -466,15 +489,9 @@ for _,client in ipairs({false,true})do
     for _,kind in ipairs(replacementTypes)do
         local replaced=fixture({client=client,multiple=true})
         drive(replaced,true)
-        local selected=replaced.otherCan
-        local selectedFluid=selected:getFluidContainer()
-        replaced.source:DoRemoveItem(selected)
-        local replacement=replaced.tool(selected:getID(),kind,replaced.source)
-        local replacementFluid=setmetatable({amount=4},{__index=selectedFluid})
-        replacement.getFluidContainer=function()return replacementFluid end
-        replacement.syncItemFields=selected.syncItemFields
+        local replacement,selectedFluid,replacementFluid=replaceSecondCan(replaced,kind)
         drive(replaced)
-        local acceptsReplica=client and kind==selected:getFullType()
+        local acceptsReplica=client and kind==replaced.otherCan:getFullType()
         assert(replaced.object.fuel==(acceptsReplica and 34 or 30)
             and replacementFluid.amount==(acceptsReplica and 0 or 4) and selectedFluid.amount==3
             and #replaced.effects==(acceptsReplica and 4 or 2) and replacement.container==replaced.source,

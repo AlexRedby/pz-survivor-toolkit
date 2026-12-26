@@ -3,16 +3,14 @@ require 'TimedActions/ISInventoryTransferUtil'
 
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Preparation=require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local Pump={}
 local installed
 local lastFuel={}
 local methods={'new','isValid','waitToStart','update','updateUse','start','stop','perform','complete',
     'serverStart','animEvent','getDuration'}
 
-local function sameCan(item,target)
-    return item and item:getID()==target.id and item:getFullType()==target.kind
-        and (isClient() or item==target.can)
-end
+local sameCan, inRoot = Preparation.matches, Preparation.inRoot
 
 local function preparation(action,target)
     if action.Type=='ISPathFindAction' or action.Type=='ISWalkToTimedAction' or action.Type=='ISQueueActionsAction' then
@@ -37,9 +35,8 @@ end
 
 local function amountInHand(target)
     if target.object:getObjectIndex()<0 or target.object:getSquare()~=target.square then return end
-    local item=target.root:getItemById(target.id)
-    if not sameCan(item,target) or item:getContainer()~=target.root
-        or not sameCan(target.actor:getSecondaryHandItem(),target) then return end
+    local item=inRoot(target.root,target)
+    if not item or not sameCan(target.actor:getSecondaryHandItem(),target) then return end
     local fluid=item:getFluidContainer()
     return fluid and fluid:getAmount(),fluid
 end
@@ -123,8 +120,9 @@ function Pump.install()
             or not binding.current() or not Toolkit.Settings.automaticRestoration(actor) then
             return callback(worldobjects,object,list,item,player)
         end
-        local target={actor=actor,object=object,square=object:getSquare(),root=actor:getInventory(),
-            can=can,id=can:getID(),kind=can:getFullType(),source=source}
+        local square,root=object:getSquare(),actor:getInventory()
+        local target=Preparation.reference(can)
+        target.actor,target.object,target.square,target.root,target.source=actor,object,square,root,source
         return scrap.deviceFuel(callback,actor,target,binding,worldobjects,object,list,item,player)
     end
     local update=class.update
