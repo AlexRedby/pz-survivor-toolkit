@@ -1,4 +1,5 @@
 local C={}
+local Hotbar
 local observed
 function C.cancel(case)return case=='fishing-cancel'or case=='fishing-force-reequip'end
 PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('fixture-fishing-body',{
@@ -18,8 +19,10 @@ Events.OnServerCommand.Add(function(module,command,args)
  end
 end)
 local names={['fishing-food']='addLure',['fishing-attach']='addLure',['fishing-remove']='removeLure',['fishing-hook']='changeHook',['fishing-line']='changeLine'}
+names['fishing-line-hotbar']='changeLine'
 names['fishing-cancel']='changeLine';names['fishing-force-reequip']='changeLine'
 local bodies={['fishing-food']='AIAttachLureAction',['fishing-attach']='AIAttachLureAction',['fishing-remove']='AIRemoveLureAction',['fishing-hook']='ISChangeFishingRodEquip',['fishing-line']='ISChangeFishingRodEquip'}
+bodies['fishing-line-hotbar']='ISChangeFishingRodEquip'
 bodies['fishing-cancel']='ISChangeFishingRodEquip';bodies['fishing-force-reequip']='ISChangeFishingRodEquip'
 local function find(menu,callback,rod,input)
  local found
@@ -34,6 +37,7 @@ end
 -- Observe native preparation and stop through the public action API; no restoration controller calls.
 function C.tick(s,evidence,queue)
  local p=s.player
+ if s.hotbarProbe then Hotbar.tick(s)end
  if C.cancel(s.ids.case)and observed and observed.state==s then
   local o=observed;local body=o.body
   if o.evidence.canceled then
@@ -79,7 +83,7 @@ function C.tick(s,evidence,queue)
 end
 function C.diagnostics(s)
  local trace=s.fishingTimeline
- return trace and{rows=trace.rows,omitted=trace.omitted}or false
+ return trace and{rows=trace.rows,omitted=trace.omitted,hotbarEquip=s.hotbarProbe and s.hotbarProbe.record or nil}or false
 end
 function C.produce(s,evidence)
  C.tick(s,evidence,ISTimedActionQueue.getTimedActionQueue(s.player))
@@ -91,6 +95,10 @@ function C.produce(s,evidence)
  evidence.forceReequip=false;evidence.bodyCommitted=false;evidence.cancelReceipts={}
 
  local rod=assert(inv:getItemById(ids.rodId));local input=ids.inputId and assert(inv:getItemById(ids.inputId))or nil
+ if ids.hotbar then
+  Hotbar=require 'QueueFishingHotbarProbe'
+  Hotbar.select(s,rod,evidence)
+ end
  local callback=assert(ISInventoryPaneContextMenu[names[ids.case]])
  local menu=ISInventoryPaneContextMenu.createMenu(p:getPlayerNum(),true,{rod},0,0,getPlayerInventory(p:getPlayerNum()).inventoryPane)
  local option=assert(find(menu,callback,rod,input),'actual fishing inventory menu exact option missing')
@@ -104,6 +112,7 @@ function C.produce(s,evidence)
  for _,action in ipairs(ISTimedActionQueue.getTimedActionQueue(p).queue)do if action.Type==bodies[ids.case]then assert(not body,'duplicate fishing body');body=action end end
  assert(body and body.rod==rod and(not input or(body.item or body.lure)==input),'native fishing body exact inputs differ')
  observed={state=s,body=body,evidence=evidence}
+ if ids.hotbar then Hotbar.submitted(s,body)end
  return{producer='ISInventoryPaneContextMenu.createMenu/'..names[ids.case],bodyType=bodies[ids.case],
   expectedBodyItemId=ids.inputId or ids.rodId,menuSource=source,menuBoundOriginal=true,menuExact=true,selectedRodId=ids.rodId,selectedInputId=ids.inputId or false}
 end
@@ -111,6 +120,10 @@ function C.done(s,evidence)
  C.tick(s,evidence,ISTimedActionQueue.getTimedActionQueue(s.player))
  local p=s.player;local key=isMultiplayer()and p:getUsername()or p:getPlayerNum()
  evidence.fishingManagerReleased=Fishing.ManagerInstances[key]==nil
+ if s.ids.hotbar then
+  assert(not evidence.fishingManagerReleased,'held rod lost its native fishing manager')
+  return Hotbar.done(s)
+ end
  if C.cancel(s.ids.case)then
   C.tick(s,evidence,ISTimedActionQueue.getTimedActionQueue(p))
   assert(evidence.canceled and evidence.nativeStop and evidence.nativeDrained and evidence.nativeStopCleanup and not evidence.bodyCommitted,'native fishing stop did not drain without committing')

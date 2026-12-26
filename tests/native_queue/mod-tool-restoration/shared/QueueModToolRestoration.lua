@@ -27,6 +27,7 @@ end
 -- Host seed. Sending the clear and the new equip together can erase the
 -- next grip after the client has already seen the correct baseline.
 function F.releaseGear(ids)
+ if ids.case=='fishing-line-hotbar' then return {ids.rodId,ids.bagId,ids.otherBagId,ids.tailId,ids.primaryId,ids.secondaryId} end
  if ids.case:match('^cut%-') then return {ids.toolId,ids.bagId,ids.tailId,ids.oldPrimaryId,ids.oldSecondaryId} end
  if ids.case:match('^firearm%-') then return {ids.gunId,ids.bagId,ids.otherBagId,ids.tailId,ids.primaryId,ids.secondaryId} end
 end

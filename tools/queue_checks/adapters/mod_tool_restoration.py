@@ -5,12 +5,13 @@ import shutil
 import zipfile
 
 from .. import preparation_process, receipts
+from .fishing_restoration_verifier import HOTBAR_LINE
 from .razor_restoration import MODS, audit_bridge
 from .firearm_restoration_verifier import REFUSAL_CASES
 
 SUITE = 'mod-tool-restoration'
 PREFIX = '[MOD_TOOL_RESTORATION] '
-CASES = ['medical-disinfect', 'medical-stitch', 'towel-stop', 'towel-deplete', 'ground-fill', 'fishing-attach', 'fishing-food', 'fishing-remove', 'fishing-hook', 'fishing-line', 'fishing-cancel', 'farming-water', 'farming-water-control', 'farming-fertilize', 'farming-compost', 'farming-remove', 'farming-cure-mildew', 'farming-cure-flies', 'farming-dig', 'farming-add-compost', 'farming-compost-last-use', 'farming-water-cancel', 'farming-water-cancel-choice', 'upgrade-install', 'upgrade-remove', 'upgrade-remove-bulk', 'upgrade-install-stop-pickup-force', 'upgrade-install-stop-prep', 'upgrade-install-stop-body', 'upgrade-remove-bulk-stop-prep', 'upgrade-remove-bulk-stop-body', 'upgrade-remove-bulk-stop-second', 'firearm-eject', 'firearm-insert', 'firearm-rack', 'firearm-rack-eject-rack', 'firearm-reload', 'firearm-unload', 'firearm-radial-insert', 'firearm-smart-reload', 'firearm-insert-stop-prep', 'firearm-insert-stop-body', 'firearm-insert-stop-rack']
+CASES = ['medical-disinfect', 'medical-stitch', 'towel-stop', 'towel-deplete', 'ground-fill', 'fishing-attach', 'fishing-food', 'fishing-remove', 'fishing-hook', 'fishing-line', HOTBAR_LINE, 'fishing-cancel', 'farming-water', 'farming-water-control', 'farming-fertilize', 'farming-compost', 'farming-remove', 'farming-cure-mildew', 'farming-cure-flies', 'farming-dig', 'farming-add-compost', 'farming-compost-last-use', 'farming-water-cancel', 'farming-water-cancel-choice', 'upgrade-install', 'upgrade-remove', 'upgrade-remove-bulk', 'upgrade-install-stop-pickup-force', 'upgrade-install-stop-prep', 'upgrade-install-stop-body', 'upgrade-remove-bulk-stop-prep', 'upgrade-remove-bulk-stop-body', 'upgrade-remove-bulk-stop-second', 'firearm-eject', 'firearm-insert', 'firearm-rack', 'firearm-rack-eject-rack', 'firearm-reload', 'firearm-unload', 'firearm-radial-insert', 'firearm-smart-reload', 'firearm-insert-stop-prep', 'firearm-insert-stop-body', 'firearm-insert-stop-rack']
 
 
 CASES += ['worksite-build', 'worksite-grass', 'worksite-plumbing', 'worksite-barricade', 'worksite-grave', 'worksite-ore', 'worksite-demolition', 'worksite-metal-control', 'worksite-metal']

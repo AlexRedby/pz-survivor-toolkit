@@ -44,7 +44,7 @@ local function drainable(item,kind,last)
 end
 local function fixture(editor,method,options)
     options=options or {}
-    local f=create(options.client==true,{p4=false,carried=true,queue=editor,
+    local f=create(options.client==true,{p4=false,carried=true,queue=editor,belt=options.hotbar,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -124,9 +124,29 @@ local function fixture(editor,method,options)
     f.client=options.client==true
     local before=e.ISInventoryPaneContextMenu[method]
     assert(adapter.original(method,before)and e.getFilenameOfClosure(adapter.original(method,before)):find('ISInventoryPaneContextMenu.lua',1,true))
+    if options.hotbar then
+        local model=options.withBag and 'Shovel Back with Bag' or 'Shovel Back'
+        rod.class='HandWeapon'
+        rod.getCondition=function()return 3 end
+        rod.getSwingAnim=function()return 'Bat'end
+        rod.isTwoHandWeapon=function()return true end
+        rod.getAttachedToModel=function()return model end
+        rod.getAttachedSlot=function()return 1 end
+        rod.getAttachedSlotType=function()return 'Back'end
+        rod.getAttachmentType=function()return 'Shovel'end
+        f.hotbar.availableSlot[1]={slotType='Back',def={name='Back',type='Back',animset='back',attachments={Shovel='Shovel Back'}}}
+        f.hotbar.replacements=options.withBag and {Shovel=model}or{}
+        f.hotbar.attachedItems[1]=rod
+        if not options.held then p:setAttachedItem(model,rod)end
+    end
     if options.queuedRod then
+        if options.withdraw then e.ISInventoryPaneContextMenu.readItem(f.book(2111,f.inventory),0)end
         f.manualPickup,f.manual=f.queueManualEquip(rod)
         assert(p.primary~=rod)
+        if options.hotbar then
+            assert(f.manual.fromHotbar and f.manual.hotbar==f.hotbar and not f.manual.twoHands)
+            assert(p:getAttachedItem(rod:getAttachedToModel())==rod)
+        end
         assert((f.manualPickup~=nil)==(options.queuedRod=='bag'))
         local function repack()
             if f.repacked then return end
@@ -179,9 +199,13 @@ local function onlyManualRod(f)
         end
     end
     assert(equipped and pickedUp==f.manualPickup,'the manual rod request did not reach the engine')
+    if f.manual.fromHotbar then
+        assert(f.hotbar.attachedItems[1]==f.rod and not f.player:getAttachedItem(f.rod:getAttachedToModel()),
+            'manual fishing equip must preserve the icon and remove its model')
+    end
 end
 for _,editor in ipairs({true,false})do
-for _,options in ipairs({{queuedRod=true},{queuedRod='bag'},{queuedRod='bag',repacked=true}})do
+for _,options in ipairs({{queuedRod=true},{queuedRod=true,hotbar=true},{queuedRod='bag'},{queuedRod='bag',repacked=true}})do
     local f=fixture(editor,'changeLine',options)
     local book=f.book(2131,f.inventory)
     f.env.ISInventoryPaneContextMenu.readItem(book,0)
@@ -198,6 +222,56 @@ for _,options in ipairs({{queuedRod=true},{queuedRod='bag'},{queuedRod='bag',rep
     assert(f.rod.container==source and f.player.primary==primary and f.player.secondary==f.secondary
         and f.player.readItem==book and f.player.readCount==1,'the manual grip, borrowed rod or unrelated reader was lost')
 end
+end
+
+-- A redundant grip can still have native work. A withdrawn or displaced
+-- request, a different Back assignment, or a model that still needs to
+-- come off must keep the original automatic Equip.
+for _,mode in ipairs({'withdraw','lost-hand','model','slot','other-model'})do
+    local f=fixture(true,'changeLine',{queuedRod=true,hotbar=true,withdraw=mode=='withdraw'})
+    if mode=='withdraw'then
+        f.queue:removeFromQueue(f.manual)
+    else
+        local changed
+        f.afterEquip(f.rod,function()
+            if changed then return end
+            changed=true
+            if mode=='lost-hand'then f.player:setPrimaryHandItem(f.primary)
+            elseif mode=='slot'then f.hotbar.attachedItems[1]=nil
+            elseif mode=='other-model'then f.player:setAttachedItem('Other',f.rod)
+            else f.player:setAttachedItem(f.rod:getAttachedToModel(),f.rod)end
+        end)
+    end
+    local body
+    for _,row in ipairs(f.queue.queue)do if row.Type=='ISChangeFishingRodEquip'then body=row end end
+    drive(f,assert(body))
+    local got
+    for _,event in ipairs(f.engineTrace)do
+        local row=event.action
+        if event.event=='native-allocation'and row.Type=='ISEquipWeaponAction'and row.item==f.rod and row~=f.manual then
+            assert(not got and row.fromHotbar and row.primary and not row.twoHands)
+            got=true
+        end
+    end
+    assert(got and f.player.primary==f.rod and not f.player:getAttachedItems():contains(f.rod),
+        'missing automatic rod equip after '..mode)
+end
+
+-- The four inventory menus share the same primary-only preparation.
+for _,method in ipairs({'changeLine','changeHook','addLure','removeLure'})do
+    local f=fixture(true,method,{held=true,hotbar=true})
+    local body
+    for _,row in ipairs(f.queue.queue)do
+        if row.Type=='ISChangeFishingRodEquip'or row.Type=='AIAttachLureAction'or row.Type=='AIRemoveLureAction'then body=row end
+    end
+    drive(f,assert(body))
+    for _,event in ipairs(f.engineTrace)do
+        assert(event.event~='native-allocation'or event.action.Type~='ISEquipWeaponAction'or event.action.item~=f.rod,
+            'an already held rod was equipped again for '..method)
+    end
+    drive(f)
+    assert(f.player.primary==f.rod and f.player.secondary==f.secondary and f.hotbar.attachedItems[1]==f.rod
+        and not f.player:getAttachedItems():contains(f.rod),'hotbar hands changed after '..method)
 end
 
 -- A container hook can move the tool or reset the queue while the
@@ -348,13 +422,15 @@ end
 -- body callbacks and shared receipt/cleanup policy are the actual sources.
 for _,editor in ipairs({true,false})do
 for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='changeHook'},{method='changeLine'},
-    {method='changeLine',queuedRod=true},{method='changeLine',queuedRod='bag'},
+    {method='changeLine',queuedRod=true},{method='changeLine',queuedRod=true,hotbar=true,withBag=true},
+    {method='changeLine',queuedRod='bag'},
     {method='changeLine',queuedRod='bag',repacked=true},
     {method='addLure',spent=true},{method='changeLine',spent=true},{method='addLure',proxy=true},
     {method='changeLine',late=true},{method='changeLine',late=true,proxy=true},
     {method='changeLine',late=true,pistol=true},{method='changeLine',late=true,rifle=true}})do
     local method=scenario.method
     local f=fixture(editor,method,{client=true,food=method=='addLure',queuedRod=scenario.queuedRod,repacked=scenario.repacked,
+        hotbar=scenario.hotbar,withBag=scenario.withBag,
         deplete=scenario.spent and method=='changeLine',depleteFood=scenario.spent and method=='addLure'})
     local e,p=f.env,f.player
     e.getPlayerByOnlineID=function(id)if id==p:getOnlineID()then return p end end

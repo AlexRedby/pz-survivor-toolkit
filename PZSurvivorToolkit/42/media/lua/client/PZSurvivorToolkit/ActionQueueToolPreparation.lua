@@ -379,7 +379,7 @@ end
 -- Native Equip and Wear reject redundant work. A menu can see an existing
 -- grip or a menu selection still in flight. Decide at the original queue slot,
 -- after earlier native effects, independently of later restoration settings.
-function Preparation.deferEquipment(episode,inventory,action,saved,native,command)
+function Preparation.deferEquipment(episode,inventory,action,saved,native,command,attachmentReady)
     local actor=episode.actor
     if not selectedGear(episode,saved)then return end
     local arriving=action.item:getContainer()~=inventory
@@ -393,7 +393,7 @@ function Preparation.deferEquipment(episode,inventory,action,saved,native,comman
     if not satisfied(action.item)then
         if wear then
             if not arriving and not pendingGear(episode,saved,native)then return end
-        elseif action.fromHotbar or action.alwaysTurnOn
+        elseif action.fromHotbar and not attachmentReady or action.alwaysTurnOn
             or not Toolkit.ActionQueueTidyIntent.pendingGrip(actor,action.item,primary,both)then return end
     end
 
@@ -402,7 +402,7 @@ function Preparation.deferEquipment(episode,inventory,action,saved,native,comman
         if not selectedGear(episode,saved,native) or not native(action,episode) or actor:getInventory()~=inventory
             or not matches(action.item,saved) or not unchanged(action)then return end
         local item=inRoot(inventory,saved)
-        if not item or not satisfied(item) then return end
+        if not item or attachmentReady and not attachmentReady(item)or not satisfied(item)then return end
         -- A producer can retain a grip that was already present at this
         -- slot. This does not earn an equip or a return for the operation.
         if not wear and episode.existingGrips then episode.existingGrips[primary]=saved end

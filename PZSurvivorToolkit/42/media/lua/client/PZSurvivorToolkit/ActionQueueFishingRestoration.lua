@@ -3,6 +3,7 @@
 -- those effects to one exact menu selection and its terminal body.
 local Toolkit=PZSurvivorToolkit
 local Proof=require 'PZSurvivorToolkit/SourceProof'
+local Belt=require 'PZSurvivorToolkit/ActionQueueBeltTool'
 local FishingReturn={}
 Toolkit.ActionQueueFishingRestoration=FishingReturn
 local active,installed
@@ -42,7 +43,14 @@ end
 local hand, revision = Preparation.hand, Preparation.handRevision
 local function checkpoint(e)
     if e.before then return e.before end
-    local hands=Toolkit.ActionQueueEquip.previousHands(e.actor,e.inventory)
+    local equip=Toolkit.ActionQueueEquip
+    local hands=equip.previousHands(e.actor,e.inventory)
+    if not hands and e.rodGrip then
+        local rod=root(e,e.rod)
+        if rod and e.rodGrip(rod)and Preparation.hasExactGrip(e.actor,rod,true,false)then
+            hands=equip.restorationHands(e.actor,nil,nil,{attachedTool=rod})
+        end
+    end
     if not hands then
         -- The preceding proven fishing body can hold a normal rod in both
         -- slots. This native outcome is not a generic two-hand item trait.
@@ -189,6 +197,7 @@ local function restore(e,parent)
             if a then
                 local function guard(row)
                     return row==a and paid(e)and native(row,e)and revision(p,isPrimary,e.shared)==chosenRevision
+                        and (not normalize or not e.rodGrip or e.rodGrip(current))
                         and hand(p,isPrimary)==current
                         and (not saved or root(e,saved)==previous)and gripAvailable()
                 end
@@ -261,7 +270,13 @@ local function observe(a)
         end})
         if handle then e.handles[#e.handles+1]=handle end
         if kind=='ISEquipWeaponAction'then
-            Preparation.deferEquipment(e,e.inventory,a,ref(a.item),native,command)
+            local attachmentReady
+            if a.fromHotbar and a.item==e.rod.item then
+                if not a.primary or a.twoHands or a.alwaysTurnOn then return end
+                if not e.rodGrip or a.hotbar~=e.rodHotbar then return end
+                attachmentReady=e.rodGrip
+            end
+            Preparation.deferEquipment(e,e.inventory,a,ref(a.item),native,command,attachmentReady)
         end
     end
 end
@@ -402,6 +417,8 @@ function FishingReturn.install()
                     if active or not enabled(actor)or not binding.current()then return callback(player,rod,item,...)end
                     local e={actor=actor,online=actor:getOnlineID(),inventory=actor:getInventory(),queue=ISTimedActionQueue.getTimedActionQueue(actor),
                         method=method,binding=binding,rod=ref(rod),item=ref(item),loans={},handles={},seen={}}
+                    -- removeLure can start an Unequip before the rod Equip is built.
+                    if rod:getAttachedSlot()~=-1 then e.rodGrip,e.rodHotbar=Belt.rodGrip(actor,rod)end
                     e.primaryRevision,e.secondaryRevision=revision(actor,true),revision(actor,false)
                     e.bothRevision=revision(actor,true,true)
                     local previous=using[actor]

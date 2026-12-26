@@ -55,6 +55,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.249
+
+- Fishing tackle changes now keep a rod already selected from the Back slot in the primary hand without equipping it twice. The hotbar icon stays in place, and the original secondary item can return after the work finishes.
+
 ### 0.2.248
 
 - Reduced the cost of moving and canceling pending actions in long queues. Each decision still checks every action and operation token, but skips redundant walks through already verified classes.

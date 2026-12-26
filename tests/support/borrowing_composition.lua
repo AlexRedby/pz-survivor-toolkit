@@ -499,6 +499,12 @@ return function(client,options)
             attached[slot]=item;engineTrace[#engineTrace+1]={event='native-attach',slot=slot,item=item}
         end
         player.getAttachedItem=function(_,slot)return attached[slot]end
+        player.getAttachedItems=function()
+            return {contains=function(_,item)
+                for _,value in pairs(attached)do if value==item then return true end end
+                return false
+            end}
+        end
         player.removeAttachedItem=function(_,item)
             for slot,value in pairs(attached)do if value==item then attached[slot]=nil end end
         end

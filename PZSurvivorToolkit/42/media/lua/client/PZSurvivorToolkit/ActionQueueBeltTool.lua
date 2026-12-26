@@ -17,9 +17,10 @@ local function native(hotbar)
   and ISHotbar.isItemAttached==helpers.attached and ISHotbar.setAttachAnim==helpers.animate
   and hotbar and hotbar.isItemAttached==helpers.attached and hotbar.setAttachAnim==helpers.animate
 end
-local function state(actor,item,allowDetached)
+local function state(actor,item,allowDetached,back)
+ local attachment=back and 'Shovel'or 'Screwdriver'
  if not instanceof(item,'InventoryItem')or getClassSimpleName(item)~='HandWeapon'
-  or item:getFullType()~='Base.Scissors'or item:getAttachmentType()~='Screwdriver'
+  or item:getFullType()~=(back and 'Base.FishingRod'or 'Base.Scissors')or item:getAttachmentType()~=attachment
   or item:getContainer()~=actor:getInventory()or actor:getInventory():getItemById(item:getID())~=item
   or item:isBroken()or item:getIsCraftingConsumed()or item:canBeActivated()
   or item:isForceDropHeavyItem()or item:isRequiresEquippedBothHands()or actor:isEquippedClothing(item)then return end
@@ -37,11 +38,23 @@ local function state(actor,item,allowDetached)
   or type(hotbar.availableSlot)~='table'or getmetatable(hotbar.availableSlot)then return end
  local slot=hotbar.availableSlot[index]
  local definition=type(slot)=='table'and not getmetatable(slot)and slot.def
- if type(definition)~='table'or getmetatable(definition)or definition.name=='Back'
+ if type(definition)~='table'or getmetatable(definition)
   or slot.slotType~=kind or definition.type~=kind
   or type(definition.attachments)~='table'or getmetatable(definition.attachments)
-  or definition.attachments.Screwdriver~=model or type(definition.animset)~='string'or definition.animset==''
+  or type(definition.animset)~='string'or definition.animset==''
   or hotbar.attachedItems[index]~=item or not hotbar:isItemAttached(item)then return end
+ local assigned=definition.attachments[attachment]
+ if back then
+  -- With a backpack, the native Back slot can use a replacement model.
+  local replacements=hotbar.replacements
+  if kind~='Back'or definition.name~='Back'or assigned~='Shovel Back'
+   or type(replacements)~='table'or getmetatable(replacements)then return end
+  if replacements.Shovel~=nil then
+   if replacements.Shovel~='Shovel Back with Bag'then return end
+   assigned=replacements.Shovel
+  end
+ elseif definition.name=='Back'then return end
+ if assigned~=model then return end
  local count=0
  for _,candidate in pairs(hotbar.availableSlot)do
   if type(candidate)~='table'or getmetatable(candidate)or type(candidate.def)~='table'or getmetatable(candidate.def)then return end
@@ -60,5 +73,22 @@ function Belt.current(actor,item)
  -- ordinary hand cleanup is safe and must never resurrect the original slot.
  local ok,result=pcall(state,actor,item,true)
  if ok then return result end
+end
+-- A rod already in hand only satisfies the native Equip after the manual
+-- command has removed its model. Never change the assignment here.
+function Belt.rodGrip(actor,item)
+ local ok,original=pcall(state,actor,item,false,true)
+ if not ok or not original then return end
+ local function ready()
+  local current=state(actor,item,false,true)
+  return current and current.hotbar==original.hotbar and current.index==original.index
+   and current.model==original.model and current.definition==original.definition
+   and not actor:getAttachedItem(current.model)and not actor:getAttachedItems():contains(item)
+ end
+ return function(value)
+  if value~=item then return false end
+  local checked,detached=pcall(ready)
+  return checked and detached==true
+ end,original.hotbar
 end
 return Belt
