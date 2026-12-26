@@ -18,7 +18,7 @@ def ps(value):
 
 FRAME_FIXTURES = r"""
 $frameClient=[pscustomobject]@{BaseUri='http://localhost:1337';Version='fixture'}
-function Assert-TrialCapFrameXTarget {}
+function Assert-TrialCapFrameXTarget { return $true }
 function Wait-TrialCaptureHotkey { return [pscustomobject]@{Utc=[DateTime]::UtcNow.ToString('o');foregroundPid=$process.Id} }
 function Start-TrialFrameCapture {
  param($Client,$Process,$Executable,$Started,$Directory,$Seconds,$Token)
@@ -84,6 +84,7 @@ $script:preflightSession=$null; $script:frameSession=$null
 function Assert-TrialCapFrameXTarget {
  param($Client,$Process,$Executable,$Started,$SessionType)
  $script:preflightSession=$SessionType
+ return $true
 }
 $originalFrameStart=${function:Start-TrialFrameCapture}
 function Start-TrialFrameCapture {

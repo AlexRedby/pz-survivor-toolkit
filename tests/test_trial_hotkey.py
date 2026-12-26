@@ -52,12 +52,13 @@ function New-TrialHotkeyNativeAdapter {
 """
 
     def test_waits_for_owned_foreground_hotkey_and_releases_registration(self):
-        self.invoke(self.fixture() + """
+        result = self.invoke(self.fixture() + """
 $result=Wait-TrialCaptureHotkey $process '/owned/java' $identityStart
 if ($result.foregroundPid -ne 12345 -or -not $result.Utc.EndsWith('Z')) {throw 'wrong capture event'}
 if ($script:polls -ne 3 -or $script:sleeps -ne 2) {throw 'captured without hotkey or in foreign foreground'}
 if ($script:checks -ne 5 -or $script:cleanup -ne 1) {throw 'identity validation or cleanup missing'}
 """)
+        self.assertIn('READY FOR CAPTURE. In the game, press Ctrl+Shift+End', result.stdout)
 
     def test_stale_identity_during_wait_releases_registration(self):
         self.invoke(self.fixture() + """
@@ -83,13 +84,14 @@ if ($failure -notmatch 'process exited at hotkey' -or $script:cleanup -ne 1) {th
 """)
 
     def test_registration_collision_explains_failure_without_polling(self):
-        self.invoke(self.fixture() + """
+        result = self.invoke(self.fixture() + """
 $script:registration=$false
 $failure=''
 try { Wait-TrialCaptureHotkey $process '/owned/java' $identityStart } catch {$failure=$_.Exception.Message}
-if ($failure -notmatch 'Ctrl[+]Shift[+]F8' -or $failure -notmatch '1409' -or $failure -notmatch 'already use') {throw 'collision explanation missing'}
+if ($failure -notmatch 'Ctrl[+]Shift[+]End' -or $failure -notmatch '1409' -or $failure -notmatch 'already use') {throw 'collision explanation missing'}
 if ($script:polls -ne 0 -or $script:cleanup -ne 0) {throw 'unowned registration accessed'}
 """)
+        self.assertNotIn('READY FOR CAPTURE', result.stdout)
 
     def test_native_poll_failure_releases_registration(self):
         self.invoke(self.fixture() + """
@@ -109,6 +111,7 @@ if ($failure -notmatch 'native poll failed' -or $script:cleanup -ne 1) {throw 'p
 if ('PZTrialHotkey.NativeAdapter' -as [type]) {throw 'import initialized native helper'}
 Add-Type -TypeDefinition (Get-TrialHotkeyNativeSource) -ErrorAction Stop
 if (-not ('PZTrialHotkey.NativeAdapter' -as [type])) {throw 'native helper did not compile'}
+if ([PZTrialHotkey.NativeAdapter]::CaptureKey -ne 0x23) {throw 'the capture key must be End (F8 toggles mods)'}
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
  $failure=''
  try { New-TrialHotkeyNativeAdapter } catch {$failure=$_.Exception.Message}

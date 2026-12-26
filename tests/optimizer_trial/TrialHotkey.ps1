@@ -10,6 +10,8 @@ namespace PZTrialHotkey {
         private const uint WM_HOTKEY = 0x0312;
         private const uint PM_REMOVE = 0x0001;
         private const int HotkeyId = 0x505A;
+        // F8 toggles both Peek a View and Toolkit, even with modifiers held.
+        public const uint CaptureKey = 0x23; // VK_END
         private readonly uint ownerThread = GetCurrentThreadId();
         private bool registered;
         public int LastError { get; private set; }
@@ -51,7 +53,7 @@ namespace PZTrialHotkey {
             MSG message;
             // Ensure this thread owns a message queue before registering its thread hotkey.
             PeekMessage(out message, new IntPtr(-1), WM_HOTKEY, WM_HOTKEY, 0);
-            registered = RegisterHotKey(IntPtr.Zero, HotkeyId, 0x0002 | 0x0004 | 0x4000, 0x77);
+            registered = RegisterHotKey(IntPtr.Zero, HotkeyId, 0x0002 | 0x0004 | 0x4000, CaptureKey);
             LastError = registered ? 0 : Marshal.GetLastWin32Error();
             return registered;
         }
@@ -100,8 +102,9 @@ function Wait-TrialCaptureHotkey($Process, [string]$ExpectedExecutablePath, [Dat
     try {
         $registered = $native.Register()
         if (-not $registered) {
-            throw ('Could not register Ctrl+Shift+F8 (Windows error ' + $native.LastError + '). Another application may already use it. Close that binding and restart the trial; no capture was started.')
+            throw ('Could not register Ctrl+Shift+End (Windows error ' + $native.LastError + '). Another application may already use it. Close that binding and restart the trial; no capture was started.')
         }
+        Write-Host 'READY FOR CAPTURE. In the game, press Ctrl+Shift+End once when ready to drive.'
         while ($true) {
             # Revalidate at every 100 ms poll, including while another application is foreground.
             $null = Assert-JfrTargetProcess $Process $ExpectedExecutablePath $ExpectedStartUtc

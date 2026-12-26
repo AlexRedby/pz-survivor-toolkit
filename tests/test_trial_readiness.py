@@ -124,6 +124,30 @@ $result=[pscustomobject]@{same=(Compare-TrialCaptureSettings $before $same); dif
         self.assertEqual(result['different']['differences'], [
             {'key': 'textureCompression', 'reference': None, 'candidate': 'true'}])
 
+    def test_only_saved_f8_toggles_are_reported_without_rewriting_profile(self):
+        path = self.root / 'Lua/ModOptions.ini'
+        path.parent.mkdir()
+        original = ('tickbox|PeekAView|enable|false\ntickbox|PZSurvivorToolkit|Enabled|true\n'
+                    'textentry|SomeMod|name|private text\ntickbox|PeekAView|other|true\n')
+        path.write_text(original)
+        result = self.invoke("""
+$cache=Split-Path -Parent $env:PZ_OPTIONS
+$a=Get-TrialCaptureReadiness $client $env:PZ_OPTIONS $cache
+$b=Get-TrialCaptureReadiness $client $env:PZ_OPTIONS $cache
+$b.savedModToggles.PeekAView=$true
+$result=@{snapshot=$a; comparison=(Compare-TrialCaptureSettings $a $b)}
+""")
+        self.assertEqual(result['snapshot']['savedModToggles'], {'PeekAView': False, 'ToolkitHighlight': True})
+        self.assertTrue(any('PeekAView' in msg and 'OFF' in msg for msg in result['snapshot']['summary']))
+        self.assertNotIn('private text', json.dumps(result))
+        self.assertEqual(result['comparison']['status'], 'Mismatch')
+        self.assertEqual(result['comparison']['differences'][0]['key'], 'savedModToggles.PeekAView')
+        self.assertEqual(path.read_text(), original)
+        path.write_text('tickbox|PeekAView|enable|invalid\n')
+        unknown = self.invoke('$result=Get-TrialCaptureReadiness $client $env:PZ_OPTIONS (Split-Path -Parent $env:PZ_OPTIONS)')
+        self.assertEqual(unknown['savedModToggles'], {'PeekAView': None, 'ToolkitHighlight': None})
+        self.assertFalse(any('saved OFF' in msg for msg in unknown['summary']))
+
     def test_compare_missing_options_is_unknown(self):
         self.options.unlink()
         result = self.invoke('$a=Get-TrialCaptureReadiness $client $env:PZ_OPTIONS; $result=Compare-TrialCaptureSettings $a $a')

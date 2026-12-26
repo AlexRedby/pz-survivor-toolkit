@@ -1,9 +1,9 @@
-# CapFrameX CXRemote, verified against 1.9.1.5 (also available since 1.5.6).
-# Source: https://github.com/CXWorld/CapFrameX/tree/9f488ea6c39e33ec25c6ebfae1c4a1c4063c3026
+# CapFrameX CXRemote. See CaptureController, CaptureManager and ProcessList in:
+# https://github.com/CXWorld/CapFrameX/tree/46f7632635c42618b958417e90d0a9fd4fa02134/source
 # CaptureController selects an OS process BY NAME, not PID. Keep the unique-name
 # gate immediately before POST, allowing only a verified native headless Host child
 # in Multiplayer. Every exported frame must still belong to the owned client PID.
-# No synthetic input, settings changes or retries.
+# Poll only the read-only process list. Never retry a capture, edit settings or synthesize input.
 # Dot-source after Record-JFR.ps1; importing this file has no side effects.
 function Get-TrialFrameProperty($Object, [string]$Name, $Default = $null) {
     if ($null -eq $Object) { return $Default }
@@ -61,6 +61,15 @@ function Invoke-TrialFrameRequest($Client, [string]$Method, [string]$Route, $Pay
             throw ('CapFrameX returned HTTP ' + [int]$response.StatusCode + '. ' + $body)
         }
         if (-not $body -or $body.Length -gt 1048576) { throw 'Invalid CapFrameX response body.' }
+        if ($Route -eq '/api/processes') {
+            # Keep zero/one/many names as an array on both Windows PowerShell 5.1 and pwsh.
+            $list = ('{"names":' + $body + '}' | ConvertFrom-Json -ErrorAction Stop).names
+            if ($list -isnot [array]) { throw 'Expected a CapFrameX process list.' }
+            foreach ($name in $list) {
+                if ($name -isnot [string]) { throw 'Invalid CapFrameX process name.' }
+            }
+            return $list
+        }
         return ($body | ConvertFrom-Json -ErrorAction Stop)
     } catch {
         # POST may have reached CX even when its response times out. The caller
@@ -126,6 +135,29 @@ function Get-TrialCapFrameXExecutable($Process) {
     return $path
 }
 
+function Get-TrialJavaIgnoreState([string]$ConfigPath) {
+    # CapFrameX 1.9.3.3 ships java (not javaw) ignored. The user list lives beside
+    # AppSettings.json. It can lag a UI change, so only the live API proves readiness.
+    if (-not $ConfigPath) { return 'Unknown' }
+    try {
+        $path = Join-Path ([IO.Path]::GetDirectoryName($ConfigPath)) 'Processes.json'
+        $text = [IO.File]::ReadAllText($path)
+        $entries = $text | ConvertFrom-Json -ErrorAction Stop
+        foreach ($entry in $entries) {
+            if ((Get-TrialFrameProperty $entry 'Name') -ine 'java') { continue }
+            $ignored = Get-TrialFrameProperty $entry 'IsBlacklisted'
+            if ($ignored -isnot [bool]) { return 'Unknown' }
+            if ($ignored) { return 'Ignored' }
+            return 'Allowed'
+        }
+    } catch { } # Missing or being saved. Never change CapFrameX files.
+    return 'Unknown'
+}
+
+function Get-TrialJavaCaptureHint {
+    return 'In CapFrameX > Capture > Process ignore list, select java and click Remove from ignore list. If java is already allowed, click Reset and rescan processes above Running processes. Return to the game and keep it visible.'
+}
+
 function Get-TrialCapFrameX([ValidateRange(0, 65535)][int]$Port = 0, [string]$Directory) {
     $running = @(Get-Process -Name CapFrameX -ErrorAction SilentlyContinue)
     if ($running.Count -ne 1) { throw 'Start exactly one CapFrameX instance before launching the trial.' }
@@ -168,9 +200,15 @@ function Get-TrialCapFrameX([ValidateRange(0, 65535)][int]$Port = 0, [string]$Di
     if ($configPath -and (Test-Path -LiteralPath $configPath -PathType Leaf)) {
         try { $config = Get-Content -LiteralPath $configPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop }
         catch { throw 'Cannot read CapFrameX AppSettings.json safely; fix it before capturing.' }
-        if ((Get-TrialFrameProperty $config 'UseAggregation' $false) -and
-            (Get-TrialFrameProperty $config 'SaveAggregationOnly' $false)) {
-            throw 'CapFrameX SaveAggregationOnly is enabled with UseAggregation; disable it before this trial.'
+        if (Get-TrialFrameProperty $config 'UseAggregation' $false) {
+            # SaveAggregationOnly defaults to true in 1.9.3.3. Even with it off,
+            # a completed run history can add a second, untagged JSON to our folder.
+            if (Get-TrialFrameProperty $config 'SaveAggregationOnly' $true) {
+                throw 'CapFrameX SaveAggregationOnly prevents individual recordings. Disable aggregation before this trial.'
+            }
+            if (Get-TrialFrameProperty $config 'UseRunHistory' $false) {
+                Write-Warning 'Disable CapFrameX aggregation before capture. Run history can add a second JSON and invalidate the recording.'
+            }
         }
     } else { $configPath = $null }
     if ($Port -eq 0) {
@@ -195,6 +233,7 @@ function Get-TrialCapFrameX([ValidateRange(0, 65535)][int]$Port = 0, [string]$Di
         throw 'The selected endpoint is not a supported CapFrameX CXRemote API (1.5.6 or newer required).'
     }
     $client.Version = $versionText
+    $client | Add-Member -NotePropertyName SavedJavaFilter -NotePropertyValue (Get-TrialJavaIgnoreState $configPath)
     return $client
 }
 
@@ -314,11 +353,23 @@ function Assert-TrialJavaCaptureInventory($Process, [string]$ExpectedExecutableP
 }
 
 function Assert-TrialCapFrameXTarget($Client, $Process, [string]$ExpectedExecutablePath, [DateTime]$ExpectedStartUtc,
-    [ValidateSet('SinglePlayer','Multiplayer')][string]$SessionType = 'SinglePlayer') {
+    [ValidateSet('SinglePlayer','Multiplayer')][string]$SessionType = 'SinglePlayer',
+    [switch]$AllowPending, [Collections.IDictionary]$Evidence) {
     $identity = Assert-JfrTargetProcess $Process $ExpectedExecutablePath $ExpectedStartUtc
     Assert-TrialJavaCaptureInventory $Process $ExpectedExecutablePath $ExpectedStartUtc -SessionType $SessionType
     $eligible = @(Invoke-TrialFrameRequest $Client 'GET' '/api/processes')
-    if (-not ($eligible -ccontains 'java')) { throw 'The owned java process is not capture-eligible in CapFrameX yet.' }
+    $visible = $eligible -ccontains 'java'
+    if ($null -ne $Evidence) {
+        # No names of unrelated applications in the shared diagnostics.
+        $Evidence['checks'] += 1
+        $Evidence['listedCount'] = $eligible.Count
+        $Evidence['javaVisible'] = $visible
+        $Evidence['checkedUtc'] = [DateTime]::UtcNow.ToString('o')
+    }
+    if (-not $visible) {
+        if ($AllowPending) { return $null }
+        throw ('The owned java process is not capture-eligible in CapFrameX. ' + (Get-TrialJavaCaptureHint))
+    }
     # Recheck identity and uniqueness after the HTTP read, immediately before POST.
     $null = Assert-JfrTargetProcess $Process $ExpectedExecutablePath $ExpectedStartUtc
     Assert-TrialJavaCaptureInventory $Process $ExpectedExecutablePath $ExpectedStartUtc -SessionType $SessionType
