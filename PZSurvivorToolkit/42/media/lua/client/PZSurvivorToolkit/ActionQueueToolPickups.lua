@@ -23,13 +23,20 @@ end
 local function sameWorldSource(episode, actor, source, parent, square)
     return parent:getSquare() == square and episode.target.binding.worldSource(source, actor) == parent
 end
-Pickups.sameWorldSource = sameWorldSource
 
 -- A later action can still need the item when Settlement builds the transfer.
 local function checksPendingInput(episode)
     return episode.mode == 'engineRebuild' or episode.clientTool and episode.clientTool.paid
 end
-Pickups.checksPendingInput = checksPendingInput
+
+-- Use the same veto when planning and after Settlement resolves the destination.
+-- The old container can still appear in the loot list after its shelf moved.
+local function returnAllowed(episode, loan, pendingInput)
+    if loan.worldParent and not sameWorldSource(episode, episode.actor, loan.source,
+        loan.worldParent, loan.worldSquare) then return false end
+    return not checksPendingInput(episode) or not pendingInput(episode, loan.item, loan.worldParent)
+end
+Pickups.returnAllowed = returnAllowed
 
 -- The menu chose this particular can and shelf. If the shelf moved before
 -- pickup began, the native transfer can still succeed. Keep the original
@@ -101,17 +108,18 @@ function Pickups.bind(checks)
             if withdraw and binding.worldSource(source, actor) == parent then return false, withdraw end
             return false
         end
-        local saved = ref(item)
+        local loan = {
+            item=ref(item), source=source, action=action,
+            worldParent=parent, worldSquare=square, nativeReturn=nativePickup,
+        }
         local canReturn
-        if checksPendingInput(episode) then
-            canReturn = function() return not checks.pendingInput(episode, saved, parent) end
+        if parent or checksPendingInput(episode) then
+            canReturn = function() return returnAllowed(episode, loan, checks.pendingInput) end
         end
         local handle = settlement.observePickup(action, source, episode.root, guard, canReturn)
         if not handle then return end
-        episode.loans[#episode.loans + 1] = {
-            handle=handle, item=saved, source=source, action=action,
-            worldParent=parent, worldSquare=square, nativeReturn=nativePickup,
-        }
+        loan.handle = handle
+        episode.loans[#episode.loans + 1] = loan
         episode.handles[#episode.handles + 1] = handle
         return handle
     end

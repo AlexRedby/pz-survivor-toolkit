@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.230
+
+- Borrowed tools stay in your inventory if the original shelf moves or its container is replaced while the game looks up the return destination.
+
 ### 0.2.229
 
 - Tool pickups now recheck both containers after inventory checks. Fishing, cleaning, vehicle refuelling and other tool actions share checks for repeated pickup requests while keeping their own item selection rules.

@@ -282,20 +282,49 @@ local function checkMovedSource(client)
     assert(moved.object.fuel==20 and not moved.fuelWrites and moved.fluid.amount==10,
         'stale pickup authorized the dependent fuel action')
 
-    -- An already earned pickup may pay for the fuel. Only its return to the
-    -- moved shelf is withheld, leaving the following reader independent.
-    local late=fixture({client=client,world=true})
-    local nextBook=late.book(2511,late.inventory)
-    late.env.ISInventoryPaneContextMenu.readItem(nextBook,0)
-    drive(late,true)
-    assert(late.queue.current.Type=='ISAddFuel' and late.player.primary==late.can)
-    moveShelf(late)
-    drive(late)
-    assert(late.object.fuel==30 and late.fuelWrites==1 and late.fluid.amount==0,
-        'moving the shelf after pickup changed the fuel payment')
-    assert(late.can.container==late.inventory and #late.effects==1 and late.player.primary==late.primary,
-        'returned the can to a moved shelf or lost the original grip')
-    assert(late.player.readItem==nextBook and late.player.readCount==1,'shelf movement disrupted independent reading')
+    -- A paid pickup can still fuel the generator. Recheck both the original
+    -- shelf and later users after the loot list has been resolved.
+    for _,change in ipairs({'before','moved','replaced','claimed','other'})do
+        local late=fixture({client=client,world=true})
+        local menu=late.env.ISInventoryPaneContextMenu
+        local explicit,other
+        if change=='claimed' or change=='other' then
+            other=late.tool(2512,'Base.PetrolCan',late.inventory)
+            menu.OnSecondWeapon({other},0)
+            explicit=late.queue.queue[#late.queue.queue]
+            assert(explicit.Type=='ISEquipWeaponAction' and explicit.item==other)
+        end
+        local nextBook=late.book(2511,late.inventory)
+        menu.readItem(nextBook,0)
+        drive(late,true)
+        assert(late.queue.current.Type=='ISAddFuel' and late.player.primary==late.can)
+        local checked=false
+        if change=='before' then
+            moveShelf(late)
+        else
+            local containers=menu.getContainers
+            menu.getContainers=function(actor)
+                local listed=containers(actor)
+                if not checked and actor==late.player and actor.primary==late.primary then
+                    checked=true
+                    if change=='moved' then moveShelf(late)
+                    elseif change=='replaced' then late.world.container={}
+                    elseif change=='claimed' then explicit.item=late.can end
+                end
+                return listed
+            end
+        end
+        drive(late)
+        assert(change=='before' or checked,'return did not look up destination: '..change)
+        assert(late.object.fuel==30 and late.fuelWrites==1 and late.fluid.amount==0,
+            'late change affected fuel payment: '..change)
+        local returned=change=='other'
+        assert(late.can.container==(returned and late.source or late.inventory) and #late.effects==(returned and 2 or 1),
+            'incorrect shelf return: '..change)
+        assert(late.player.primary==late.primary and late.player.secondary==(change=='claimed' and late.can or other or late.secondary),
+            'lost hand choice: '..change)
+        assert(late.player.readItem==nextBook and late.player.readCount==1,'return disrupted independent reading')
+    end
 end
 
 local function payPumpDose(f,can)

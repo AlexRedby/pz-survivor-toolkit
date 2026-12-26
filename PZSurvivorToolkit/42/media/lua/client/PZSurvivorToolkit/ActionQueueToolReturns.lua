@@ -7,7 +7,7 @@ local Grips = require 'PZSurvivorToolkit/ActionQueueToolGrips'
 local hand, same, inRoot = Preparation.hand, Preparation.sameSelection, Preparation.inRoot
 local laterGripChoice = Grips.laterChoice
 local Pickups = require 'PZSurvivorToolkit/ActionQueueToolPickups'
-local sameWorldSource, checksPendingInput = Pickups.sameWorldSource, Pickups.checksPendingInput
+local returnAllowed = Pickups.returnAllowed
 local Returns = {}
 
 local function unplannedLoan(episode, member)
@@ -28,10 +28,7 @@ end
 -- callbacks so that pending commands cannot supply their own checks.
 function Returns.new(checks)
     local function canReturn(episode, loan)
-        if loan.nativeReturn then return false end
-        if loan.worldParent and not sameWorldSource(episode, episode.actor, loan.source,
-            loan.worldParent, loan.worldSquare) then return false end
-        if checksPendingInput(episode) and checks.pendingInput(episode, loan.item, loan.worldParent) then return false end
+        if loan.nativeReturn or not returnAllowed(episode, loan, checks.pendingInput) then return false end
         if loan.keepFor and same(laterGripChoice(episode, loan.keepFor, checks.native), loan.item) then return false end
         local item = inRoot(episode.root, loan.item)
         if heldProxy(episode, loan.item) then return false end
