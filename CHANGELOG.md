@@ -55,13 +55,21 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
-### 0.2.244
+### 0.2.246
 
 - Skip hidden pause menu updates after loading a game. The existing menu reopens through Escape, a controller or the Toolkit settings shortcut.
 - Keep a ground-highlight scan cursor only for unfinished piles. Empty tiles and fully checked piles no longer allocate a cursor on every visit.
 - Skip tag, category and retention checks when splitting inventory rows that contain only one physical item. Preserve selection when a previously split stack shrinks.
 - Realistic Dashboard waits for wear textures to become ready before reading their dimensions. Inventory research indicators share the player index and recipe-list reference within each render while tracking recipe changes and expiry.
 - Build the headlight tooltip when the pointer is over the dashboard control. It picks up beam, dashboard and language changes on hover.
+
+### 0.2.245
+
+- Move or cancel a waiting CleanUI repair even when it uses up the selected roll of tape or bottle of glue. Toolkit rechecks the material before pickup and waits for the repair and removal of the spent item before returning the repaired part.
+
+### 0.2.244
+
+- Single-can vehicle refuelling and siphoning now reuse a queued can or hose. Siphoning keeps the hand you selected, including when Host replaces the can during pickup, and still respects an explicit Unequip.
 
 ### 0.2.243
 
