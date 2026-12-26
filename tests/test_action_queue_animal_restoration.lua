@@ -11,6 +11,10 @@ local function fixture(kind,client,options)
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
+            if options.manual then
+                nativeFunction('shared/luautils.lua','function luautils.walkAdj(')
+                nativeFunction('shared/luautils.lua','luautils.getCorrectSquareForWall = function(')
+            end
             nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
             nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
             if not CleanUIInventoryContextMenuSource then
@@ -65,7 +69,13 @@ local function fixture(kind,client,options)
     end
     e.PZSurvivorToolkit.Settings.forceReequip=function()return true end
     e.Perks={Butchering='Butchering'}
-    e.luautils.walkAdj=function()return not options.unreachable end
+    if options.manual then
+        e.IsoFlagType={collideN='collideN',collideW='collideW'}
+        f.origin.has=function()return false end
+        assert(e.require('PZSurvivorToolkit/ActionQueueApproach').install())
+    else
+        e.luautils.walkAdj=function()return not options.unreachable end
+    end
     e.syncVisuals=function()end;e.syncClothingFields=function()end;e.sendHumanVisual=function()end
     e.addBloodSplat=function()end;e.ZombRand=function()return 0 end;e.ZombRandFloat=function()return 0 end
     e.round=function(value)return value end;e.addXp=function()end
@@ -138,6 +148,7 @@ local function fixture(kind,client,options)
     local inventoryProducer=e.AnimalContextMenu.onButcherAnimalFromInv
     assert(restoration.install()==true,'animal restoration did not bind')
     assert(e.AnimalContextMenu.onButcherAnimalFromInv==inventoryProducer,'inventory drop-only variant gained knife restoration')
+    if options.manual then f.manualPickup,f.manualEquip=f.queueManualEquip(knife) end
     if kind=='ground'then e.AnimalContextMenu.onButcherAnimal(body,p,knife)
     elseif kind=='bleed' then e.ISButcherHookUI.onBleedAnimal(ui)
     elseif kind=='gather' then e.ISButcherHookUI.onSelectBucketForBlood(ui,f.vessel)
@@ -150,6 +161,13 @@ local function fixture(kind,client,options)
     end
     local function step()
         local row=assert(f.queue.current)
+        if options.manual and row.item==knife then
+            if row.Type=='ISInventoryTransferAction' then
+                assert(row==f.manualPickup,'hook work queued a second knife transfer')
+            elseif row.Type=='ISEquipWeaponAction' then
+                assert(row==f.manualEquip,'hook work queued a second knife equip')
+            end
+        end
         findBody()
         if row.Type=='ISInventoryTransferAction'then f.advance(1000)end
         for attempt=1,3 do if not row:waitToStart()then break end;assert(attempt<3,'native animal row blocked: '..row.Type..'/'..kind..'/'..tostring(client)..'/'..tostring(options.editor))end
@@ -210,6 +228,22 @@ local function expireUnpaid(f)
         f.queue.current:waitToStart();f.queue.current:waitToStart();f.advance(30001)
     end
     drain(f)
+end
+for _,client in ipairs({false,true})do
+    -- The hook button dispatches immediately. The enabled editor queues its
+    -- native approach, preserving the manual pickup ahead of the hook work.
+    local manual=fixture('Leather',client,{editor=true,manual=true})
+    assert(manual.queue.current==manual.manualPickup and manual.queue:indexOf(manual.manualEquip)>0,
+        'hook button did not preserve the pending manual preparation')
+    local book=manual.book(3512,manual.inventory)
+    manual.env.ISInventoryPaneContextMenu.readItem(book,0)
+    drain(manual)
+    assert(manual.bodies==1 and manual.target.data.leather==nil and manual.target.data.skinned,
+        'manual knife preparation interrupted or repeated the native hook work')
+    assert(#manual.effects==1 and manual.effects[1].item==manual.knife and manual.knife.container==manual.inventory
+        and manual.player.primary==manual.knife and manual.player.secondary==manual.secondary,
+        'hook work returned the manual knife or changed its grip')
+    assert(manual.player.readItem==book and manual.player.readCount==1,'hook work lost the independent reading')
 end
 for _,client in ipairs({false,true})do
     for _,editor in ipairs({false,true})do

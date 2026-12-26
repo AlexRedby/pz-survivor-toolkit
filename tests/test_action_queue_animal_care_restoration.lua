@@ -124,6 +124,7 @@ local function fixture(kind,client,options)
     care.install()
     assert(e.AnimalContextMenu.onFeedAnimalFood~=original,'care restoration did not bind')
     assert(e.AnimalContextMenu.onMilkAnimal==milk,'milking acquired an unborrowed bucket return')
+    if options.manual then f.manualPickup,f.manualEquip=f.queueManualEquip(tool) end
     if kind=='dung' then
         local cursor=setmetatable({character=p,rake=tool,radius=1},e.ISPickDungCursor)
         e.ISPickDungCursor.__index=e.ISPickDungCursor
@@ -138,6 +139,13 @@ local function fixture(kind,client,options)
     assert(body,'native care producer queued no body')
     local function step()
         local row=assert(f.queue.current)
+        if options.manual and row.item==tool then
+            if row.Type=='ISInventoryTransferAction' then
+                assert(row==f.manualPickup,'shearing queued a second shears transfer')
+            elseif row.Type=='ISEquipWeaponAction' then
+                assert(row==f.manualEquip,'shearing queued a second shears equip')
+            end
+        end
         if row.Type=='ISQueueActionsAction' then
             row:waitToStart()
             if options.interrupted then row:waitToStart()end
@@ -179,6 +187,27 @@ local function startCare(f,client)
             if client then f.animal:shearAnimal(f.player,f.tool)
             else f.body.timer=f.body.timer+f.body.timePerLiter;f.body:update()end
         end
+    end
+end
+for _,client in ipairs({false,true})do
+    for _,editor in ipairs({false,true})do
+        -- The shear menu queues its approach directly and preserves the
+        -- previous native inventory command in either editor mode.
+        local manual=fixture('shear',client,{editor=editor,manual=true})
+        assert(manual.queue.current==manual.manualPickup and manual.queue:indexOf(manual.manualEquip)>0,
+            'shearing menu did not preserve the pending manual preparation')
+        local book=manual.book(3412,manual.inventory)
+        manual.env.ISInventoryPaneContextMenu.readItem(book,0)
+        drain(manual,manual.body)
+        assert(manual.queue.current==manual.body and manual.player.primary==manual.tool)
+        startCare(manual,client)
+        drain(manual)
+        assert(manual.animal.wool==0 and manual.woolOutputs==3 and manual.tool.condition==7,
+            'manual shears preparation interrupted or repeated the native shearing')
+        assert(#manual.effects==1 and manual.effects[1].item==manual.tool and manual.tool.container==manual.inventory
+            and manual.player.primary==manual.tool and manual.player.secondary==manual.secondary,
+            'shearing returned the manual tool or changed its grip')
+        assert(manual.player.readItem==book and manual.player.readCount==1,'shearing lost the independent reading')
     end
 end
 for _,client in ipairs({false,true})do

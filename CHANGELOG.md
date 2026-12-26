@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.241
+
+- Fertilizing, shearing and butchering now keep supplies and tools that you just equipped from a bag. These jobs no longer interrupt later actions with a second pickup.
+
 ### 0.2.240
 
 - Tire inflation now uses a pump you have just equipped without fetching it again or interrupting later actions. Direct plumbing and ground work requests also respect pending tool choices, including two-handed grips.

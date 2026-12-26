@@ -148,13 +148,23 @@ local function fertilize(client,editor,scenario)
     f.inventory.getFirstTypeEvalRecurse=function(_,kind)if kind=='Fertilizer'then return supply end end
     f.inventory.Find=function()end
     e.Perks={Farming='Farming'}
-    e.ISFarmingMenu.onFertilize({},nil,crop,f.sq,p)
-    for _=1,20 do if f.queue.current.Type=='ISFertilizeAction' then break end;f.step()end
+    local chosen=scenario=='chosen'
+    local pickup,equip
+    if chosen then pickup,equip=f.queueManualEquip(supply)end
+    e.ISFarmingMenu.onFertilize({},p.primary,crop,f.sq,p)
+    for _=1,20 do
+        local row=assert(f.queue.current)
+        if row.Type=='ISFertilizeAction' then break end
+        if chosen and row.item==supply then
+            assert(row==pickup or row==equip,'fertilizing repeated the manual pickup or grip')
+        end
+        f.step()
+    end
     assert(f.queue.current.Type=='ISFertilizeAction' and f.queue.current.item==supply
         and p.primary==supply and supply.container==f.inventory)
     local rows=f.queue.queue
     local second,nextPlant,square,manual,third,lastPlant
-    if scenario~='single' then
+    if not chosen and scenario~='single' then
         local before=#rows
         nextPlant,square=f.neighbor(1)
         if scenario=='cursor' then
@@ -242,8 +252,8 @@ local function fertilize(client,editor,scenario)
     assert(not f.queue.current and uses==initial-1-extra-(third and 1 or 0) and crop.fertilizer==1
         and (not nextPlant or nextPlant.fertilizer==extra) and (not lastPlant or lastPlant.fertilizer==1),
         'wrong fertilizer debit or plant effect: '..scenario)
-    assert((uses==0 and not supply.container or uses>0 and supply.container==f.source)
-        and decoy.container==other and p.primary==(manual or f.primary)
+    assert((uses==0 and not supply.container or uses>0 and supply.container==(chosen and f.inventory or f.source))
+        and decoy.container==other and p.primary==(chosen and supply or manual or f.primary)
         and p.secondary==f.secondary,'fertilization lost the selected package or prior hands: '..scenario)
 end
 for _,client in ipairs({false,true})do
@@ -251,7 +261,7 @@ for _,client in ipairs({false,true})do
         fertilize(client,true,scenario)
     end
     for _,editor in ipairs({true,false})do
-        for _,scenario in ipairs({'menu','cursor','removed'})do fertilize(client,editor,scenario)end
+        for _,scenario in ipairs({'chosen','menu','cursor','removed'})do fertilize(client,editor,scenario)end
     end
 end
 
