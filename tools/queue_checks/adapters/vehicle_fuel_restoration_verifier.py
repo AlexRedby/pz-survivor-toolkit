@@ -1,9 +1,16 @@
 """Real fuel conservation and paid native preparation, without invented hand effects."""
+from collections import Counter
 from math import ceil, floor, isfinite
 from pathlib import Path
 from .. import placement, receipts
 
 PREFIX = '[VEHICLE_FUEL_RESTORATION] '
+MANUAL_GRIPS = {
+    'context-manual-can-editor-off': ('canId', True),
+    'siphon-context-manual-secondary-editor-off': ('canId', False),
+    'siphon-context-manual-hose-editor-off': ('hoseId', True),
+    'siphon-context-manual-primary-editor-off': ('canId', True),
+}
 
 
 def close(left, right):
@@ -20,6 +27,81 @@ def check_hose_preparation(seed, evidence):
     return []
 
 
+def check_manual_preparation(seed, evidence, manual_id, primary, siphon, grip):
+    issues = []
+    can, pen, pencil, book = (seed[key] for key in ('canId', 'oldPrimaryId', 'oldSecondaryId', 'bookId'))
+    hose = seed['hoseId'] if siphon else None
+    actions = evidence['actions']
+    manual = evidence.get('manual')
+    equip_callback = 'OnPrimaryWeapon' if primary else 'OnSecondWeapon'
+    fuel_callback = 'onTakeFuelNew' if siphon else 'onAddFuelNew'
+    expected_manual = dict(itemId=manual_id, primary=primary, source='bag', pending=True,
+                           callback=f'ISInventoryPaneContextMenu.{equip_callback}',
+                           fuelCallback=f'ISVehiclePartMenu.{fuel_callback}', canId=can, part='GasTank')
+    if (manual != expected_manual or manual['primary'] is not primary or manual['pending'] is not True
+            or [(row['type'], row['itemId']) for row in actions[:2]] != [
+                ('ISInventoryTransferAction', manual_id), ('ISEquipWeaponAction', manual_id)]
+            or actions[0]['source'] != 'bag' or actions[0]['destination'] != 'root'
+            or actions[1]['primary'] is not primary):
+        issues.append('Missing the exact pending manual bag pickup and equip before the native fuel option')
+
+    tools = (can, hose) if siphon else (can,)
+    expected_moves = {item_id: [('bag', 'root')] for item_id in tools}
+    for item_id in tools:
+        if item_id != manual_id:
+            expected_moves[item_id].append(('root', 'bag'))
+    moves = {}
+    for row in actions:
+        if row['type'] == 'ISInventoryTransferAction':
+            moves.setdefault(row['itemId'], []).append((row['source'], row['destination']))
+    if moves != expected_moves:
+        issues.append('Manual item moved twice or the operation picked up or returned the wrong borrowed item')
+
+    # Deferred no-ops and short equipment changes are not reliably sampled.
+    # Constrain the observed requests and require the working and restored grips separately.
+    expected_equips = [(manual_id, primary)]
+    releases = []
+    if siphon:
+        if manual_id == hose:
+            expected_equips.extend(((can, False), (pencil, False)))
+        elif not primary:
+            expected_equips.extend(((hose, True), (pen, True)))
+        else:
+            expected_equips.extend(((can, False), (hose, True), (pencil, False), (can, True)))
+            # Moving the can aside can leave an empty primary before the
+            # hose is equipped. Cleanup may release that exact hose.
+            releases.append(hose)
+    observed_equips = Counter((row['itemId'], row['primary']) for row in actions
+                              if row['type'] == 'ISEquipWeaponAction')
+    observed_releases = [row['itemId'] for row in actions if row['type'] == 'ISUnequipAction']
+    if observed_equips - Counter(expected_equips) or observed_releases not in ([], releases):
+        issues.append('Observed repeated or unexpected equipment changed the manual grip or its fuel preparation')
+
+    body = evidence['body']
+    body_type = 'ISTakeGasolineFromVehicle' if siphon else 'ISAddGasolineToVehicle'
+    tail = evidence['tailStart']
+    if (body['type'] != body_type or evidence['bodies'] != [body]
+            or tail['nativeBodies'] != 1 or body['secondary'] != (can if siphon else pencil)
+            or [row['itemId'] for row in actions if row['type'] == body_type] != [can]
+            or [row['itemId'] for row in actions if row['type'] == 'ISReadABook'] != [book]):
+        issues.append('Expected one native fuel body with the exact working hands and one independent reader')
+    item_types = {can: 'Base.PetrolCan', pen: 'Base.Pen', pencil: 'Base.Pencil', book: 'Base.BookMechanic1'}
+    if siphon:
+        item_types[hose] = 'Base.RubberHose'
+    tail_snapshot = tail['snapshot']
+    tail_items = {row['id']: row for row in tail_snapshot['items']}
+    final_items = {row['id']: row for row in evidence['after']['items']}
+    if ((tail_snapshot['primary'], tail_snapshot['secondary']) != grip or not tail_snapshot['bagWorn']
+            or len(tail_snapshot['items']) != len(item_types) or set(tail_items) != set(item_types)
+            or set(final_items) != set(item_types)
+            or any(tail_items[item_id]['type'] != item_type or final_items[item_id]['type'] != item_type
+                   or tail_items[item_id]['condition'] != final_items[item_id]['condition']
+                   or tail_items[item_id]['container'] != final_items[item_id]['container']
+                   for item_id, item_type in item_types.items())):
+        issues.append('Manual grip and exact borrowed item origins were not restored before the independent reader')
+    return issues
+
+
 def check_case(seed, authority, evidence, kind):
     issues = []
     case = seed['case']
@@ -33,6 +115,8 @@ def check_case(seed, authority, evidence, kind):
         return check_batch_case(seed, authority, evidence, kind)
     siphon = case.startswith('siphon-')
     native_case = case.removeprefix('siphon-')
+    manual = MANUAL_GRIPS.get(case)
+    manual_id = seed[manual[0]] if manual else None
     held = 'held' in native_case
     menu = 'context' if native_case.startswith('context-') else 'radial'
     slot = 'secondary' if held and (siphon or native_case == 'context-held') else 'primary' if held else False
@@ -58,7 +142,8 @@ def check_case(seed, authority, evidence, kind):
             or evidence['editor'] is not seed['editor'] or evidence['menu'] != menu or evidence['duration'] <= 1):
         issues.append('Missing actual producer/body/independent reader or editor setting')
     if kind == 'sp' and (not evidence.get('complete') or not any(
-            r['phase'] == 'complete' and r['succeeded'] for r in evidence['boundaries'])):
+            r['phase'] == 'complete' and r['succeeded'] and (not manual or r['itemId'] == seed['canId'])
+            for r in evidence['boundaries'])):
         issues.append('Native SP fuel completion absent')
     body = evidence['body']
     body_primary = seed['hoseId'] if siphon else seed['canId']
@@ -79,7 +164,7 @@ def check_case(seed, authority, evidence, kind):
         for item_id, row in initial.items():
             current = final[item_id]
             container = 'bag' if item_id == seed['canId'] and not held or siphon and item_id == seed['hoseId'] else 'root'
-            if (row['container'] != container or current['container'] != container
+            if (row['container'] != container or current['container'] != ('root' if item_id == manual_id else container)
                     or row['type'] != current['type'] or row['condition'] != current['condition']):
                 issues.append(f"Wrong exact identity, origin or condition for {row['type']}")
         can, remainder = initial[seed['canId']], final[seed['canId']]
@@ -97,8 +182,14 @@ def check_case(seed, authority, evidence, kind):
             issues.append('Independent native reader did not finish')
     grip = (seed['canId'] if slot == 'primary' else seed['oldPrimaryId'],
             seed['canId'] if slot == 'secondary' else seed['oldSecondaryId'])
-    if any((snapshot['primary'], snapshot['secondary']) != grip for snapshot in (before, after)):
+    final_grip = grip
+    if manual:
+        final_grip = (manual_id, grip[1]) if manual[1] else (grip[0], manual_id)
+    if (before['primary'], before['secondary']) != grip or (after['primary'], after['secondary']) != final_grip:
         issues.append('Original primary/secondary grip not preserved or restored')
+    if manual:
+        issues.extend(check_manual_preparation(seed, evidence, manual_id, manual[1], siphon, final_grip))
+        return issues
     pickups = [r for r in evidence['actions'] if r['type'] == 'ISInventoryTransferAction'
                and r['itemId'] == seed['canId'] and r['source'] == 'bag' and r['destination'] == 'root']
     equips = [r for r in evidence['actions'] if r['type'] == 'ISEquipWeaponAction'

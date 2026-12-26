@@ -88,6 +88,98 @@ def pump_evidence(case='pump-can-residual', kind='sp'):
     return seed, authority, evidence
 
 
+def manual_evidence(case, manual_id, primary):
+    siphon = case.startswith('siphon-')
+    item_types = ['Base.PetrolCan', 'Base.Pen', 'Base.Pencil', 'Base.BookMechanic1']
+    if siphon:
+        item_types.append('Base.RubberHose')
+    tools = (1, 5) if siphon else (1,)
+    amount, paid_amount, tank, paid_tank = (0, 2, 2, 0) if siphon else (2, 0, 5, 7)
+    items = [dict(id=i, type=item_type, condition=10, container='bag' if i in tools else 'root',
+                  amount=amount if i == 1 else False, capacity=10 if i == 1 else False,
+                  petrol=i == 1 and not siphon, pages=99 if i == 4 else False,
+                  totalPages=100 if i == 4 else False)
+             for i, item_type in enumerate(item_types, 1)]
+    before = dict(case=case, vehicleId=7, part='GasTank', script='Base.CarNormal', tank=tank,
+                  tankCapacity=30, partCondition=100, engine=False, bagWorn=True,
+                  primary=2, secondary=3, items=items)
+    seed = dict(case=case, baseline=before, vehicleId=7, part='GasTank', held=False, holdSlot=False,
+                menu='context', siphon=siphon, editor=False, canId=1, canType='Base.PetrolCan',
+                oldPrimaryId=2, oldSecondaryId=3, bookId=4, hoseId=5 if siphon else False,
+                itemIds=[row['id'] for row in items])
+    after = deepcopy(before)
+    after['tank'] = paid_tank
+    after['primary' if primary else 'secondary'] = manual_id
+    after['items'][manual_id - 1]['container'] = 'root'
+    after['items'][0].update(amount=paid_amount, petrol=siphon)
+    after['items'][3]['pages'] = 100
+    authority = dict(deepcopy(after), authority=True)
+    tail = deepcopy(after)
+    tail['items'][3]['pages'] = 99
+    body_type = 'ISTakeGasolineFromVehicle' if siphon else 'ISAddGasolineToVehicle'
+    body = dict(type=body_type, itemId=1, vehicleId=7, part='GasTank', source='root',
+                primary=5 if siphon else 1, secondary=1 if siphon else 3,
+                hoseId=5 if siphon else False, hoseTagged=siphon, hoseSource='root' if siphon else False,
+                tankStart=tank, tankTarget=paid_tank, itemStart=amount, itemTarget=paid_amount)
+    equip_callback = 'OnPrimaryWeapon' if primary else 'OnSecondWeapon'
+    fuel_callback = 'onTakeFuelNew' if siphon else 'onAddFuelNew'
+    manual = dict(itemId=manual_id, primary=primary, source='bag', pending=True, canId=1, part='GasTank',
+                  callback=f'ISInventoryPaneContextMenu.{equip_callback}',
+                  fuelCallback=f'ISVehiclePartMenu.{fuel_callback}')
+    actions = [dict(type='ISInventoryTransferAction', itemId=manual_id, source='bag', destination='root'),
+               dict(type='ISEquipWeaponAction', itemId=manual_id, primary=primary)]
+    borrowed = [item_id for item_id in tools if item_id != manual_id]
+    actions.extend(dict(type='ISInventoryTransferAction', itemId=item_id, source='bag', destination='root')
+                   for item_id in borrowed)
+    actions.extend((dict(type=body_type, itemId=1), dict(type='ISReadABook', itemId=4)))
+    actions.extend(dict(type='ISInventoryTransferAction', itemId=item_id, source='root', destination='bag')
+                   for item_id in borrowed)
+    evidence = dict(manual=manual, after=after, authority=authority, editor=False, menu='context',
+                    noP4=True, bodyProgress=True, tailProgress=True, independentTail=True, duration=100,
+                    complete=True, body=body, bodies=[body], actions=actions,
+                    tailStart=dict(snapshot=tail, nativeBodies=1),
+                    boundaries=[dict(phase='complete', succeeded=True, itemId=1)])
+    return seed, authority, evidence
+
+
+class ManualFuelEvidence(unittest.TestCase):
+    def test_exact_manual_grip_survives_fuel_and_independent_reader(self):
+        for case, item_id, primary in (('context-manual-can-editor-off', 1, True),
+                                       ('siphon-context-manual-secondary-editor-off', 1, False),
+                                       ('siphon-context-manual-hose-editor-off', 5, True),
+                                       ('siphon-context-manual-primary-editor-off', 1, True)):
+            for kind in ('sp', 'mp'):
+                with self.subTest(case=case, kind=kind):
+                    rows = manual_evidence(case, item_id, primary)
+                    self.assertEqual(check_case(*rows, kind), [])
+
+    def test_manual_primary_can_can_move_through_secondary_and_hose_cleanup(self):
+        rows = manual_evidence('siphon-context-manual-primary-editor-off', 1, True)
+        actions = rows[2]['actions']
+        actions[3:3] = [dict(type='ISEquipWeaponAction', itemId=1, primary=False),
+                        dict(type='ISEquipWeaponAction', itemId=5, primary=True)]
+        actions[-1:-1] = [dict(type='ISUnequipAction', itemId=5),
+                          dict(type='ISEquipWeaponAction', itemId=3, primary=False),
+                          dict(type='ISEquipWeaponAction', itemId=1, primary=True)]
+        self.assertEqual(check_case(*rows, 'sp'), [])
+        actions.insert(-1, dict(type='ISUnequipAction', itemId=1))
+        self.assertTrue(check_case(*rows, 'sp'))
+
+    def test_reject_partial_or_replayed_preparation_and_wrong_handover(self):
+        for mutate in (lambda e: e['manual'].update(pending=False),
+                       lambda e: e['actions'].reverse(),
+                       lambda e: e['actions'].append(deepcopy(e['actions'][0])),
+                       lambda e: e['actions'].append(deepcopy(e['actions'][1])),
+                       lambda e: e['actions'].pop(),
+                       lambda e: e['actions'].append(dict(type='ISUnequipAction', itemId=1)),
+                       lambda e: e['body'].update(secondary=3),
+                       lambda e: e['tailStart']['snapshot']['items'][4].update(container='root'),
+                       lambda e: e['tailStart']['snapshot'].update(secondary=3)):
+            rows = manual_evidence('siphon-context-manual-secondary-editor-off', 1, False)
+            mutate(rows[2])
+            self.assertTrue(check_case(*rows, 'sp'))
+
+
 class PumpConservationEvidence(unittest.TestCase):
     def test_exact_residual_payment_in_sp_and_host_with_editor_on_and_off(self):
         for kind in ('sp', 'mp'):

@@ -9,6 +9,8 @@ PREFIX = '[VEHICLE_FUEL_RESTORATION] '
 CASES = ['radial-bag', 'context-bag', 'radial-held', 'context-held', 'radial-bag-editor-off', 'context-bag-editor-off',
          'siphon-radial-bag', 'siphon-context-bag', 'siphon-radial-held',
          'siphon-radial-bag-editor-off', 'siphon-context-bag-editor-off',
+         'context-manual-can-editor-off', 'siphon-context-manual-secondary-editor-off',
+         'siphon-context-manual-hose-editor-off', 'siphon-context-manual-primary-editor-off',
          'add-all-bag', 'take-all-bag', 'add-all-bag-editor-off', 'take-all-bag-editor-off',
          'station-editor-on', 'station-editor-off',
          'pump-can-bag', 'pump-can-bag-editor-off', 'pump-can-stop',

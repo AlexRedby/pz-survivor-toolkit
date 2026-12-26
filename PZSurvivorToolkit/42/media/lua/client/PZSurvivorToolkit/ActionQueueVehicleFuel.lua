@@ -3,7 +3,7 @@
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
-local ref, same, matches = Preparation.optionalReference, Preparation.sameSelection, Preparation.matches
+local ref, matches = Preparation.optionalReference, Preparation.matches
 local Fuel = {}
 local verified = {}
 
@@ -65,6 +65,10 @@ function Fuel.bindMenu(callback, context, take, available, prepare, run)
         if not ok or not episode or context and list and #list > 0 and not captureBatch(episode, list) then
             return callback(first, part, list, item, playerNum)
         end
+        -- A single selection may share a pending inventory command. The
+        -- batch owns the hose and its remaining cans across continuations.
+        episode.checkQueuedTool = not episode.batch
+        if take and not episode.batch then episode.existingGrips = {} end
         -- Retire the old editor generation before the approach takes its token.
         if not Toolkit.Settings.actionQueue() then Toolkit.ActionQueue.updateOperationState(episode.queue) end
         return Toolkit.ActionQueueOperations.run(run, episode, callback, first, part, list, item, playerNum)
@@ -103,13 +107,15 @@ function Fuel.matchesBody(action, episode, continuing)
     if episode.mode ~= 'refuel' or action.character ~= episode.actor or action.vehicle ~= target.object
         or action.part ~= target.part or action.item ~= episode.can or not action.item then return false end
     local fluid = action.item:getFluidContainer()
-    -- Host can replace the paid can in the queue while the native action
-    -- still holds the FluidContainer captured by its constructor.
-    local rebound = continuing and isClient() and episode.body == action and fluid
-        and same(action.item, episode.admittedCan) and action.fluidCont == episode.admittedFluid
+    -- A Host pickup replaces the queued can, but the client keeps its
+    -- constructor's fluid reference. Accept only the same admitted action
+    -- and the exact replacement now present in the player's inventory.
+    if not fluid then return false end
+    if action.fluidCont ~= fluid and not (continuing and isClient() and episode.body == action
+        and action.fluidCont == episode.admittedFluid
+        and Preparation.inRoot(episode.root, episode.admittedCan) == action.item) then return false end
     local binding = target.binding
-    if not fluid or (action.fluidCont ~= fluid and not rebound)
-        or (episode.batch and action.otherItems ~= episode.batch.list)
+    if (episode.batch and action.otherItems ~= episode.batch.list)
         or (not episode.batch and action.otherItems and #action.otherItems > 0)
         or getmetatable(action) ~= binding.class or action.Type ~= binding.class.Type
         or (binding.take and not episode.hose) or not binding.current()
@@ -121,10 +127,11 @@ function Fuel.matchesBody(action, episode, continuing)
     return true
 end
 
--- Each child inserts its cleanup immediately after its own body. The
--- original episode keeps the hose until the nested returns have finished.
-function Fuel.bindContinuation(episode, body, busy, currentBody, run)
-    episode.admittedCan, episode.admittedFluid = ref(body.item), body.fluidCont
+function Fuel.bindBody(episode, body, busy, currentBody, run)
+    if isClient() then episode.admittedCan, episode.admittedFluid = ref(body.item), body.fluidCont end
+    if not episode.batch or #episode.batch.list == 0 then return end
+    -- Each child inserts its cleanup immediately after its own body. The
+    -- original episode keeps the hose until the nested returns have finished.
     local original = episode.target.binding.class.runAgain
     local function continueFuel(self, item)
         local batch = episode.batch
@@ -142,6 +149,43 @@ function Fuel.bindContinuation(episode, body, busy, currentBody, run)
     end
     episode.continuation = continueFuel
     body.runAgain = continueFuel
+end
+
+local function held(episode, primary, item)
+    local saved = episode.existingGrips[primary]
+    return saved and item and Preparation.inRoot(episode.root, saved) == item
+        and Preparation.hasExactGrip(episode.actor, item, primary, false)
+end
+
+-- B42.23 decides whether to put each item away when the menu opens.
+-- During perform it releases whatever now occupies that hand. Correct only
+-- this single-can decision, without filtering the player's own Unequip.
+function Fuel.beginPerform(episode, body, live)
+    local grips, queue = episode.existingGrips, episode.queue
+    if body ~= episode.body then return end
+    if grips.depth then grips.depth = grips.depth + 1; return end
+    if not (grips[true] or grips[false]) or not live(episode)
+        or not Fuel.matchesBody(body, episode, true) then return end
+    local primary = body.unequipPrimary == true and held(episode, true, episode.hose)
+    local secondary = body.unequipSecondary == true and held(episode, false, body.item)
+    local token, cleanup = episode.token, episode.cleanup
+    if not (primary or secondary) or episode.invalid or episode.stopped or not token or token.toolkitCancelled
+        or body.toolkitQueueOperation ~= token or not body.action or queue.current ~= body or queue.queue[1] ~= body
+        or not cleanup or cleanup.toolkitQueueOperation ~= token or queue:indexOf(cleanup) < 2
+        or not Toolkit.ActionQueueOperations.isCommand(cleanup) then return end
+    grips.depth = 1
+    if primary then grips.restorePrimary = true; body.unequipPrimary = false end
+    if secondary then grips.restoreSecondary = true; body.unequipSecondary = false end
+end
+
+function Fuel.finishPerform(episode, body)
+    local grips = episode.existingGrips
+    if body ~= episode.body or not grips.depth then return end
+    grips.depth = grips.depth - 1
+    if grips.depth > 0 then return end
+    if grips.restorePrimary then body.unequipPrimary = true end
+    if grips.restoreSecondary then body.unequipSecondary = true end
+    episode.existingGrips = nil
 end
 
 -- nil means this is not the native release. false is the secondary hand.

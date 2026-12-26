@@ -8,6 +8,7 @@ local observeGroundInputs, groundEffectVisible, groundPending = Ground.observeIn
 local Cleaning = require 'PZSurvivorToolkit/ActionQueueCleaning'
 local cleaning, observeCleaningInputs, lastDoseVisible = Cleaning.applies, Cleaning.observeInputs, Cleaning.lastDoseVisible
 local ashesRemoved = require('PZSurvivorToolkit/ActionQueueAshes').completed
+local Fuel = require 'PZSurvivorToolkit/ActionQueueVehicleFuel'
 local Plants = require 'PZSurvivorToolkit/ActionQueueVegetation'
 local usedSelectedAxe, treeFelled, bushRemoved = Plants.usedSelectedAxe, Plants.treeFelled, Plants.bushRemoved
 local same = require('PZSurvivorToolkit/ActionQueueToolPreparation').sameSelection
@@ -63,6 +64,7 @@ function Outcomes.register(lifecycle, bodyMarker, childMarker, live)
                 local episode=action[bodyMarker]
                 if episode and episode.clientTool then episode.performEntered=true end
                 observePaid(action)
+                if episode and episode.existingGrips then Fuel.beginPerform(episode,action,live) end
             end
             -- Host replication may already contain the paid amount by client
             -- perform. Its start snapshot plus authenticated terminal owns the
@@ -78,11 +80,12 @@ function Outcomes.register(lifecycle, bodyMarker, childMarker, live)
             return action[bodyMarker]~=nil or action[childMarker]~=nil
         end,
         finish=function(action,phase,succeeded)
+            local episode=action[bodyMarker]
+            if phase=='perform' and episode and episode.existingGrips then Fuel.finishPerform(episode,action) end
             local parent=action[childMarker]
             if parent and (isClient() and phase=='perform' or not isClient() and phase=='complete') then
                 parent.childCompleted=succeeded==true
             end
-            local episode=action[bodyMarker]
             if episode and episode.clientTool then
                 local witness=episode.clientTool.completionWitness
                 if phase=='complete' and (episode.mode=='vehiclePart' or witness) and episode.paidSnapshot

@@ -55,6 +55,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.244
+
+- Single-can vehicle refuelling and siphoning now reuse a queued can or hose. Siphoning keeps the hand you selected, including when Host replaces the can during pickup, and still respects an explicit Unequip.
+
 ### 0.2.243
 
 - Retired the New Music conversion and disassembly hooks. Toolkit no longer requests the missing NMRuntimeConfig module at startup.

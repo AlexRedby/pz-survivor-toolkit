@@ -8,7 +8,7 @@ local groundOutputGrips, groundReturnTicket = Ground.outputGrips, Ground.returnT
 local FuelBatch = require 'PZSurvivorToolkit/ActionQueueDeviceFuelBatch'
 local captureFuelBatch, runFuelBatch = FuelBatch.capture, FuelBatch.run
 local VehicleFuel = require 'PZSurvivorToolkit/ActionQueueVehicleFuel'
-local bindFuelMenu, bindFuelContinuation = VehicleFuel.bindMenu, VehicleFuel.bindContinuation
+local bindFuelMenu, bindFuelBody = VehicleFuel.bindMenu, VehicleFuel.bindBody
 local fuelReleaseHand = VehicleFuel.releaseHand
 local Cleaning = require 'PZSurvivorToolkit/ActionQueueCleaning'
 local installCleaning, selectCleaner = Cleaning.install, Cleaning.selectCleaner
@@ -445,8 +445,8 @@ local function observe(action)
             episode.careToken=action.toolkitQueueOperation
         end
         selection.observeBody(action,episode)
-        if episode.batch and #episode.batch.list>0 then
-            bindFuelContinuation(episode,action,observingEpisode,currentFuelBody,runEpisode)
+        if episode.mode=='refuel' then
+            bindFuelBody(episode,action,observingEpisode,currentFuelBody,runEpisode)
         end
         if not Toolkit.Settings.actionQueue() then
             episode.current=action

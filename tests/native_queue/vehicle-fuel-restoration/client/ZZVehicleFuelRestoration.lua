@@ -95,12 +95,57 @@ local function deviceMenu(p)
  evidence.producer=ids.device=='pump' and 'onTakeFuelNew' or 'doAddFuelGenerator'
  option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4,option.param5,option.param6)
 end
+-- Click the single-can option before the inventory selection has moved
+-- its item. Capture both actual rows before the work menu can add any.
+local function manualFuel(p,part)
+ local player=p:getPlayerNum()
+ local menu=ISVehiclePartMenu
+ local can=assert(F.find(p,ids.canId))
+ local primary=not ids.case:find('-manual-secondary-',1,true)
+ local item=ids.case:find('-manual-hose-',1,true) and assert(F.find(p,ids.hoseId)) or can
+ local bag=assert(F.find(p,ids.bagId)):getItemContainer()
+ local equip=primary and 'OnPrimaryWeapon' or 'OnSecondWeapon'
+ assert(empty() and item:getContainer()==bag,'manual fuel request must start with the selected item in its bag')
+ ISInventoryPaneContextMenu[equip]({item},player)
+ local queue=q()
+ local pickup,grip=queue.queue[1],queue.queue[2]
+ assert(#queue.queue==2 and queue.current==pickup and pickup.Type=='ISInventoryTransferAction' and pickup.item==item
+    and pickup.srcContainer==bag and pickup.destContainer==p:getInventory()
+    and grip.Type=='ISEquipWeaponAction' and grip.item==item and grip.primary==primary and not grip.twoHands,
+    'inventory did not queue the exact bag pickup and manual grip')
+ scan()
+ local root=ISContextMenu.get(player,0,0)
+ local build=ids.siphon and menu.doSiphonFuelMenu or menu.doAddFuelMenu
+ local callback=ids.siphon and 'onTakeFuelNew' or 'onAddFuelNew'
+ build(p,part,root)
+ local branch=assert(root.options[1],'no stock fuel option')
+ assert(not branch.notAvailable and not branch.isDisabled,'stock fuel menu unavailable')
+ local child=assert(root:getSubMenu(branch.subOption))
+ local option
+ for _,candidate in ipairs(child.options)do
+  if candidate.onSelect==menu[callback] and candidate.param1==part and not candidate.param2
+      and candidate.param3==can and candidate.param4==player and not candidate.notAvailable and not candidate.isDisabled then
+   assert(not option,'duplicate stock option for the selected can')
+   option=candidate
+  end
+ end
+ assert(option,'no direct single-can stock option')
+ assert(q()==queue and queue.current==pickup and queue.queue[2]==grip and item:getContainer()==bag,
+    'manual pickup already completed before the menu selection')
+ evidence.manual={itemId=item:getID(),primary=primary,source='bag',pending=true,canId=can:getID(),part=part:getId(),
+    callback='ISInventoryPaneContextMenu.'..equip,fuelCallback='ISVehiclePartMenu.'..callback}
+ raw('MANUAL',evidence.manual)
+ root:closeAll()
+ option.onSelect(option.target,option.param1,option.param2,option.param3,option.param4)
+end
+
 local function produce()
  local p=getPlayer()
  local book=assert(F.find(p,ids.bookId));book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  evidence={case=ids.case,clientPlacement=proof,editor=T.Settings.actionQueue()==true,noP4=true,menu=ids.menu,actions={},boundaries={},bodies={},transitions={},fitObservations={},bodyProgress=false,tailProgress=false,independentTail=false}
  phase='running';since=getTimestampMs();local vehicle=assert(F.vehicleFor(ids));local part=assert(vehicle:getPartById(ids.part))
- if ids.device then deviceMenu(p)
+ if ids.case:find('-manual-',1,true) then manualFuel(p,part)
+ elseif ids.device then deviceMenu(p)
  elseif ids.station then
   local options={};local slice={addSlice=function(_,text,texture,callback,target,selectedPart)options[#options+1]={callback=callback,target=target,part=selectedPart}end}
   ISVehicleMenu.FillPartMenu(p:getPlayerNum(),nil,slice,vehicle)

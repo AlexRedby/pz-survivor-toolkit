@@ -10,13 +10,43 @@ local create,nativeText,drive=assert(loadfile(ProjectRoot..'/tests/support/world
 -- still in the worn bag; the owned preparation must not submit that pickup twice.
 -- The fixture models Java movement, inventory and Host delivery.
 local canScripts=nativeText(NativeActionRoot..'/../scripts/generated/items/normal.txt')
-local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
+local function chooseCan(f,part,can,take)
+    local e=f.env
+    local menu=e.ISContextMenu
+    local function newMenu()
+        local result={options={},optionPool={},numOptions=1,mouseOver=1,player=0}
+        for _,name in ipairs({'closeAll','calcHeight','calcWidth','setWidth','getScrollHeight','getScrollAreaHeight'})do
+            result[name]=function()return 0 end
+        end
+        result.getIsVisible=function()return true end
+        return setmetatable(result,{__index=menu})
+    end
+    menu.getNew=newMenu
+    menu.addSubMenu=function(_,option,submenu)option.submenu=submenu end
+    local root=newMenu()
+    local partMenu=e.ISVehiclePartMenu
+    local build=take and partMenu.doSiphonFuelMenu or partMenu.doAddFuelMenu
+    build(f.player,part,root)
+    local branch=assert(root.options[1])
+    local submenu=assert(branch.submenu)
+    local selected=assert(submenu.options[1])
+    local callback=take and partMenu.onTakeFuelNew or partMenu.onAddFuelNew
+    assert(not branch.notAvailable and #submenu.options==1 and selected.onSelect==callback
+        and selected.param1==part and selected.param2==nil and selected.param3==can and selected.param4==0,
+        'stock vehicle menu did not offer this exact single can directly')
+    submenu:onMouseUp(1,1)
+end
+local function refuel(editor,context,options)
+    options=options or {}
+    local partial,held,queued=options.partial,options.held,options.queued
+    local siphon,batch,manual=options.siphon,options.batch,options.manual
     local take=siphon~=nil
     local bodyType=take and 'ISTakeGasolineFromVehicle' or 'ISAddGasolineToVehicle'
-    kind=kind or 'PetrolCan'
+    local kind=options.kind or 'PetrolCan'
     local script=assert(canScripts:match('item '..kind..'%s*(%b{})'))
     local capacity=assert(tonumber(script:match('Capacity%s*=%s*([%d%.]+)')))
-    local f=create(batch and batch.hostRebind==true,{p4=false,carried=true,queue=editor,
+    local client=options.client==true or batch and batch.hostRebind==true
+    local f=create(client,{p4=false,carried=true,queue=editor,
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
@@ -35,7 +65,22 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
             end
             e.ISMoveableSpriteProps={}
             nativeFunction('shared/Moveables/ISMoveableSpriteProps.lua','function ISMoveableSpriteProps:walkToAndEquip(')
-            if queued or batch then
+            if manual then
+                if not CleanUIInventoryContextMenuSource then
+                    nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.unequipItem = function(')
+                end
+                local getCore=e.getCore
+                e.getCore=function()
+                    local core=getCore()
+                    core.isTutorial=function()return false end
+                    return core
+                end
+                e.ISWorldObjectContextMenu.addToolTip=function()return {}end
+                for _,method in ipairs({'allocOption','addOption','addGetUpOption','onGetUpAndThen','onMouseUp'})do
+                    nativeFunction('client/ISUI/ISContextMenu.lua','function ISContextMenu:'..method..'(')
+                end
+            end
+            if queued or batch or manual then
                 e.ISMoveableCursor={}
                 e.ISBuildingObject={tryBuild=function()end}
                 e.ISDisassembleMenu={}
@@ -45,7 +90,7 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
             end
         end})
     local e,p,q=f.env,f.player,f.queue
-    f.client=batch and batch.hostRebind==true
+    f.client=client
     e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
     local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
     local canInRoot=held or take and (siphon.canHand or siphon.canRoot)
@@ -98,6 +143,34 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
     f.inventory.getFirstTagRecurse=function(_,tag)if hose and hose:hasTag(tag)then return hose end end
     e.VehicleUtils={getItems=function()return {},{[e.ItemTag.SIPHON_GAS]=hose and {hose}or nil}end}
     local second,secondFluid,third,thirdFluid,unavailable,unavailableFluid,alternateSource,foreignSource
+    local function replaceQueuedItem(old)
+        local content={}
+        for key,value in pairs(old:getFluidContainer())do content[key]=value end
+        local canonical=f.tool(old:getID(),old:getFullType(),old:getContainer())
+        canonical.getFluidContainer=function()return content end
+        canonical.hasTag=old.hasTag;canonical.syncItemFields=old.syncItemFields;canonical.synced=old.synced
+        old.container=nil
+        if p.primary==old then p.primary=canonical end
+        if p.secondary==old then p.secondary=canonical end
+        -- ActionManager.replaceObjectInQueuedActions recursively rewrites
+        -- table VALUES. Native Java userdata, functions and table keys are
+        -- opaque; a cached FluidContainer is not an InventoryItem match.
+        local seen={}
+        local function visit(owner)
+            if seen[owner]then return end
+            seen[owner]=true
+            for key,value in pairs(owner)do
+                if value==old then owner[key]=canonical
+                elseif type(value)=='table'and type(rawget(value,'class'))~='string' then visit(value)end
+            end
+        end
+        for _,action in ipairs(q.queue)do visit(action)end
+        local probe={current=old,[old]=true}
+        visit(probe)
+        assert(probe.current==canonical and probe[old]and not probe[canonical],
+            'modeled native value replacement unexpectedly rewrote userdata keys')
+        return canonical,content
+    end
     if queued or batch then
         local secondOrigin=batch and batch.secondHeld and f.inventory or f.source
         second=f.tool(985,'Base.PetrolCan',secondOrigin)
@@ -164,7 +237,7 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
         getContainerContentAmount=function(self)return self.amount end,
         setContainerContentAmount=function(self,amount)self.amount=amount end}
     vehicle.getPartById=function(_,id)if id=='GasTank'then return part end end
-    if queued or batch then
+    if queued or batch or manual then
         -- The shared boundary deliberately omits World by default. Load its
         -- unchanged production module here, then run its actual startup hook.
         local worldPath=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueWorld.lua'
@@ -187,34 +260,6 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
                 if action.Type==bodyType and phase=='perform'then f.acknowledge(action,'completed')end
                 return result
             end
-        end
-        local function replaceQueuedItem(old)
-            local content={}
-            for key,value in pairs(old:getFluidContainer())do content[key]=value end
-            local canonical=f.tool(old:getID(),old:getFullType(),old:getContainer())
-            canonical.getFluidContainer=function()return content end
-            canonical.hasTag=old.hasTag;canonical.syncItemFields=old.syncItemFields;canonical.synced=old.synced
-            old.container=nil
-            if p.primary==old then p.primary=canonical end
-            if p.secondary==old then p.secondary=canonical end
-            -- ActionManager.replaceObjectInQueuedActions recursively rewrites
-            -- table VALUES. Native Java userdata, functions and table keys are
-            -- opaque; a cached FluidContainer is not an InventoryItem match.
-            local seen={}
-            local function visit(owner)
-                if seen[owner]then return end
-                seen[owner]=true
-                for key,value in pairs(owner)do
-                    if value==old then owner[key]=canonical
-                    elseif type(value)=='table'and type(rawget(value,'class'))~='string' then visit(value)end
-                end
-            end
-            for _,action in ipairs(q.queue)do visit(action)end
-            local probe={current=old,[old]=true}
-            visit(probe)
-            assert(probe.current==canonical and probe[old]and not probe[canonical],
-                'modeled native value replacement unexpectedly rewrote userdata keys')
-            return canonical,content
         end
         p.faceThisObject=function()end
         f.start=function(action)
@@ -352,12 +397,31 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
         assert(p.readItem==book and p.readCount==1,'queued fuel skipped or replayed independent reading')
         return
     end
-    local callback
-    if take then callback=context and e.ISVehiclePartMenu.onTakeFuelNew or e.ISVehiclePartMenu.onTakeGasoline
-    else callback=context and e.ISVehiclePartMenu.onAddFuelNew or e.ISVehiclePartMenu.onAddGasoline end
-    local wrapped=scrap.bindRefuel(callback,context,take)
-    assert(wrapped~=callback,'single-can native fuel binding was not qualified')
-    if context then wrapped(nil,part,nil,can,0)else wrapped(p,part)end
+    local manualItem,manualPickup,manualEquip
+    if manual then
+        manualItem=manual.hose and hose or can
+        manualPickup,manualEquip=f.queueManualEquip(manualItem,manual.grip)
+        chooseCan(f,part,can,take)
+        assert(q.current==manualPickup and q:indexOf(manualEquip)>0,
+            'single-can vehicle menu displaced the manual preparation')
+        if editor then
+            -- With the editor enabled the outer command selects its inputs
+            -- after the manual grip. Only the direct menu sees a pending grip.
+            local command=q.queue[#q.queue]
+            assert(command.Type=='ISQueueActionsAction')
+            drive(f,command)
+            assert(q.current==command and command:waitToStart() and not command:waitToStart())
+            f.start(command);command:update()
+            if command.action.forced then f.dispatch(command,'perform')end
+        end
+    else
+        local callback
+        if take then callback=context and e.ISVehiclePartMenu.onTakeFuelNew or e.ISVehiclePartMenu.onTakeGasoline
+        else callback=context and e.ISVehiclePartMenu.onAddFuelNew or e.ISVehiclePartMenu.onAddGasoline end
+        local wrapped=scrap.bindRefuel(callback,context,take)
+        assert(wrapped~=callback,'single-can native fuel binding was not qualified')
+        if context then wrapped(nil,part,nil,can,0)else wrapped(p,part)end
+    end
     local body,pickups
     pickups=0
     for _,action in ipairs(q.queue)do
@@ -365,27 +429,53 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
         if action.Type=='ISInventoryTransferAction'and action.item==can and action.destContainer==f.inventory then pickups=pickups+1 end
     end
     assert(body and body.item==can and body.part==part and body.tankStart==start,'native fuel body lost the selected can or paid baseline')
-    assert(pickups==(canInRoot and 0 or 1),'stock pickup/equip composition duplicated the same can transfer')
+    local pickedCan=manualItem==can and editor
+    assert(pickups==((canInRoot or pickedCan)and 0 or 1),
+        manual and 'stock vehicle menu queued a second transfer after manual can selection'
+            or 'stock pickup/equip composition duplicated the same can transfer')
     if take then
         local hosePickups=0
         for _,action in ipairs(q.queue)do
             if action.Type=='ISInventoryTransferAction'and action.item==hose and action.destContainer==f.inventory then hosePickups=hosePickups+1 end
         end
-        assert(hosePickups==((hoseOrigin==f.source)and 1 or 0),'siphon borrowed an unneeded hose or duplicated its pickup')
+        local pickedHose=manualItem==hose and editor
+        assert(hosePickups==((hoseOrigin==f.source and not pickedHose)and 1 or 0),
+            'siphon borrowed an unneeded hose or duplicated its pickup')
     end
     local book=f.book(984,f.inventory)
     e.ISInventoryPaneContextMenu.readItem(book,0)
     local tail=q.queue[#q.queue]
-    for _=1,40 do
-        local action=q.current
-        if not action or action==body then break end
-        if action.Type=='ISPathFindAction'then
-            action.action.setPathfinding=function()end;action.action.setAllowedWhileDraggingCorpses=function()end
+    local initialSelection=manualItem
+    local oldFluid
+    if options.rebind then
+        local deliver=f.deliver
+        f.deliver=function(action)
+            deliver(action)
+            if action.item==can and action.destContainer==f.inventory then
+                -- Host delivers a fresh item after the menu has queued the fuel body.
+                local selected=manualItem==can
+                oldFluid=fluid
+                can,fluid=replaceQueuedItem(can)
+                if selected then manualItem=can end
+                assert(body.item==can and body.fluidCont==oldFluid and fluid~=oldFluid
+                    and f.inventory:getItemById(can:getID())==can,'Host pickup lost the cached fluid or live can')
+            end
         end
-        f.start(action)
-        if action.Type=='ISQueueActionsAction'then action:update();if action.action and action.action.forced then f.dispatch(action,'perform')end
-        else f.dispatch(action,'perform')end
     end
+    if manual then
+        local startAction=f.start
+        f.start=function(action,...)
+            if action.item==manualItem then
+                if action.Type=='ISInventoryTransferAction' then
+                    assert(action==manualPickup,'fuel repeated the manual pickup')
+                elseif action.Type=='ISEquipWeaponAction' and action~=manualEquip then
+                    assert(not action:isAlreadyEquipped(),'fuel repeated a satisfied grip')
+                end
+            end
+            return startAction(action,...)
+        end
+    end
+    drive(f,body)
     assert(q.current==body and can.container==f.inventory,'fuel began before the exact native pickup')
     if take then
         assert(p.secondary==can and p.primary==hose,
@@ -405,10 +495,75 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
         assert(f.source:hasRoomFor(p,can),'empty can did not fit before native filling')
     end
     f.start(body)
+    if client then
+        body.toolkitNativeTransaction,body.toolkitNativeKind=61,bodyType
+        f.acknowledge(body,'started')
+        -- The server completes with the live can. The client's queued body
+        -- retains the component that was captured before the pickup.
+        local server=setmetatable({fluidCont=can:getFluidContainer()},{__index=body})
+        assert(server:complete())
+        if options.rebind then
+            assert(oldFluid and oldFluid.amount==initial and body.fluidCont==oldFluid,
+                'Host completion charged the stale client component')
+        end
+    end
     if take and siphon.disableRestoration then
         e.PZSurvivorToolkit.Settings.automaticRestoration=function()return false end
     end
+    local remove
+    local primaryFlag,secondaryFlag=body.unequipPrimary,body.unequipSecondary
+    if manual and manual.remove then
+        -- A separate manual Unequip can even be added by a callback during
+        -- perform. Its fields match the stock automatic release.
+        local stopSound=p.stopOrTriggerSound
+        p.stopOrTriggerSound=function(...)
+            p.stopOrTriggerSound=stopSound
+            e.ISInventoryPaneContextMenu.unequipItem(manualItem,0)
+            for _,row in ipairs(q.queue)do
+                if row.Type=='ISUnequipAction' and row.item==manualItem then
+                    assert(not remove,'siphoning duplicated the requested Unequip')
+                    remove=row
+                end
+            end
+            assert(remove,'siphoning suppressed the requested Unequip')
+            return stopSound(...)
+        end
+    elseif manual and manual.interrupt then
+        local amount,tank=fluid.amount,part.amount
+        if manual.substitute then p.secondary=f.tool(987,can:getFullType(),f.inventory)end
+        if manual.foreignFluid then body.fluidCont={}end
+        if manual.missingCan then can.container=f.source end
+        p.stopOrTriggerSound=function()
+            if manual.hose then
+                -- An otherwise valid hose grip cannot authorize a different
+                -- component or a can no longer present in the inventory.
+                assert(body.unequipPrimary==true,'unverified Host body retained the hose')
+            else
+                assert(body.unequipSecondary==manual.substitute,'wrong secondary release at the native boundary')
+            end
+            error('interrupted fuel perform')
+        end
+        local ok,err=pcall(f.dispatch,body,'perform')
+        assert(not ok and tostring(err):find('interrupted fuel perform',1,true)
+            and body.unequipPrimary==primaryFlag and body.unequipSecondary==secondaryFlag
+            and fluid.amount==amount and part.amount==tank,'failed finish changed release flags or paid fuel')
+        return
+    end
     f.dispatch(body,'perform')
+    assert(body.unequipPrimary==primaryFlag and body.unequipSecondary==secondaryFlag,
+        'the stock release decision leaked out of perform')
+    if client then
+        local cleanup=q.current
+        assert(cleanup and cleanup.Type=='ISQueueActionsAction' and cleanup:waitToStart() and cleanup:waitToStart()
+            and can.container==f.inventory and (not take or p.primary==hose and p.secondary==can),
+            'the selected fuel items were released without a Host receipt')
+        if manual.expire then
+            f.advance(31000)
+            assert(not cleanup:waitToStart(),'Host terminal wait did not expire')
+        else
+            f.acknowledge(body,'completed')
+        end
+    end
     if take and siphon.disableRestoration then
         local releases={}
         for _,action in ipairs(q.queue) do
@@ -423,7 +578,7 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
     end
     if take then
         for _,queuedAction in ipairs(q.queue) do
-            assert(queuedAction.Type~='ISUnequipAction' or queuedAction.item~=can and queuedAction.item~=hose,
+            assert(queuedAction==remove or queuedAction.Type~='ISUnequipAction' or queuedAction.item~=can and queuedAction.item~=hose,
                 'native release would run after automatic siphon restoration')
         end
     end
@@ -431,7 +586,15 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
     local paid=partial and 3 or capacity
     assert(part.amount==start+(take and -paid or paid) and fluid.amount==initial+(take and paid or -paid) and can.synced and vehicle.transmits==1,
         'native single-can completion did not conserve the actual paid fuel')
-    assert(p.primary==primary and p.secondary==secondary,'fuel cleanup changed independent prior grips: '..tostring(siphon and siphon.name)..'/'..tostring(editor)..'/'..tostring(context))
+    local expectedPrimary,expectedSecondary=primary,secondary
+    if manual then
+        if manual.expire then expectedPrimary,expectedSecondary=hose,can
+        elseif manual.remove then expectedSecondary=nil
+        elseif manual.grip=='secondary' then expectedSecondary=manualItem
+        else expectedPrimary=manualItem end
+    end
+    assert(p.primary==expectedPrimary and p.secondary==expectedSecondary,
+        'fuel cleanup changed independent prior grips: '..tostring(siphon and siphon.name)..'/'..tostring(editor)..'/'..tostring(context))
     if take and siphon.refuseFullCan then
         local notices=e.PZSurvivorToolkit.ActionQueueSettlement.blockedReturns(p)
         assert(rejectedFullCan>0 and can.container==f.inventory,'refused full can was lost or bypassed native admission')
@@ -442,25 +605,63 @@ local function refuel(editor,context,partial,kind,held,queued,siphon,batch)
             if effect.item==can then canMoves=canMoves+1 elseif effect.item==hose then hoseMoves=hoseMoves+1 end
         end
         assert(canMoves==1 and hoseMoves==2,'refused can replayed a transfer or blocked the independent hose return')
+    elseif manual then
+        local moves=0
+        for _,effect in ipairs(f.effects)do
+            if effect.item==manualItem or effect.item==initialSelection then
+                moves=moves+1
+                assert(effect.destination==f.inventory,'fuel returned a manual pickup to its bag')
+            end
+        end
+        assert(moves==1 and manualItem.container==f.inventory,'fuel lost or repeated the manual pickup')
+        assert(can.container==((manualItem==can or manual.expire)and f.inventory or canOrigin),'wrong can return')
     else assert(can.container==canOrigin,'earned fuel can did not return to its exact origin')end
-    if take then assert(hose.container==hoseOrigin,'siphon returned an unborrowed hose or lost its exact origin')end
+    if take then
+        local keepHose=manualItem==hose or manual and manual.expire
+        assert(hose.container==(keepHose and f.inventory or hoseOrigin),'siphon returned an unborrowed hose or lost its exact origin')
+    end
     assert(p:getWornItems():contains(f.bag)and q.current==tail,'fuel cleanup displaced the bag or lost independent reading')
+    if client then assert(tail:complete())end
     drive(f)
     assert(p.readItem==book and p.readCount==1,'independent reading was skipped or replayed')
+    if manual and manual.remove then
+        assert(remove and remove.action and not p:isEquipped(manualItem) and manualItem.container==f.inventory,
+            'the explicit release never reached the manually equipped item')
+    end
     if take and siphon.refuseFullCan then
         assert(part.amount==start-paid and fluid.amount==initial+paid and vehicle.transmits==1,
             'failed full-can return repaid or replayed fuel while independent reading completed')
     end
 end
-for _,editor in ipairs({true,false})do
-    for _,context in ipairs({true,false})do
-        refuel(editor,context,false)
-        refuel(editor,context,true,'JerryCan')
-        refuel(editor,context,false,nil,'primary')
-        refuel(editor,context,false,nil,'secondary')
+-- Single-can context requests. The can must change hands for siphoning
+-- when it was equipped as primary. A manually chosen hose stays primary.
+for _,client in ipairs({false,true})do
+    for _,editor in ipairs({false,true})do
+        refuel(editor,true,{client=client,partial=true,manual={}})
+        refuel(editor,true,{client=client,partial=true,siphon={name='manual-primary'},manual={}})
+        refuel(editor,true,{client=client,partial=true,siphon={name='manual-secondary'},manual={grip='secondary'}})
+        refuel(editor,true,{client=client,partial=true,siphon={name='manual-hose'},manual={hose=true}})
     end
 end
-refuel(true,false,false,nil,nil,true)
+for _,choice in ipairs({{}, {grip='secondary'}, {hose=true}, {grip='secondary',remove=true},
+        {hose=true,interrupt=true,foreignFluid=true}, {hose=true,interrupt=true,missingCan=true}})do
+    refuel(false,true,{client=true,partial=true,rebind=true,siphon={name='Host pickup'},manual=choice})
+end
+refuel(false,true,{client=true,partial=true,siphon={name='no-terminal'},manual={expire=true}})
+refuel(false,true,{siphon={name='late-opt-out',disableRestoration=true},manual={grip='secondary'}})
+refuel(false,true,{siphon={name='explicit-release'},manual={grip='secondary',remove=true}})
+for _,substitute in ipairs({false,true})do
+    refuel(false,true,{siphon={name='interrupted'},manual={grip='secondary',interrupt=true,substitute=substitute}})
+end
+for _,editor in ipairs({true,false})do
+    for _,context in ipairs({true,false})do
+        refuel(editor,context)
+        refuel(editor,context,{partial=true,kind='JerryCan'})
+        refuel(editor,context,{held='primary'})
+        refuel(editor,context,{held='secondary'})
+    end
+end
+refuel(true,false,{queued=true})
 -- Both B42.23 menus equip the can in secondary and a hose in primary.
 for _,editor in ipairs({true,false})do
     for _,context in ipairs({true,false})do
@@ -474,28 +675,28 @@ for _,editor in ipairs({true,false})do
             {name='can-from-primary',canHand='primary'},
             {name='hose-from-secondary',hoseHand='secondary'},
             {name='crossed-hands',canHand='primary',hoseHand='secondary'},
-        })do refuel(editor,context,false,nil,nil,nil,scenario)end
-        refuel(editor,context,true,'JerryCan',nil,nil,{name='partial'})
-        refuel(editor,context,false,nil,nil,nil,{name='full-can-origin-refused',refuseFullCan=true})
+        })do refuel(editor,context,{siphon=scenario})end
+        refuel(editor,context,{partial=true,kind='JerryCan',siphon={name='partial'}})
+        refuel(editor,context,{siphon={name='full-can-origin-refused',refuseFullCan=true}})
     end
 end
-refuel(true,true,false,nil,nil,nil,{name='native-cleanup',disableRestoration=true})
+refuel(true,true,{siphon={name='native-cleanup',disableRestoration=true}})
 -- All menus hand their ordered private list to unchanged native nextItem /
 -- runAgain. Include an originally held later can and a partial second payment.
 for _,editor in ipairs({true,false})do
     for _,take in ipairs({false,true})do
         local siphon=take and {name='all'}or nil
-        refuel(editor,true,false,nil,nil,nil,siphon,{})
-        refuel(editor,true,true,nil,nil,nil,siphon,{secondHeld=true})
+        refuel(editor,true,{siphon=siphon,batch={}})
+        refuel(editor,true,{partial=true,siphon=siphon,batch={secondHeld=true}})
     end
 end
 -- Lose a selected later item after dispatch; the native recursive chain skips
 -- it and returns only paid cans, including one from another carried bag.
-refuel(true,true,false,nil,nil,nil,nil,{skipUnavailable=true})
+refuel(true,true,{batch={skipUnavailable=true}})
 -- Host packets replace current/selected item values but leave cached fluid
 -- references and userdata map keys intact before the native continuation.
-refuel(true,true,false,nil,nil,nil,nil,{hostRebind=true})
-refuel(true,true,true,nil,nil,nil,{name='host-all'},{hostRebind=true})
+refuel(true,true,{batch={hostRebind=true}})
+refuel(true,true,{partial=true,siphon={name='host-all'},batch={hostRebind=true}})
 string.contains=originalContains
 if TestCoverage then TestCoverage('source-contract','passed')end
 print('PASS vehicle fuel add/take chains, paid outcomes, exact returns and independent grips')

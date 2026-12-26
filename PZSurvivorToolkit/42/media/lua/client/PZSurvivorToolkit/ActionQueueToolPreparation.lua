@@ -362,7 +362,11 @@ function Preparation.deferEquipment(episode,inventory,action,saved,native,comman
         if not native(action,episode) or actor:getInventory()~=inventory
             or not matches(action.item,saved) or not unchanged(action)then return end
         local item=inRoot(inventory,saved)
-        return item and satisfied(item)
+        if not item or not satisfied(item) then return end
+        -- A producer can retain a grip that was already present at this
+        -- slot. This does not earn an equip or a return for the operation.
+        if episode.existingGrips then episode.existingGrips[primary]=saved end
+        return true
     end)
 end
 
