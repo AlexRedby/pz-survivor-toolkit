@@ -2357,6 +2357,19 @@ for _, inherited in ipairs({false, true}) do
     assert(s.settlement.observeCleanupEffect(action, specification))
 end
 
+-- Copying an inherited Wear's shape does not authorize an arbitrary
+-- observer to veto native allocation, even with its real cleanup parent.
+do
+    local s, parent, _, spec = cleanupEffectFixture(false, 'parent')
+    local wear = s.action()
+    wear.Type, wear.item = 'ISWearClothing', s.item(207, s.root)
+    assert(s.settlement.inheritCleanup(wear, parent))
+    spec.sourceGuard, spec.admit = spec.guard, function() error('unreviewed Wear veto') end
+    assert(not s.settlement.observeCleanupEffect(wear, spec, parent))
+    assert(s.settlement.observeCleanupEffect(wear, spec))
+    assert(not s.settlement.beginCleanupEffect(wear))
+end
+
 -- Inspectors may run callbacks. An approved child cannot take the parent's
 -- earned cleanup to a different operation or outlive the expanding command.
 for _, change in ipairs({'token', 'head'}) do

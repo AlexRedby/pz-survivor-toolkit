@@ -44,18 +44,43 @@ end
 -- Preserve a later native request for the temporary item or for clothing
 -- in any slot occupied before or after it was worn.
 local function laterWearChoice(episode, member, native)
-    local found = false
     for _, action in ipairs(episode.queue.queue) do
-        if action ~= member.action and action.toolkitQueueOperation ~= episode.token and native(action, episode)
-            and (action.Type == 'ISWearClothing' or action.Type == 'ISUnequipAction') then
+        if (action.Type == 'ISWearClothing' or action.Type == 'ISUnequipAction')
+            and action ~= member.action and action.toolkitQueueOperation ~= episode.token and native(action, episode) then
             local item = action.item
             if item and (same(item, member.item) or item:IsClothing()
                 and (member.before[item:getBodyLocation()] or member.after[item:getBodyLocation()])) then
-                found = true
+                return true
             end
         end
     end
-    return found
+    return false
+end
+
+-- A queued Wear can displace an item in another slot. A direct request
+-- for the saved item takes priority regardless of the destination.
+local itemChoices = {
+    ISEquipWeaponAction=true, ISUnequipAction=true, ISWearClothing=true,
+    ISInventoryTransferAction=true, ISDropWorldItemAction=true, ISAttachItemHotbar=true,
+}
+
+local function slotConflict(episode, slot, saved)
+    local group = episode.actor:getBodyLocationGroup()
+    for _, pending in ipairs(episode.queue.queue) do
+        if pending.toolkitQueueOperation ~= episode.token then
+            local item = pending.item
+            if item and instanceof(item, 'InventoryItem') then
+                if itemChoices[pending.Type] and same(item, saved) then return true end
+                if pending.Type == 'ISWearClothing' then
+                    local location = item:canBeEquipped()
+                    if (not location or location == '') and item:IsClothing() then location = item:getBodyLocation() end
+                    if not location or location == '' or location == slot or not group:getLocation(location)
+                        or group:isExclusive(slot, location) ~= false then return true end
+                end
+            end
+        end
+    end
+    return false
 end
 
 local function restoreDisplaced(episode, member, parent, slot, saved, cleanup)
@@ -66,8 +91,11 @@ local function restoreDisplaced(episode, member, parent, slot, saved, cleanup)
     local function canWear(value)
         return value == wear and cleanup.live(episode) and cleanup.native(value, episode)
             and value.item == inRoot(episode.root, saved) and not actor:getWornItem(slot)
+            and Toolkit.ActionQueueClothing.clothingWornState(value, slot)
+            and not slotConflict(episode, slot, saved)
             and not laterWearChoice(episode, member, cleanup.native)
     end
+    if not canWear(wear) then return end
     cleanup.ownedChild(episode, parent, wear, canWear, function() return outfit(actor) end,
         function() return same(actor:getWornItem(slot), saved) end)
 end
@@ -96,33 +124,6 @@ function Wear.removeTemporary(episode, member, parent, item, cleanup)
     end)
 end
 
--- An item removed for grooming or held briefly as a tool has one original
--- slot. Even an empty slot can conflict with a queued wear in another slot.
-local itemChoices = {
-    ISEquipWeaponAction=true, ISUnequipAction=true, ISWearClothing=true,
-    ISInventoryTransferAction=true, ISDropWorldItemAction=true, ISAttachItemHotbar=true,
-}
-
-local function slotConflict(episode, member)
-    local slot = member.wornSlot
-    local group = episode.actor:getBodyLocationGroup()
-    for _, pending in ipairs(episode.queue.queue) do
-        if pending.toolkitQueueOperation ~= episode.token then
-            local item = pending.item
-            if item and instanceof(item, 'InventoryItem') then
-                if itemChoices[pending.Type] and same(item, member.item) then return true end
-                if pending.Type == 'ISWearClothing' then
-                    local location = item:canBeEquipped()
-                    if (not location or location == '') and item:IsClothing() then location = item:getBodyLocation() end
-                    if not location or location == '' or location == slot or not group:getLocation(location)
-                        or group:isExclusive(slot, location) ~= false then return true end
-                end
-            end
-        end
-    end
-    return false
-end
-
 -- Wait for the actual removal or hand release. Recheck the item, original
 -- slot and pending actions both when scheduling and when admitting the wear.
 function Wear.restoreSlot(episode, member, parent, prerequisite, cleanup)
@@ -134,7 +135,7 @@ function Wear.restoreSlot(episode, member, parent, prerequisite, cleanup)
         local wear = ISWearClothing:new(actor, item)
         local function available()
             if not cleanup.live(episode) or not settlement.earned(prerequisite)
-                or inRoot(episode.root, member.item) ~= item or slotConflict(episode, member) then return false end
+                or inRoot(episode.root, member.item) ~= item or slotConflict(episode, slot, member.item) then return false end
             if episode.clientTool and episode.clientTool.wornRemoval then
                 local clothing = Toolkit.ActionQueueClothing
                 local safe = clothing.ordinaryClothing(wear, true) == slot and clothing.clothingWornState(wear, slot)

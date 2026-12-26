@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.233
+
+- After you take off a welding mask, restoring your previous helmet now respects caps and other incompatible headwear you chose. Toolkit rechecks the slot just before putting clothing back on.
+
 ### 0.2.232
 
 - Generator Add All and pump Fill All skip a can if its original bag has been replaced. Cancelling the batch while a can is being selected no longer starts another fuel action.

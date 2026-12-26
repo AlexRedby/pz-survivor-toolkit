@@ -202,7 +202,7 @@ local function prepare(actor,target,callback,mode)
         {owner=Toolkit,keys={'Settings','ActionQueueWorldScrap','ActionQueueWorld','ActionQueuePolicy','ActionQueueSettlement',
             'ActionQueueOperations','ActionQueueRestoration','ActionQueueTidyIntent','ActionQueueClothing','ActionQueueLifecycle','ActionQueueAcknowledgements'}},
         {owner=Toolkit.ActionQueueClothing,keys=mode=='grooming'
-            and {'matchesWearBinding','ordinaryClothing','clothingWornState'} or {'matchesWearBinding'}},
+            and {'matchesWearBinding','ordinaryClothing','clothingWornState'} or {'matchesWearBinding','clothingWornState'}},
         {owner=Toolkit.ActionQueueLifecycle,keys={'prepareStop'}},
         {owner=Toolkit.ActionQueueAcknowledgements,keys={'capture','state','observe'}},
         {owner=Scrap,keys={'dispatch','cursor','observeNative','ownsPreparation','stopped'}},
@@ -517,7 +517,9 @@ local function ownedChild(episode,parent,action,guard,capture,observed,delay)
         return value==action and live(episode) and native(value,episode) and same(value.item,saved)
             and value.primary==primary and value.twoHands==twoHands and value.fromHotbar==fromHotbar
     end
-    local effect=settlement.observeCleanupEffect(action,{guard=bound,sourceGuard=bound,admit=guard,capture=capture,observed=observed})
+    local wearParent=action.Type=='ISWearClothing' and parent or nil
+    local effect=settlement.observeCleanupEffect(action,{guard=bound,sourceGuard=bound,admit=guard,
+        capture=capture,observed=observed},wearParent)
     if effect and not delay then ISTimedActionQueue.add(action) end
     return effect
 end

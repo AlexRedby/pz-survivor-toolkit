@@ -86,9 +86,25 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
     local hammer=f.tool(993,metal and 'Base.BlowTorch'or'Base.Hammer')
     local saw,wornSlots
     if metal then
-        local slot=e.ItemBodyLocation.FULL_HAT
+        local locations=e.ItemBodyLocation
+        local slot=locations.FULL_HAT
         wornSlots=modelClothing(f)
-        saw=f.clothing(994,'Base.WeldingMask',slot,f.source)
+        local maskSlot=locations.MASK_FULL
+        -- Model the three exclusive relationships declared in BodyLocations.lua.
+        local headwear={[slot]=true,[maskSlot]=true,[locations.HAT]=true}
+        local function exclusive(left,right)
+            return left~=right and headwear[left]==true and headwear[right]==true
+        end
+        local group={getLocation=function(_,location)return headwear[location] or location==locations.SHIRT end,
+            isMultiItem=function()return false end,isExclusive=function(_,left,right)return exclusive(left,right) end}
+        p.getBodyLocationGroup=function()return group end
+        p.setWornItem=function(_,location,item)
+            for occupied in pairs(wornSlots)do
+                if exclusive(location,occupied) then wornSlots[occupied]=nil end
+            end
+            wornSlots[location]=item
+        end
+        saw=f.clothing(994,'Base.WeldingMask',maskSlot,f.source)
         f.helmet=f.clothing(997,'Base.Hat_CrashHelmetFULL',slot)
         wornSlots[slot]=f.helmet
         p.getHumanVisual=function()return {getHairModel=function()return 'Short'end}end
@@ -252,7 +268,7 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
         assert(validation(observedWear)==false,'CleanUI Wear suppressed native broken-item rejection');saw.isBroken=broken
         saw.container=nil
         assert(validation(observedWear)==false,'missing root CleanUI Wear item accepted')
-        local replica=f.clothing(saw:getID(),saw:getFullType(),e.ItemBodyLocation.FULL_HAT)
+        local replica=f.clothing(saw:getID(),saw:getFullType(),saw:getBodyLocation())
         assert(validation(observedWear)==(client==true),'CleanUI stale-item branch changed its native mode semantics')
         local scoped=t.ActionQueuePolicy.inspect(observedWear)
         assert(not t.ActionQueueClothing.ordinaryClothing(observedWear,true)
@@ -262,8 +278,9 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
         -- explicitly, even when ID, type, and body slot are indistinguishable.
         local recursive,rootItem=f.inventory.getItemById,f.inventory.getItemWithID
         local bodyGroup,visual=p.getBodyLocationGroup,p.getHumanVisual
-        local slot=e.ItemBodyLocation.FULL_HAT
-        local worn=wornSlots[slot];wornSlots[slot]=nil
+        local slot=saw:getBodyLocation()
+        local head=e.ItemBodyLocation.FULL_HAT
+        local worn=wornSlots[head];wornSlots[head]=nil
         p.getBodyLocationGroup=function()
             return {getLocation=function(_,key)if key==slot then return {}end end,
                 isMultiItem=function()return false end,isExclusive=function()return false end}
@@ -284,7 +301,7 @@ local function prep(editor,empty,client,metal,repairRoll,bush)
         f.inventory.getItemWithID=rootItem
         assert(t.ActionQueueClothing.ordinaryClothingWear(observedWear)==slot,'live item could not regain its proof')
         p.getBodyLocationGroup,p.getHumanVisual=bodyGroup,visual
-        wornSlots[slot]=worn;replica.container=nil;saw.container=location
+        wornSlots[head]=worn;replica.container=nil;saw.container=location
         observedWear.item=f.garment(995,location)
         assert(not t.ActionQueueDefinitions.inspect(observedWear),'different garment retained the original Wear receipt')
         observedWear.item=item
@@ -992,14 +1009,16 @@ for _,editor in ipairs({true,false})do
         and math.abs(torch:getActualWeight()-(torchWeight-(torchWeight-torchEmptyWeight)*torchUseDelta))<0.00001,'native torch fuel or weight changed')
     assert(f.player:getWornItems():contains(f.helmet) and not f.player:getWornItems():contains(mask),'original displaced headwear was not restored')
 end
--- A manual same-slot Wear queued after mask removal must suppress the older
--- helmet restore before the selected Wear can hide it by replacing the helmet.
-for _,editor in ipairs({true,false})do
+-- A manual same-slot or exclusive Wear queued after mask removal supersedes
+-- the helmet restore. Check before the manual Wear can replace that helmet.
+local function checkWeldingWear(editor, typeName, location, when)
     local f,primary,secondary,torch,mask,body,cleanup=prep(editor,false,false,true)
     local p,q=f.player,f.queue
-    local slot=f.env.ItemBodyLocation.FULL_HAT
+    local locations=f.env.ItemBodyLocation
+    local slot=locations.FULL_HAT
     drive(f,body)
-    assert(p:getWornItem(slot)==mask,'mask was not worn for the scrap action')
+    assert(p:getWornItem(locations.MASK_FULL)==mask and p:getWornItem(slot)==nil,
+        'welding mask did not displace the full helmet')
     f.start(body);f.dispatch(body,'perform')
     drive(f,cleanup)
     assert(q.current==cleanup,'welding cleanup was lost after scrap')
@@ -1009,18 +1028,56 @@ for _,editor in ipairs({true,false})do
     local release=q.current
     assert(release and release.Type=='ISUnequipAction' and release.item==mask,'native mask removal was not next')
     f.start(release);f.dispatch(release,'perform')
-    assert(p:getWornItem(slot)==nil and mask.container==f.inventory,'mask removal did not leave the head slot empty before its return')
+    assert(p:getWornItem(locations.MASK_FULL)==nil and mask.container==f.inventory,
+        'native mask removal did not free the borrowed mask for return')
 
-    local selected=f.clothing(999,'Base.Hat_CrashHelmetFULL_Black',slot)
-    f.env.ISInventoryPaneContextMenu.wearItem(selected,0)
-    local explicit=q.queue[#q.queue]
-    assert(explicit.Type=='ISWearClothing' and explicit.item==selected,'native menu did not queue the selected helmet')
-    drive(f,explicit)
-    assert(q.current==explicit and p:getWornItem(slot)==nil,'automatic cleanup re-wore the displaced helmet before the manual choice')
-    assert(p.primary==primary and p.secondary==secondary and torch.container==f.source and mask.container==f.source,
-        'the manual helmet choice blocked independent equipment restoration or borrowed returns')
+    local selectedSlot=locations[location]
+    local selected=f.clothing(999,typeName,selectedSlot)
+    local expectedHelmet=selectedSlot==locations.SHIRT and f.helmet or nil
+    local skipped,book
+    if when=='worn' then
+        p:setWornItem(selectedSlot,selected)
+    elseif when=='before-start' then
+        -- The restore is queued but has not entered the native action yet.
+        book=f.book(1000,f.inventory)
+        f.env.ISInventoryPaneContextMenu.readItem(book,0)
+        local start=f.start
+        f.start=function(action)
+            start(action)
+            local nextRow=q.queue[2]
+            if nextRow and nextRow.Type=='ISWearClothing' and nextRow.item==f.helmet then
+                f.start,skipped=start,nextRow
+                p:setWornItem(selectedSlot,selected)
+            end
+        end
+    else
+        f.env.ISInventoryPaneContextMenu.wearItem(selected,0)
+        local explicit=q.queue[#q.queue]
+        assert(explicit.Type=='ISWearClothing' and explicit.item==selected,'native menu did not queue the selected clothing')
+        drive(f,explicit)
+        assert(q.current==explicit and p:getWornItem(slot)==expectedHelmet,
+            'wrong helmet restoration before wearing '..typeName)
+    end
     drive(f)
-    assert(p:getWornItem(slot)==selected,'the selected helmet was not worn by the native action')
+    assert(p.primary==primary and p.secondary==secondary and torch.container==f.source and mask.container==f.source,
+        'the clothing choice blocked independent hand restoration or borrowed returns')
+    if book then
+        assert(skipped and not skipped.action and p.readItem==book and p.readCount==1,
+            'late headwear choice allocated the stale Wear or lost independent reading')
+        skipped:begin()
+        assert(not skipped.action and not q.current,'late begin revived a refused helmet restoration')
+    end
+    assert(p:getWornItem(selectedSlot)==selected,'the selected clothing did not remain worn: '..typeName)
+    if selectedSlot~=slot then
+        assert(p:getWornItem(slot)==expectedHelmet,'wrong helmet restoration after wearing '..typeName)
+    end
+end
+for _,editor in ipairs({true,false})do
+    checkWeldingWear(editor,'Base.Hat_CrashHelmetFULL_Black','FULL_HAT','queued')
+    checkWeldingWear(editor,'Base.Shirt_Denim','SHIRT','queued')
+    for _,when in ipairs({'queued','worn','before-start'}) do
+        checkWeldingWear(editor,'Base.Hat_BaseballCap','HAT',when)
+    end
 end
 -- Host's exact Started receipt is captured while current. Its terminal may
 -- follow native Done; complete is not dispatched on the client in this model.

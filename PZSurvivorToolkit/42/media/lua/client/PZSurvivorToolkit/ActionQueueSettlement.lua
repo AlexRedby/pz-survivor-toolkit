@@ -2163,17 +2163,28 @@ function Settlement.observePickup(action, source, destination, guard, canReturn,
     })
 end
 
+-- Only privately enrolled effects may veto native allocation. Dependency
+-- enrollment also owns loan failure accounting, which a standalone Wear lacks.
+function Cleanup.enableAdmission(step)
+    local action = step.action
+    if rawget(action, cleanupAdmissionMarker) then return end
+    local capsule = {}
+    capsule[cleanupAdmissionMarker] = function(challenge)
+        if challenge == cleanupAdmissionMarker then return step end
+    end
+    action[cleanupAdmissionMarker] = capsule
+    Cleanup.admissionIssued = true
+end
+
 -- Required cleanup uses the same native observation/ACK gate as preparation,
 -- but must retain its existing private cleanup role and earned prerequisites.
 -- Calling observePreparation here would retag a pending cleanup as preparation.
 -- Bind children after their actual cleanup expansion: cancellation moves
 -- retained work to a fresh operation and must not revive an old effect handle.
--- This observation grants no admission/stop/successor permission and creates
--- neither cleanup ownership nor automatic-restoration debt. Optional sourceGuard
--- authenticates native callbacks independently of physical preconditions; only
--- later dependency enrollment and post-allocation binding opt into isolation.
--- A supported stop must release local state and reach the known Base.stop.
-function Settlement.observeCleanupEffect(action, specification)
+-- Observation alone grants no admission or stop authority. An expanding
+-- tool cleanup can explicitly enroll its inherited Wear for a last slot
+-- check. Only return dependencies can opt into native failure isolation.
+function Settlement.observeCleanupEffect(action, specification, wearParent)
     if type(action) ~= "table" or type(specification) ~= "table" or getmetatable(specification) ~= nil
         or type(specification.guard) ~= "function" or type(specification.capture) ~= "function"
         or type(specification.observed) ~= "function"
@@ -2188,12 +2199,26 @@ function Settlement.observeCleanupEffect(action, specification)
             and not step.preparation and not step.borrowing and not step.returning
             and action.action == nil and not action.started and action.Type ~= "ISInventoryTransferAction"
     end
+    local owner
+    if wearParent then
+        if type(wearParent) ~= "table" or not step or not step.required or step.kind ~= "ISWearClothing"
+            or not pendingCleanup() or not sourceGuard or not admit then return end
+        owner = Cleanup.parent(action, wearParent)
+        if not owner or step.operation ~= owner.operation or step.prerequisites ~= owner.prerequisites
+            or not executionProof.closure(sourceGuard, "ActionQueueWorldScrap.lua", "transient")
+            or not executionProof.closure(admit, "ActionQueueToolWear.lua", "transient") then return end
+    end
     if not step or not pendingCleanup() or not requiredCleanup(action, false)
         or not Settlement.preparationAvailable() or not pendingCleanup()
         or not requiredCleanup(action, false) or not pendingCleanup() or getmetatable(specification) ~= nil
         or specification.guard ~= guard or specification.capture ~= capture or specification.observed ~= observed
         or specification.sourceGuard ~= sourceGuard or specification.admit ~= admit then return end
+    if owner and not Cleanup.attached(owner, action) then return end
     step.preparation = {guard = guard, capture = capture, observed = observed, sourceGuard = sourceGuard, admit = admit, requireEffect = true}
+    if owner then
+        step.preparation.wearAdmission = true
+        Cleanup.enableAdmission(step)
+    end
     return step.handle
 end
 
@@ -4132,13 +4157,7 @@ function returnBatch.publishBorrowedReturnSuccess(staged)
         prerequisite.returnSuccessPlans[#prerequisite.returnSuccessPlans + 1] = plan
         if prerequisite.preparation.sourceGuard then
             prerequisite.action[cleanupWatchMarker] = true
-            if prerequisite.preparation.admit and not rawget(prerequisite.action, cleanupAdmissionMarker) then
-                local capsule = {}
-                capsule[cleanupAdmissionMarker] = function(challenge)
-                    if challenge == cleanupAdmissionMarker then return prerequisite end
-                end
-                prerequisite.action[cleanupAdmissionMarker] = capsule
-            end
+            if prerequisite.preparation.admit then Cleanup.enableAdmission(prerequisite) end
             cleanupFailureIssued = true
         end
     end
@@ -4461,10 +4480,9 @@ function Settlement.beginCleanupContinuation(action)
     end
     return true, continuationSource(entry) and entry.queue.current == action and entry.list[1] == action
 end
--- Only dependency enrollment issues this private pre-allocation veto. A stale
--- capsule must still suppress begin; it cannot fall through as ordinary work.
+-- A stale capsule must suppress begin even after its cleanup has retired.
 function Settlement.beginCleanupEffect(action)
-    if not cleanupFailureIssued then return false end
+    if not Cleanup.admissionIssued then return false end
     local capsule = type(action) == "table" and retainedBindingSource.raw(action, cleanupAdmissionMarker)
     if capsule == nil then return false end
     if type(capsule) ~= "table" or getmetatable(capsule) ~= nil then return true, false end
@@ -4477,7 +4495,7 @@ function Settlement.beginCleanupEffect(action)
     local list, generation = queue.queue, queue.toolkitOperationGeneration or 0
     local function current()
         return rawget(action, cleanupAdmissionMarker) == capsule and record.actions[action] == step
-            and step.preparation == watch and step.phase == "cleanup" and step.returnSuccessPlans
+            and step.preparation == watch and step.phase == "cleanup" and (step.returnSuccessPlans or watch.wearAdmission)
             and watch.sourceGuard and watch.admit and not step.started and not watch.started
             and not action.started and not action.action and action.character == actor
             and action.toolkitQueueOperation == record.token and not record.token.toolkitCancelled and action.Type == step.kind
@@ -4498,6 +4516,7 @@ function Settlement.beginCleanupEffect(action)
                 or watch.sourceGuard(action) ~= true or not current() or not unchanged() then return false end
             if admitted and result == true then return true end
         end
+        if not step.returnSuccessPlans then return false end
         -- This unissued action has no native success or terminal receipt. Keep
         -- the exact unpaid loan visible before retiring its continuation.
         for _, plan in ipairs(step.returnSuccessPlans) do
@@ -4514,6 +4533,8 @@ function Settlement.beginCleanupEffect(action)
         watch.declined, watch.failed = nil, nil
         return true, true
     end
+    -- Retire only this never-issued Wear. No return continuation depends on it.
+    if not step.returnSuccessPlans then return true, false, true end
     for _, plan in ipairs(step.returnSuccessPlans) do if not plan.failure then return true, false end end
     if Settlement.advanceCleanupReturns(queue, action) ~= true or not current() then return true, false end
     return true, false, true
