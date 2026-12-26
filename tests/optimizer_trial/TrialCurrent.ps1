@@ -111,12 +111,19 @@ function New-CurrentTrialPlan([string]$Game, [string]$Cache, [string]$TrialMode,
     $plan.VmArgs = $vm; $plan.Arguments = $arguments
     $plan.CommandLine = (($arguments | ForEach-Object { ConvertTo-WindowsArgument $_ }) -join ' ')
     $plan.OptimizerProfile = if ($useAgent) { $Manifest.runtime } else { $null }
-    $plan | Add-Member -NotePropertyName CurrentRuntime -NotePropertyValue ([pscustomobject]@{
+    # Keep conditional statements outside hash literals for Windows PowerShell 5.1.
+    $runtime = [pscustomobject]@{
         GameVersion = $Manifest.game_version; ProbeSha256 = $probe.Sha256; Enabled = $useAgent
-        Kind = if ($CompareRevisions) { 'RepositoryRevisions' } else { $Manifest.runtime.kind }
-        UpstreamRevision = if (-not $CompareRevisions) { $Manifest.upstream_revision }
-        AgentSha256 = if (-not $CompareRevisions) { $Manifest.selected_files.PSObject.Properties[$Manifest.runtime.path].Value }
-    })
+        Kind = 'RepositoryRevisions'
+        UpstreamRevision = $null
+        AgentSha256 = $null
+    }
+    if (-not $CompareRevisions) {
+        $runtime.Kind = $Manifest.runtime.kind
+        $runtime.UpstreamRevision = $Manifest.upstream_revision
+        $runtime.AgentSha256 = $Manifest.selected_files.PSObject.Properties[$Manifest.runtime.path].Value
+    }
+    $plan | Add-Member -NotePropertyName CurrentRuntime -NotePropertyValue $runtime
     return $plan
 }
 

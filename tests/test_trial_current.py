@@ -134,6 +134,10 @@ $b=New-CurrentTrialPlan {ps(self.base / 'Game')} (Get-CurrentTrialCache $root Co
         for plan in (a, b):
             self.assertFalse(any('optimizerTrial.fridge' in arg for arg in plan['VmArgs']))
             self.assertNotIn('FridgeArm', plan['CurrentRuntime'])
+            runtime = plan['CurrentRuntime']
+            self.assertEqual(self.manifest['runtime']['kind'], runtime['Kind'])
+            self.assertEqual(self.manifest['upstream_revision'], runtime['UpstreamRevision'])
+            self.assertEqual(self.manifest['selected_files'][self.manifest['runtime']['path']], runtime['AgentSha256'])
         self.assertNotEqual(a['Cache'], b['Cache'])
         self.assertEqual(Path(a['Cache']).parent.name, 'SinglePlayer')
         self.assertEqual(Path(b['Cache']).parent.name, 'Multiplayer')
@@ -183,6 +187,8 @@ function Check([string]$log) {
         self.assertTrue(result['Mixed']['Failed'])
         self.assertFalse(result['Mixed']['Ready'])
         self.assertEqual('RepositoryRevisions', plan['CurrentRuntime']['Kind'])
+        self.assertIsNone(plan['CurrentRuntime']['UpstreamRevision'])
+        self.assertIsNone(plan['CurrentRuntime']['AgentSha256'])
         self.assertFalse(plan['CurrentRuntime']['Enabled'])
         self.assertIsNone(plan['OptimizerArguments'])
         self.assertIsNone(plan['OptimizerProfile'])

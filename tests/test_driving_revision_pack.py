@@ -89,6 +89,34 @@ p.write_text('id=PZToolkitJavaPatches\\nmodversion=0.1.1\\n')
                     self.assertEqual(mod_fingerprint(output / folder / 'mods' / mod), digest)
             self.assertEqual(pair['Control']['packaged']['PZDrivingBench'], pair['Optimized']['packaged']['PZDrivingBench'])
 
+    def test_windows_powershell_hashtable_syntax_in_all_shipped_scripts(self):
+        shell = shutil.which('powershell.exe') or shutil.which('pwsh')
+        if not shell:
+            self.skipTest('PowerShell required')
+        output, _ = self.build(self.base)
+        check = self.root / 'syntax.ps1'
+        check.write_text(r"""param([string]$Root)
+$ErrorActionPreference = 'Stop'
+foreach ($file in Get-ChildItem -LiteralPath $Root -File -Recurse -Filter '*.ps1') {
+    $tokens = $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+    if ($errors.Count) { throw "$($file.Name) $($errors[0].Message)" }
+    # PowerShell 7 accepts an unwrapped if without else before another key.
+    # Windows PowerShell 5.1 can consume the newline and lose the separator.
+    foreach ($hash in $ast.FindAll({param($n) $n -is [Management.Automation.Language.HashtableAst]}, $true)) {
+        foreach ($entry in $hash.KeyValuePairs) {
+            if ($entry.Item2 -is [Management.Automation.Language.IfStatementAst] -and
+                $null -eq $entry.Item2.ElseClause) {
+                throw "$($file.Name) line $($entry.Item1.Extent.StartLineNumber) - compute $($entry.Item1.Extent.Text) outside the hash for Windows PowerShell"
+            }
+        }
+    }
+}
+""")
+        result = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                                 '-File', str(check), str(output)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_requires_distinct_rebased_arms(self):
         with self.assertRaisesRegex(ValueError, 'distinct revisions'):
             self.build(self.candidate)
