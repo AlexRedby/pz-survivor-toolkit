@@ -1,4 +1,12 @@
 local M=dofile(arg[1])
+local approach, measured = M.distances({})
+assert(approach == 120 and approach + measured == 340)
+approach, measured = M.distances({measured_tiles=250})
+assert(approach == 120 and measured == 250)
+approach, measured = M.distances({approach_tiles=40})
+assert(approach == 40 and measured == 300)
+approach, measured = M.distances({approach_tiles=90,measured_tiles=210})
+assert(approach == 90 and measured == 210)
 local calls, road, answers, forced={},{},{}
 local poseOK=true
 function drivingPerfVerifyApproachVehicle(vehicle,distance,width,length,clearance)
