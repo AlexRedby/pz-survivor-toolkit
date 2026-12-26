@@ -3,7 +3,6 @@
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
-local reference, matches = Preparation.reference, Preparation.matches
 local Batch = {}
 
 function Batch.capture(source, actor, object, items, binding, player)
@@ -15,11 +14,9 @@ function Batch.capture(source, actor, object, items, binding, player)
     local root, square = actor:getInventory(), object:getSquare()
     local selected, ids = {}, {}
     for _, can in ipairs(items) do
-        local container = can:getContainer()
-        local saved = reference(can)
-        if not container or not policy.isCarriedContainer(container, actor) or ids[saved.id] then return end
+        local saved = Preparation.fromSource(can)
+        if not saved.source or not policy.isCarriedContainer(saved.source, actor) or ids[saved.id] then return end
         ids[saved.id] = true
-        saved.source = container
         selected[#selected + 1] = saved
     end
     return {actor=actor, player=player, object=object, square=square, root=root, binding=binding,
@@ -31,10 +28,8 @@ local function nextTarget(batch)
     while batch.index < #batch.selected do
         batch.index = batch.index + 1
         local saved = batch.selected[batch.index]
-        local can = saved.source:getItemById(saved.id)
-        if matches(can, saved) and can:getContainer() == saved.source
-            and batch.policy.isCarriedContainer(saved.source, actor) and batch.eligible(actor, object, can) then
-            -- Pass the live Host replica to the native menu, retaining the selected identity and source.
+        local can = Preparation.carriedItem(actor, batch.root, saved, batch.policy)
+        if can and batch.eligible(actor, object, can) then
             return {actor=actor, object=object, square=batch.square, root=batch.root, item=can,
                 id=saved.id, kind=saved.kind, source=saved.source, fluid=can:getFluidContainer()}
         end
@@ -50,16 +45,29 @@ function Batch.run(batch, enabled, runCan, settled)
     local function stage(previous)
         local action
         action = ops.command(actor, function()
-            if queue.current ~= action or queue.queue[1] ~= action or not ops.isCommand(action)
-                or action.toolkitQueueOperation.toolkitCancelled or actor:isDead() or actor:isAsleep()
+            local token, list, generation = action.toolkitQueueOperation, queue.queue, queue.toolkitOperationGeneration
+            local function current()
+                return token and not token.toolkitCancelled and action.toolkitQueueOperation == token
+                    and ISTimedActionQueue.queues[actor] == queue and queue.character == actor
+                    and queue.queue == list and queue.toolkitOperationGeneration == generation
+                    and queue.current == action and list[1] == action and ops.isCommand(action)
+            end
+            if not current() or actor:isDead() or actor:isAsleep()
                 or getSpecificPlayer(batch.player) ~= actor or actor:getInventory() ~= batch.root or not enabled(actor)
                 or batch.binding.current ~= batch.current or not batch.current()
                 or object:getObjectIndex() < 0 or object:getSquare() ~= batch.square
                 or previous and not settled(previous) then return end
             local target = nextTarget(batch)
-            if not target then return end
-            local episode = runCan(target, owner)
-            if episode and batch.index < #batch.selected then stage(episode) end
+            if not target or not current() then return end
+            -- Menu checks may reenter the queue. Recheck the exact can and
+            -- command after the producer is bound, before it queues any work.
+            local function ready()
+                return actor:getInventory() == batch.root and object:getObjectIndex() >= 0
+                    and object:getSquare() == batch.square and batch.binding.current == batch.current
+                    and Preparation.atCarriedSource(actor, batch.root, target, batch.policy) and current()
+            end
+            local episode = runCan(target, owner, ready)
+            if episode and batch.index < #batch.selected and current() then stage(episode) end
         end, {}, {fields={toolkitWorldTarget=object, toolkitWorldOperation='device',
             toolkitActionLabel=getText(batch.binding.body == 'ISTakeFuel' and 'ContextMenu_FillAll' or 'ContextMenu_AddAll')}})
         ISTimedActionQueue.add(action)

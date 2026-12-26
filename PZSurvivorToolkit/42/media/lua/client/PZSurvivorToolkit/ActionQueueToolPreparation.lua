@@ -54,26 +54,39 @@ local function sameSelection(item,saved)
 end
 Preparation.sameSelection=sameSelection
 
--- A waiting menu will pass the original objects to its callback. A stale
--- Host handle can still point at its old container after replacement.
-function Preparation.atCarriedSource(actor,root,saved,policy)
-    local item,source=saved.item,saved.source
-    if not source or not sameSelection(item,saved) or item:getWorldItem()
-        or item:getContainer()~=source or source:getItemWithID(saved.id)~=item then return false end
-    if source==root then return true end
-    if not policy.isCarriedContainer(source,actor) then return false end
+-- Only a Host client can receive a new object for the same inventory item.
+local function matches(item,saved)
+    return item and sameSelection(item,saved) and (isClient() or item==saved.item)
+end
+Preparation.matches=matches
+
+-- Resolve a selected item through its original bag, including every parent.
+-- Stale handles can keep pointing into an inventory after replacement.
+local function carriedItem(actor,root,saved,policy)
+    local source=saved.source
+    local item=source and source:getItemWithID(saved.id)
+    if not matches(item,saved) or item:getWorldItem() or item:getContainer()~=source then return end
+    if source==root then return item end
+    if not policy.isCarriedContainer(source,actor) then return end
     -- A bag with an item filter can still contain the selected tool.
     -- getItemWithID limits each lookup to direct members of that parent.
     local seen={}
     while source~=root do
-        if seen[source] then return false end
+        if seen[source] then return end
         seen[source]=true
         local bag=source:getContainingItem()
-        if not instanceof(bag,'InventoryContainer') or bag:getInventory()~=source then return false end
+        if not instanceof(bag,'InventoryContainer') or bag:getInventory()~=source then return end
         source=bag:getContainer()
-        if not source or source:getItemWithID(bag:getID())~=bag then return false end
+        if not source or source:getItemWithID(bag:getID())~=bag then return end
     end
-    return true
+    return item
+end
+Preparation.carriedItem=carriedItem
+
+-- Unlike fuel batches, waiting repair and upgrade menus still pass their
+-- original objects to the callback, even on Host.
+function Preparation.atCarriedSource(actor,root,saved,policy)
+    return saved.item~=nil and carriedItem(actor,root,saved,policy)==saved.item
 end
 
 -- A possible dependency can withhold a return, never authorize an equip.
@@ -130,12 +143,6 @@ function Preparation.returnUnclaimed(episode,uses,saved)
         and ISTimedActionQueue.queues[episode.actor]==queue and queue.character==episode.actor
         and queue.current==episode.cleanup and queue.queue[1]==episode.cleanup
 end
-
--- Only a Host client can receive a new object for the same inventory item.
-local function matches(item,saved)
-    return item and sameSelection(item,saved) and (isClient() or item==saved.item)
-end
-Preparation.matches=matches
 
 -- A bag inside a reachable crate has its own inventory. Only the exact
 -- direct source qualifies for these tool returns.

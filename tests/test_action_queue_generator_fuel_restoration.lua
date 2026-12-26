@@ -351,6 +351,53 @@ local function replaceSecondCan(replaced,kind)
     replacement.syncItemFields=selected.syncItemFields
     return replacement,selectedFluid,replacementFluid
 end
+-- The first paid step has finished. The second menu must still own its
+-- command and resolve the selected can through the real, carried bag.
+local function checkNextCan(client,pump,change)
+    local f=fixture({client=client,pump=pump,multiple=true,amount=pump and 0 or 10})
+    local tail=f.book(2508,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(tail,0)
+    drive(f,true)
+    if pump then payPumpDose(f,f.can) else step(f) end
+    for _=1,20 do
+        if not f.queue.current or f.queue.current.toolkitWorldOperation=='device'then break end
+        step(f)
+    end
+    local nextStep=f.queue.current
+    local fuel=pump and 10 or 30
+    assert(nextStep and nextStep.toolkitWorldOperation=='device' and nextStep.toolkitWorldTarget==f.object
+        and f.can.container==f.source and f.object.fuel==fuel,'expected another command after the first return')
+    local function loseBag()
+        -- A stale owner still points into the inventory after replacement.
+        f.inventory:DoRemoveItem(f.bag)
+        f.bag.getContainer=function()return f.inventory end
+        f.createCarriedBag(f.bag:getID())
+    end
+    local checked=false
+    if change=='removed' then
+        f.object.removed=true
+    elseif change=='lost-bag' then
+        loseBag()
+    else
+        local getFluid=f.otherCan.getFluidContainer
+        f.otherCan.getFluidContainer=function(...)
+            f.otherCan.getFluidContainer=getFluid
+            checked=true
+            if change=='canceled' then
+                f.env.PZSurvivorToolkit.ActionQueueOperations.invalidate(nextStep.toolkitQueueOperation)
+            else
+                loseBag()
+            end
+            return getFluid(...)
+        end
+    end
+    drive(f,true)
+    assert(change=='removed' or change=='lost-bag' or checked,'did not inspect the second can')
+    assert(not f.queue.current or f.queue.current.Type~=f.bodyType, 'started '..f.bodyType..' after '..change)
+    assert(f.otherCan.container==f.source and f.otherCan:getFluidContainer():getAmount()==3
+        and #f.effects==2 and f.object.fuel==fuel and f.player.readItem==tail and f.player.readCount==1,
+        f.bodyType..' borrowed a stale can or lost independent reading after '..change)
+end
 local function checkPump(client,editor)
     local f=fixture({pump=true,client=client,editor=editor,amount=0})
     local nativeReturn
@@ -526,26 +573,10 @@ for _,client in ipairs({false,true})do
             and #replaced.effects==(acceptsReplica and 4 or 2) and replacement.container==replaced.source,
             'Add All mishandled the replacement in the captured source: client='..tostring(client)..' type='..kind)
     end
-    -- Remove the generator after the first return, while the next menu
-    -- command is at the head. It must leave the independent reader alone.
-    local stale=fixture({client=client,multiple=true})
-    local tail=stale.book(2508,stale.inventory)
-    stale.env.ISInventoryPaneContextMenu.readItem(tail,0)
-    drive(stale,true)
-    step(stale)
-    for _=1,20 do
-        if not stale.queue.current or stale.queue.current.toolkitWorldOperation=='device'then break end
-        step(stale)
-    end
-    local nextStep=stale.queue.current
-    assert(nextStep and nextStep.toolkitWorldOperation=='device' and nextStep.toolkitWorldTarget==stale.object
-        and stale.can.container==stale.source and stale.object.fuel==30,
-        'expected the next Add All command after the first return')
-    stale.object.removed=true
-    drive(stale)
-    assert(stale.otherCan.container==stale.source and stale.otherCan:getFluidContainer():getAmount()==3
-        and #stale.effects==2 and stale.object.fuel==30 and stale.player.readItem==tail and stale.player.readCount==1,
-        'a stale Add All command borrowed another can or lost independent reading')
+    checkNextCan(client,false,'removed')
+    checkNextCan(client,true,'canceled')
+    checkNextCan(client,false,'lost-bag')
+    checkNextCan(client,true,'lost-during-selection')
     local stopped=fixture({client=client,multiple=true})
     stopped.env.PZSurvivorToolkit.Settings.forceReequip=function()return false end
     drive(stopped,true)

@@ -770,9 +770,9 @@ function Scrap.deviceFuelBatch(callback,actor,object,binding,worldobjects,items,
     local source=deviceFuelSource(binding)
     local batch=source and captureFuelBatch(source,actor,object,items,binding,player)
     if not batch then return callback(worldobjects,object,items,item,player) end
-    local function runCan(target,owner)
+    local function runCan(target,owner,ready)
         local episode=boundToolEpisode('deviceFuel',source,callback,actor,target,binding)
-        if not episode then return end
+        if not episode or not ready() then return end
         episode.deviceFuelBatch,episode.restorationOwner=true,owner
         runEpisode(episode,callback,worldobjects,object,nil,target.item,player)
         if episode.cleanup then return episode end
