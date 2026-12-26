@@ -74,9 +74,9 @@ public final class QueuePeersProbeSelfCheck {
         var wrapper=originClosure("ActionQueueTidyIntent.lua","replacement",wrapperConstants,14,env);
         // Optional actual source compilation checks every pinned constant and
         // native compiler descriptor without running either source chunk.
-        for (int i=0;i<Math.min(sources.length,4);i++) {
-            String filename=i==0 ? "ISInventoryPaneContextMenu.lua" : i==1 ? "ActionQueueTidyIntent.lua" : i==2 ? "ItemRetentionUI.lua" : "InventoryTransferProtection.lua";
-            Object[] expectedConstants=i==0 ? nativeConstants : i==1 ? wrapperConstants : i==2 ? retentionConstants : new Object[]{"player","items",null};
+        for (int i=0;i<Math.min(sources.length,3);i++) {
+            String filename=i==0 ? "ISInventoryPaneContextMenu.lua" : i==1 ? "ItemRetentionUI.lua" : "InventoryTransferProtection.lua";
+            Object[] expectedConstants=i==0 ? nativeConstants : i==1 ? retentionConstants : new Object[]{"player","items",null};
             var chunk=compileOrigin(java.nio.file.Files.readString(java.nio.file.Path.of(sources[i])),filename,env);
             var pending=new java.util.ArrayDeque<se.krka.kahlua.vm.Prototype>(); pending.add(chunk.prototype);
             se.krka.kahlua.vm.Prototype match=null;
@@ -85,15 +85,14 @@ public final class QueuePeersProbeSelfCheck {
                 if (java.util.Arrays.equals(p.constants,expectedConstants)) {
                     check(match==null,"ambiguous original source prototype"); match=p;
                 }
-                if (i==2 && "filterTransfer".equals(p.name)) {
+                if (i==1 && "filterTransfer".equals(p.name)) {
                     filter=new se.krka.kahlua.vm.LuaClosure(p,env); retained.rawset("filterTransfer",filter);
                 }
                 pending.addAll(java.util.Arrays.asList(p.prototypes));
             }
             check(match!=null,"actual source constants changed "+filename);
             if (i==0) nativeGrab=new se.krka.kahlua.vm.LuaClosure(match,env);
-            else if (i==1) wrapper=new se.krka.kahlua.vm.LuaClosure(match,env);
-            else if (i==2) retentionWrapper=new se.krka.kahlua.vm.LuaClosure(match,env);
+            else if (i==1) retentionWrapper=new se.krka.kahlua.vm.LuaClosure(match,env);
             else { selection=new se.krka.kahlua.vm.LuaClosure(match,env); protection.rawset("selectionAllowsStuck",selection); }
         }
         owner.rawset("onGrabItems",nativeGrab);
@@ -101,14 +100,14 @@ public final class QueuePeersProbeSelfCheck {
         owner.rawset("onGrabItems",wrapper); cell(wrapper,0,owner); cell(wrapper,1,"onGrabItems"); cell(wrapper,2,nativeGrab);
         cell(wrapper,3,(se.krka.kahlua.vm.JavaFunction)(frame,count)->{throw new AssertionError("origin checker invoked callback");});
         cell(wrapper,4,wrapper);
-        check(Main.grabOriginal(wrapper,owner)==nativeGrab,"exact direct wrapper rejected");
+        check(Main.grabOriginal(wrapper,owner)==null,"outdated Tidy wrapper accepted");
         cell(retentionWrapper,0,"onGrabItems"); cell(retentionWrapper,1,protection); cell(retentionWrapper,2,nativeGrab); cell(retentionWrapper,3,retained);
         owner.rawset("onGrabItems",retentionWrapper);
         check(Main.grabOriginal(retentionWrapper,owner)==nativeGrab,"Retention direct native wrapper rejected");
         cell(retentionWrapper,2,wrapper);
-        check(Main.grabOriginal(retentionWrapper,owner)==nativeGrab,"Retention -> Tidy -> native chain rejected");
+        check(Main.grabOriginal(retentionWrapper,owner)==null,"Retention accepted an outdated Tidy callback");
         owner.rawset("onGrabItems",wrapper); cell(wrapper,2,retentionWrapper); cell(retentionWrapper,2,nativeGrab);
-        check(Main.grabOriginal(wrapper,owner)==nativeGrab,"Tidy -> Retention -> native chain rejected");
+        check(Main.grabOriginal(wrapper,owner)==null,"outdated Tidy wrapper accepted around Retention");
         cell(wrapper,2,nativeGrab); owner.rawset("onGrabItems",retentionWrapper);
         protection.rawset("selectionAllowsStuck",(se.krka.kahlua.vm.JavaFunction)(frame,count)->{throw new AssertionError("changed helper invoked");});
         check(Main.grabOriginal(retentionWrapper,owner)==null,"changed dynamic selection helper accepted"); protection.rawset("selectionAllowsStuck",selection);
@@ -127,23 +126,23 @@ public final class QueuePeersProbeSelfCheck {
         var diagnostic=Main.grabOriginSnapshot();
         check(Boolean.FALSE.equals(diagnostic.rawget("supported")) && "callback-environment-mismatch".equals(diagnostic.rawget("reason"))
             && diagnostic.rawget("chain") instanceof String,"scalar descriptive chain diagnostics missing");
-        owner.rawset("onGrabItems",wrapper);
-        var foreign=new se.krka.kahlua.j2se.J2SEPlatform().newTable(); foreign.rawset("onGrabItems",wrapper);
-        check(Main.grabOriginal(wrapper,foreign)==null,"foreign captured owner accepted");
-        cell(wrapper,1,"onGrabOneItems"); check(Main.grabOriginal(wrapper,owner)==null,"foreign captured name accepted"); cell(wrapper,1,"onGrabItems");
-        cell(wrapper,5,nativeGrab); check(Main.grabOriginal(wrapper,owner)==null,"multiple callback cells accepted"); cell(wrapper,5,null);
-        var mask=originClosure("ActionQueueTidyIntent.lua","replacement",wrapperConstants,14,env); cell(mask,0,nativeGrab);
-        cell(wrapper,2,mask); check(Main.grabOriginal(wrapper,owner)==null,"masked/deeper native callback accepted"); cell(wrapper,2,nativeGrab);
+        var foreign=new se.krka.kahlua.j2se.J2SEPlatform().newTable(); foreign.rawset("onGrabItems",retentionWrapper);
+        check(Main.grabOriginal(retentionWrapper,foreign)==null,"foreign menu owner accepted");
+        cell(retentionWrapper,0,nativeGrab); check(Main.grabOriginal(retentionWrapper,owner)==null,"multiple callback cells accepted");
+        cell(retentionWrapper,0,"onGrabItems");
+        var mask=originClosure("Foreign.lua","wrapper",retentionConstants,4,env); cell(mask,0,nativeGrab);
+        cell(retentionWrapper,2,mask); check(Main.grabOriginal(retentionWrapper,owner)==null,"masked/deeper native callback accepted");
         var wrong=originClosure("Foreign.lua","onGrabItems",nativeConstants,0,env);
-        cell(wrapper,2,wrong); check(Main.grabOriginal(wrapper,owner)==null,"foreign native callback source accepted"); cell(wrapper,2,nativeGrab);
-        owner.rawset("onGrabItems",nativeGrab); check(Main.grabOriginal(wrapper,owner)==null,"retired wrapper accepted");
+        cell(retentionWrapper,2,wrong); check(Main.grabOriginal(retentionWrapper,owner)==null,"foreign native callback source accepted");
+        cell(retentionWrapper,2,nativeGrab);
+        owner.rawset("onGrabItems",nativeGrab); check(Main.grabOriginal(retentionWrapper,owner)==null,"retired wrapper accepted");
         var sibling=originClosure("ISInventoryPaneContextMenu.lua","onGrabOneItems",nativeConstants,0,env); owner.rawset("onGrabItems",sibling);
         check(Main.grabOriginal(sibling,owner)==null,"foreign same-file sibling accepted");
         var constants=nativeConstants.clone(); constants[1]="maskedHelper";
         var altered=originClosure("ISInventoryPaneContextMenu.lua","onGrabItems",constants,0,env); owner.rawset("onGrabItems",altered);
         check(Main.grabOriginal(altered,owner)==null,"changed native helper constants accepted");
         check(Main.grabOriginal(null,owner)==null && Main.grabOriginal(nativeGrab,null)==null,"missing origin arguments accepted");
-        System.out.println("PASS bounded native/Tidy/Retention origin, compiled source constants, identity/name/foreign/cycle/duplicate guards and scalar diagnostics (no callbacks)");
+        System.out.println("PASS native and Retention origins, compiled source constants, helper identities, foreign wrappers and scalar diagnostics (no callbacks)");
     }
     private static se.krka.kahlua.vm.LuaClosure compileOrigin(String source,String filename,se.krka.kahlua.vm.KahluaTable env) throws Exception {
         return se.krka.kahlua.luaj.compiler.LuaCompiler.loadstring(source,filename,env,
@@ -155,7 +154,7 @@ public final class QueuePeersProbeSelfCheck {
         return null;
     }
     private static void realFactoryChecks(String[] sources) throws Exception {
-        if (sources.length<4) return;
+        if (sources.length<3) return;
         var platform=new se.krka.kahlua.j2se.J2SEPlatform(); var env=platform.newTable(); var owner=platform.newTable();
         var toolkit=platform.newTable(); var retained=platform.newTable(); var protection=platform.newTable();
         env.rawset("ISInventoryPaneContextMenu",owner); env.rawset("PZSurvivorToolkit",toolkit);
@@ -173,23 +172,23 @@ public final class QueuePeersProbeSelfCheck {
         se.krka.kahlua.vm.JavaFunction forbidden=(frame,count)->{calls[0]++; throw new AssertionError("gameplay callback/helper invoked");};
         for (String name:List.of("getSpecificPlayer","getPlayerInventory","instanceof")) env.rawset(name,forbidden);
         String nativeSource=java.nio.file.Files.readString(java.nio.file.Path.of(sources[0]));
-        String tidySource=java.nio.file.Files.readString(java.nio.file.Path.of(sources[1]));
-        String retentionSource=java.nio.file.Files.readString(java.nio.file.Path.of(sources[2]));
-        String protectionSource=java.nio.file.Files.readString(java.nio.file.Path.of(sources[3]));
+        String retentionSource=java.nio.file.Files.readString(java.nio.file.Path.of(sources[1]));
+        String protectionSource=java.nio.file.Files.readString(java.nio.file.Path.of(sources[2]));
         var selection=originNamed(compileOrigin(protectionSource,"InventoryTransferProtection.lua",env).prototype,"selectionAllowsStuck");
         var filter=originNamed(compileOrigin(retentionSource,"ItemRetentionUI.lua",env).prototype,"filterTransfer");
         protection.rawset("selectionAllowsStuck",new se.krka.kahlua.vm.LuaClosure(selection,env));
         retained.rawset("filterTransfer",new se.krka.kahlua.vm.LuaClosure(filter,env));
-        String tidyFactory="local pack,guard,wrappedUI,state,confirm=nil,nil,nil,nil,nil\nlocal scope=nil;local watching,handRequests={},{}\n"
-            +tidySource.substring(tidySource.indexOf("local function wrap(owner,name,kind,hotbar)"),tidySource.indexOf("function Intent.install("))+"return wrap";
-        String retentionFactory="local Classes=fixtureClasses;local installPane;local actionHooks={};local actionNames={'onGrabItems'};local menuHook,itemsIn,rememberMenu\n"
+        int namesStart=retentionSource.indexOf("local actionNames = ");
+        int namesEnd=retentionSource.indexOf('\n',namesStart);
+        int installStart=retentionSource.indexOf("local function install()");
+        int installEnd=retentionSource.indexOf("Retention.install = install",installStart);
+        check(namesStart>=0 && namesEnd>namesStart && installStart>=0 && installEnd>installStart,"actual Retention factory source missing");
+        String retentionFactory="local Classes=fixtureClasses;local installPane;local actionHooks={};local menuHook,itemsIn,rememberMenu\n"
             +"local Retention=PZSurvivorToolkit.ItemRetention;local Protection=PZSurvivorToolkit.InventoryTransferProtection\n"
-            +retentionSource.substring(retentionSource.indexOf("local function install()"),retentionSource.indexOf("Retention.install = install"))+"return install";
-        var wrap=(se.krka.kahlua.vm.LuaClosure)thread.call(compileOrigin(tidyFactory,"ActionQueueTidyIntent.lua",env),new Object[0]);
-        var install=(se.krka.kahlua.vm.LuaClosure)thread.call(compileOrigin(retentionFactory,"ItemRetentionUI.lua",env),new Object[0]);
-        int variants=sources.length>=5 ? 2 : 1;
+            +retentionSource.substring(namesStart,namesEnd)+"\n"+retentionSource.substring(installStart,installEnd)+"return install";
+        int variants=sources.length>=4 ? 2 : 1;
         for (int variant=0;variant<variants;variant++) {
-            String source=variant==0 ? nativeSource : java.nio.file.Files.readString(java.nio.file.Path.of(sources[4]));
+            String source=variant==0 ? nativeSource : java.nio.file.Files.readString(java.nio.file.Path.of(sources[3]));
             int start=source.indexOf(variant==0 ? "ISInventoryPaneContextMenu.onGrabItems = function" : "local function CleanUI_getValidTransferContainer(item)");
             int end=source.indexOf("ISInventoryPaneContextMenu.onGrabOneItems",start);
             check(start>=0 && end>start,"actual selected producer source slice missing");
@@ -198,18 +197,11 @@ public final class QueuePeersProbeSelfCheck {
             if (variant==1) check(leaf.upvalues.length==1 && !java.util.Arrays.asList(leaf.prototype.constants).contains("getContainer"),
                 "CleanUI root cause: stock-only zero-upvalue/getContainer gate must reject reviewed source");
             check(Main.grabOriginal(leaf,owner)==leaf,"actual direct producer rejected");
-            thread.call(wrap,new Object[]{owner,"onGrabItems","grab",null});
-            var tidy=(se.krka.kahlua.vm.LuaClosure)owner.rawget("onGrabItems");
-            int self=0; se.krka.kahlua.vm.UpValue selfCell=null;
-            for (var cell:tidy.upvalues) if (cell.getValue()==tidy) { self++; selfCell=cell; }
-            check(self==1,"actual Tidy factory must bind one exact self cell");
+            var install=(se.krka.kahlua.vm.LuaClosure)thread.call(compileOrigin(retentionFactory,"ItemRetentionUI.lua",env),new Object[0]);
             thread.call(install,new Object[0]);
             var outer=(se.krka.kahlua.vm.LuaClosure)owner.rawget("onGrabItems");
-            check(Main.grabOriginal(outer,owner)==leaf,"actual Retention -> Tidy -> leaf rejected: "+Main.grabOriginSnapshot().rawget("reason"));
+            check(outer!=leaf && Main.grabOriginal(outer,owner)==leaf,"actual Retention wrapper rejected: "+Main.grabOriginSnapshot().rawget("reason"));
             check((variant==0 ? "stock" : "cleanui-reviewed").equals(Main.grabOriginSnapshot().rawget("leaf")),"actual leaf provenance variant missing");
-            selfCell.setValue(outer);
-            check(Main.grabOriginal(outer,owner)==null,"actual Tidy self cell replaced by outer cycle accepted"); selfCell.setValue(tidy);
-            check(Main.grabOriginal(outer,owner)==leaf,"restored exact self cell rejected");
             if (variant==1) {
                 int instruction=leaf.prototype.code[0]; leaf.prototype.code[0]^=1;
                 check(Main.grabOriginal(outer,owner)==null,"changed CleanUI leaf instructions accepted"); leaf.prototype.code[0]=instruction;
@@ -220,16 +212,9 @@ public final class QueuePeersProbeSelfCheck {
                 child.constants=new Object[]{"foreignContainer"}; check(Main.grabOriginal(outer,owner)==null,"changed nested CleanUI container helper accepted"); child.constants=constants;
                 check(Main.grabOriginal(outer,owner)==leaf,"restored CleanUI helper rejected");
             }
-            // Rebuild both factories so captured install hooks are fresh and
-            // exercise the other legitimate construction order as well.
-            owner.rawset("onGrabItems",leaf);
-            install=(se.krka.kahlua.vm.LuaClosure)thread.call(compileOrigin(retentionFactory,"ItemRetentionUI.lua",env),new Object[0]);
-            thread.call(install,new Object[0]); thread.call(wrap,new Object[]{owner,"onGrabItems","grab",null});
-            check(Main.grabOriginal(owner.rawget("onGrabItems"),owner)==leaf,"actual Tidy -> Retention -> leaf rejected");
-            install=(se.krka.kahlua.vm.LuaClosure)thread.call(compileOrigin(retentionFactory,"ItemRetentionUI.lua",env),new Object[0]);
         }
         check(calls[0]==0,"source factory setup invoked gameplay producer/helper");
-        System.out.println("PASS actual source factory construction, exact self cells, selected stock/CleanUI leaf, both wrapper orders and helper identity guards (no gameplay calls)");
+        System.out.println("PASS actual Retention factory, selected stock/CleanUI callback and helper identity guards (no gameplay calls)");
     }
     private static java.lang.reflect.Field fixtureField(Class<?> type,String name) throws Exception {
         var field=type.getDeclaredField(name); field.setAccessible(true); return field;

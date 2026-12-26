@@ -101,7 +101,6 @@ def _probe_source_checks(probe, game, jdk, selection, runtime):
         return selected[-1]
 
     inputs = [Path(game) / 'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',
-              effective('PZSurvivorToolkit', 'client/PZSurvivorToolkit/ActionQueueTidyIntent.lua'),
               effective('PZSurvivorToolkit', 'client/PZSurvivorToolkit/ItemRetentionUI.lua'),
               effective('PZSurvivorToolkit', 'shared/PZSurvivorToolkit/InventoryTransferProtection.lua'),
               effective('CleanUI', 'client/ISUI/ISInventoryPaneContextMenu.lua')]

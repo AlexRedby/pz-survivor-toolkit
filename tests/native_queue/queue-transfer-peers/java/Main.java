@@ -40,18 +40,18 @@ import zombie.network.packets.ItemTransactionPacket;
 /** Disposable exact-request reply loss and opt-in competing physical move fixtures. */
 public final class Main {
     private static final Map<String,String> SOURCES = Map.ofEntries(
-        Map.entry("zombie/network/GameClient", "25d9e07c65cca18fedfa7cfea4620cf4a10501523d2bdb8e9f148b76dc7b83fb"),
-        Map.entry("zombie/inventory/ItemContainer", "19ffefbabfc16ce3b40feb557189c4fbecdb752aa2c96e3daa8b8ec0542185d3"),
-        Map.entry("zombie/network/GameServer", "efc98251a41d4d56a1d5ebd944e0c8a2bfa15270dabfd307107e59191f2ededf"),
-        Map.entry("zombie/GameTime", "521cd059ae06c7f63de2ed2069f0b9bc5aaadabfbd712f01043678b49a01cf47"),
+        Map.entry("zombie/network/GameClient", "08c052bf05be12d688eab22215ce0d10514296a5e76c0a553e7975f717cd5ec1"),
+        Map.entry("zombie/inventory/ItemContainer", "b96555d28d018fbe576e53fd3908f9ebaf674ad6534fb607980339840908d409"),
+        Map.entry("zombie/network/GameServer", "d984675913b7b4e65734f6ff44cbbee9733ec1aa2f8855dc0fdc39eeb8fc9f9c"),
+        Map.entry("zombie/GameTime", "ecb9cecf7daad2c602d0854358a78bd9d5bd4fca36245df9f16c286b518bb975"),
         Map.entry("zombie/core/TransactionManager", "fafb0528b0fa7e664a8e440a8d10a2fca40cde46c1dfd711ca36caab93cb5508"),
         Map.entry("zombie/core/Transaction", "7d114ae5008c978aea646b2508c9f644d1791b782e8c83747395efffc439a78a"),
         Map.entry("zombie/core/Transaction$TransactionEntry", "e3ff05f0965b36dd7b72464ee0cdd3dbd79218df2bf580cb559ad3acd50c26b5"),
         Map.entry("zombie/network/packets/ItemTransactionPacket", "696ef78beba003df4d30bea4dccd680314f978c236462050a5451360aac91493"),
-        Map.entry("zombie/network/fields/ContainerID", "3123bde915f47f58fa81fb0f49fc1768efcb4db45749fe0d97c4c52dbc731bc0"),
-        Map.entry("zombie/network/fields/character/ConnectionPlayer", "de2a38e738bc7fb888c04432e6a9290d52e7393b43485364c297cb5bf476252b"),
-        Map.entry("zombie/network/fields/character/Player", "8042efcd5036116a3b0e3550334f9a68c871870619ac03958696f8959c8e6c05"),
-        Map.entry("zombie/core/raknet/UdpConnection", "9efbe65d4d728cb3b1e7827e4f639bab3aae049f910343c9b9a1c7b4fe228622"));
+        Map.entry("zombie/network/fields/ContainerID", "21edc11b5d82ee4e6e88c5ccdfd8ec5471390879dba71e0c9abec00cf65347d7"),
+        Map.entry("zombie/network/fields/character/ConnectionPlayer", "bf819e9648481bbf87ed9b13cf4de7e335f0fe45119550582364eda02da55765"),
+        Map.entry("zombie/network/fields/character/Player", "a8c0d8ef63461ccc3198e8d12fc8b00104094b7b420f8266994df8c3d3ceb75c"),
+        Map.entry("zombie/core/raknet/UdpConnection", "7ba6e858dae572c91d23b1ce9c2825ff8c155e95115650734782771ae756b097"));
     private static final String MANAGER = "zombie/core/TransactionManager";
     private static final String TRANSACTION = "zombie/core/Transaction";
     private static final WeakHashMap<UdpConnection,History> SERVER_HISTORIES = new WeakHashMap<>();
@@ -684,10 +684,6 @@ public final class Main {
     private static final Object[] GRAB_CONSTANTS={"ISInventoryPane","getActualItems","getSpecificPlayer","getPlayerInventory",
         "inventory","ipairs","instanceof","InventoryItem","items",2.0,1.0,"getContainer","luautils","walkToContainer",
         "isHumanCorpse","ISTimedActionQueue","add","ISGrabCorpseItem","new","ISInventoryTransferUtil","newInventoryTransferAction"};
-    private static final Object[] GRAB_WRAPPER_CONSTANTS={6.0,"kind","player",1.0,"chr","getSpecificPlayer",2.0,"records",
-        "pcall","ipairs","enqueued","equip","action","accepted",true,"pending","getPlayerNum","actor","primary",0.0,
-        "secondary","any","serial","twoHands","PZSurvivorToolkit","ActionQueueGeneratorReturn","handRequested",
-        "finished",null,"error","unpack","n"};
     private static boolean closureFile(LuaClosure closure,String filename) {
         if (closure==null || closure.prototype==null || closure.prototype.origin.filename()==null) return false;
         String path=closure.prototype.origin.filename().replace('\\','/');
@@ -764,13 +760,6 @@ public final class Main {
             && closure.upvalues!=null && closure.upvalues.length==upvalues && p.prototypes!=null && p.prototypes.length==0
             && java.util.Arrays.equals(p.constants,constants);
     }
-    private static int grabKind(Object value) {
-        if (!(value instanceof LuaClosure closure)) return 0;
-        if (directGrab(closure)) return 1;
-        if (grabShape(closure,"ActionQueueTidyIntent.lua","replacement",0,14,GRAB_WRAPPER_CONSTANTS)) return 2;
-        if (grabShape(closure,"ItemRetentionUI.lua","wrapper",1,4,GRAB_RETENTION_CONSTANTS)) return 3;
-        return 0;
-    }
     private static String grabMetadata(LuaClosure closure) {
         if (closure==null || closure.prototype==null) return "non-Lua";
         String file="foreign";
@@ -781,56 +770,51 @@ public final class Main {
         return file+":"+name+":params="+p.numParams+":upvalues="+(closure.upvalues==null ? -1 : closure.upvalues.length);
     }
     private static LuaClosure grabReject(String reason) { grabOriginReason=reason; grabOriginSupported=false; return null; }
-    /** Follow at most one exact TidyIntent and one Retention direct callback.
-     * No general graph traversal, table recursion, callback or helper invocation. */
+    private static LuaClosure grabAccept(LuaClosure leaf) {
+        grabOriginSupported=true; grabOriginReason="";
+        grabOriginLeaf=leaf.upvalues.length==0 ? "stock" : "cleanui-reviewed";
+        return leaf;
+    }
+    /** Accept the original menu callback, directly or through its installed Retention wrapper. */
     public static synchronized LuaClosure grabOriginal(Object callback,Object owner) {
         grabOriginChain=""; grabOriginLeaf=""; grabOriginCounts=""; grabOriginSupported=false;
         if (!(callback instanceof LuaClosure closure)) return grabReject("callback-not-Lua");
         if (own(owner,"onGrabItems")!=callback || own(closure.env,"ISInventoryPaneContextMenu")!=owner)
             return grabReject("owner-current-field-mismatch");
+        grabOriginChain=grabMetadata(closure);
+        if (directGrab(closure)) return grabAccept(closure);
+        if (!grabShape(closure,"ItemRetentionUI.lua","wrapper",1,4,GRAB_RETENTION_CONSTANTS))
+            return grabReject("unsupported-source-or-prototype");
         KahluaTable environment=closure.env;
-        boolean tidy=false,retention=false;
-        var visited=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<LuaClosure,Boolean>());
-        for (int depth=0;depth<3;depth++) {
-            if (!grabOriginChain.isEmpty()) grabOriginChain+=" -> ";
-            grabOriginChain+=grabMetadata(closure);
-            if (!visited.add(closure)) return grabReject("callback-cycle");
-            if (closure.env!=environment) return grabReject("callback-environment-mismatch");
-            int kind=grabKind(closure);
-            if (kind==1) { grabOriginSupported=true; grabOriginReason=""; grabOriginLeaf=closure.upvalues.length==0 ? "stock" : "cleanui-reviewed"; return closure; }
-            if (kind==0) return grabReject("unsupported-source-or-prototype");
-            if (kind==2 && tidy || kind==3 && retention) return grabReject("duplicate-wrapper-kind");
-            if (kind==2) tidy=true; else retention=true;
-            Object toolkit=own(environment,"PZSurvivorToolkit");
-            Object retained=own(toolkit,"ItemRetention"), protection=own(toolkit,"InventoryTransferProtection");
-            if (kind==3 && (!(retained instanceof KahluaTableImpl) || !(protection instanceof KahluaTableImpl)
-                    || retained==protection)) return grabReject("retention-current-tables-missing");
-            if (kind==3 && !grabRetentionHelpers(retained,protection,environment)) return grabReject("retention-helper-source-or-identity-changed");
-            int owners=0,names=0,selves=0,retainedCells=0,protectionCells=0,callbacks=0;
-            LuaClosure next=null;
-            for (var upvalue:closure.upvalues) {
-                Object value=upvalue==null ? null : upvalue.getValue();
-                if (value==owner) owners++;
-                if ("onGrabItems".equals(value)) names++;
-                if (value==closure) selves++;
-                if (value==retained) retainedCells++;
-                if (value==protection) protectionCells++;
-                if (value!=closure && grabKind(value)!=0) { callbacks++; next=(LuaClosure)value; }
+        Object toolkit=own(environment,"PZSurvivorToolkit");
+        Object retained=own(toolkit,"ItemRetention"), protection=own(toolkit,"InventoryTransferProtection");
+        if (!(retained instanceof KahluaTableImpl) || !(protection instanceof KahluaTableImpl) || retained==protection)
+            return grabReject("retention-current-tables-missing");
+        if (!grabRetentionHelpers(retained,protection,environment))
+            return grabReject("retention-helper-source-or-identity-changed");
+        int owners=0,names=0,selves=0,retainedCells=0,protectionCells=0,callbacks=0;
+        LuaClosure leaf=null;
+        StringBuilder direct=new StringBuilder();
+        for (int index=0;index<closure.upvalues.length;index++) {
+            var upvalue=closure.upvalues[index];
+            Object value=upvalue==null ? null : upvalue.getValue();
+            if (value==owner) owners++;
+            if ("onGrabItems".equals(value)) names++;
+            if (value==closure) selves++;
+            if (value==retained) retainedCells++;
+            if (value==protection) protectionCells++;
+            if (value instanceof LuaClosure child && child!=closure) {
+                direct.append(";cell").append(index).append("=").append(grabMetadata(child));
+                if (directGrab(child)) { callbacks++; leaf=child; }
             }
-            grabOriginCounts="owners="+owners+",names="+names+",selves="+selves+",children="+callbacks;
-            StringBuilder direct=new StringBuilder();
-            for (int i=0;i<closure.upvalues.length;i++) {
-                var cell=closure.upvalues[i]; Object value=cell==null ? null : cell.getValue();
-                if (value instanceof LuaClosure child && value!=closure) direct.append(";cell").append(i).append("=").append(grabMetadata(child));
-            }
-            grabOriginCounts+=direct;
-            if (callbacks!=1 || names!=1) return grabReject("wrapper-name-or-direct-callback-ambiguous");
-            if (kind==2 && (owners!=1 || selves!=1)) return grabReject("tidy-owner-or-self-mismatch");
-            if (kind==3 && (retainedCells!=1 || protectionCells!=1 || owners!=0 || selves!=0))
-                return grabReject("retention-table-identity-mismatch");
-            closure=next;
         }
-        return grabReject("callback-depth-exceeded");
+        grabOriginCounts="owners="+owners+",names="+names+",selves="+selves+",children="+callbacks+direct;
+        if (callbacks!=1 || names!=1) return grabReject("wrapper-name-or-direct-callback-ambiguous");
+        if (retainedCells!=1 || protectionCells!=1 || owners!=0 || selves!=0)
+            return grabReject("retention-table-identity-mismatch");
+        grabOriginChain+=" -> "+grabMetadata(leaf);
+        if (leaf.env!=environment) return grabReject("callback-environment-mismatch");
+        return grabAccept(leaf);
     }
     public static synchronized KahluaTable grabOriginSnapshot() {
         KahluaTable table=new J2SEPlatform().newTable();

@@ -623,7 +623,7 @@ class QueueTransferPeersTests(unittest.TestCase):
             base = Path(directory); cache = base / 'client1'; game = base / 'game'
             write_game_jar(game, minor=22)
             native = game / 'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua'
-            paths = [native, cache / 'mods/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua',
+            paths = [native,
                 cache / 'mods/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ItemRetentionUI.lua',
                 cache / 'mods/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/InventoryTransferProtection.lua',
                 cache / 'mods/CleanUI/42.22/media/lua/client/ISUI/ISInventoryPaneContextMenu.lua']
@@ -636,7 +636,7 @@ class QueueTransferPeersTests(unittest.TestCase):
             with mock.patch.object(a.preparation_process, 'run', return_value=result) as run:
                 a._probe_source_checks(probe, game, base / 'jdk', self.selection(), runtime)
                 argv = run.call_args.args[0]
-                self.assertEqual(argv[-5:], list(map(str, paths)))
+                self.assertEqual(argv[argv.index('net.alexredby.queuepeersprobe.QueuePeersProbeSelfCheck') + 1:], list(map(str, paths)))
                 self.assertIn('-Djava.awt.headless=true', argv)
                 self.assertFalse(any('javaagent' in value for value in argv))
                 self.assertIn('PASS', (base / 'source-checks.log').read_text())
