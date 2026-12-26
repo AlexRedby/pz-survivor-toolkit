@@ -125,14 +125,8 @@ local function fixture(editor,method,options)
     local before=e.ISInventoryPaneContextMenu[method]
     assert(adapter.original(method,before)and e.getFilenameOfClosure(adapter.original(method,before)):find('ISInventoryPaneContextMenu.lua',1,true))
     if options.queuedRod then
-        e.ISInventoryPaneContextMenu.OnPrimaryWeapon({rod},0)
-        for _,row in ipairs(f.queue.queue)do
-            if row.item==rod then
-                if row.Type=='ISInventoryTransferAction'then f.manualPickup=row end
-                if row.Type=='ISEquipWeaponAction'then f.manual=row end
-            end
-        end
-        assert(f.manual and f.manual.primary and p.primary~=rod)
+        f.manualPickup,f.manual=f.queueManualEquip(rod)
+        assert(p.primary~=rod)
         assert((f.manualPickup~=nil)==(options.queuedRod=='bag'))
         local function repack()
             if f.repacked then return end

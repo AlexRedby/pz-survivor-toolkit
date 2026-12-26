@@ -16,6 +16,8 @@ local function fixture(kind,client,options)
         cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=function(e,native,nativeFunction)
             e.triggerEvent=function()end;e.sendEquip=function()end
+            nativeFunction('shared/luautils.lua','function luautils.walkAdj(')
+            nativeFunction('shared/luautils.lua','luautils.getCorrectSquareForWall = function(')
             nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','function ISWorldObjectContextMenu.transferIfNeeded(')
             nativeFunction('client/ISUI/ISWorldObjectContextMenu.lua','ISWorldObjectContextMenu.equip = function(')
             if not CleanUIInventoryContextMenuSource then
@@ -69,7 +71,12 @@ local function fixture(kind,client,options)
     e.BuildingHelper={getShovelAnim=function()return 'Shovel'end}
     e.addSound=function()end;e.ISInventoryPage={}
     e.IsoFlagType={canBeRemoved='canBeRemoved'}
-    e.luautils.walkAdj=function()return not options.unreachable end
+    if options.manual then
+        f.origin.has=function()return false end
+        assert(e.require('PZSurvivorToolkit/ActionQueueApproach').install())
+    else
+        e.luautils.walkAdj=function()return not options.unreachable end
+    end
     e.luautils.split=function(value)
         local out={};for part in value:gmatch('[^_]+')do out[#out+1]=part end;return out
     end
@@ -116,7 +123,9 @@ local function fixture(kind,client,options)
     assert(e.ISWorldObjectContextMenu.doRemoveGrass==grass,'bare-hand producer gained restoration')
     local method=kind=='grave' and 'onFillGrave' or kind=='stump' and 'onRemoveGroundCoverItemStump'
         or kind=='rock' and 'onRemoveGroundCoverItemHammerOrPickAxe' or 'onRemoveGroundCoverItemPickAxe'
-    if kind=='grass'then e.ISWorldObjectContextMenu.doRemoveGrass(p,square)
+    if options.manual then f.pickup,f.equip=f.queueManualEquip(tool,options.manual=='both')end
+    if options.context then f.getUp=f.queueGetUpOption(e.ISWorldObjectContextMenu[method],{},0,target)
+    elseif kind=='grass'then e.ISWorldObjectContextMenu.doRemoveGrass(p,square)
     elseif kind=='grave'then e.ISWorldObjectContextMenu[method](target,0,tool)
     else e.ISWorldObjectContextMenu[method]({},0,target)end
     local body
@@ -125,6 +134,11 @@ local function fixture(kind,client,options)
     end
     local function step()
         local row=assert(f.queue.current)
+        if f.getUp and row.Type=='ISPickAxeGroundCoverItem'then body=row end
+        if f.pickup and (options.editor or f.getUp) and row.item==tool then
+            if row.Type=='ISInventoryTransferAction'then assert(row==f.pickup,'ground work repeated the manual pickup')end
+            if row.Type=='ISEquipWeaponAction'then assert(not row:isAlreadyEquipped(),'ground work repeated a satisfied grip')end
+        end
         if row.Type=='ISQueueActionsAction' then
             row:waitToStart()
             assert(not row:waitToStart(),'paid ground result did not release cleanup')
@@ -162,6 +176,31 @@ local function drain(f,untilAction)
     error('ground action cleanup did not finish')
 end
 for _,client in ipairs({false,true})do
+    for _,editor in ipairs({true,false})do
+        local f=fixture('rock',client,{manual='both',editor=editor,context=true})
+        assert(f.getUp and not f.body,'the rock option did not defer its menu callback')
+        drain(f)
+        assert(f.payments==1 and f.target.index==-1 and f.tool.container==f.inventory
+            and f.player.primary==f.tool and f.player.secondary==f.tool,'world menu lost the manually equipped pickaxe')
+    end
+    -- Direct callback producers can select the tool while manual work is still queued.
+    for _,grip in ipairs({'primary','both'})do
+        for _,editor in ipairs({true,false})do
+            local f=fixture('pickaxe',client,{manual=grip,editor=editor})
+            local book=f.book(3111,f.inventory)
+            f.env.ISInventoryPaneContextMenu.readItem(book,0)
+            assert((f.queue:indexOf(f.equip)>0)==editor and (f.queue:indexOf(f.pickup)>0)==editor)
+            drain(f,f.body)
+            assert(f.queue.current==f.body and f.player.primary==f.tool and f.player.secondary==f.tool,
+                'ground work requires the selected tool in both hands')
+            drain(f)
+            local expected=editor and grip=='both' and f.tool or f.secondary
+            assert(f.tool.container==(editor and f.inventory or f.source)
+                and f.player.primary==(editor and f.tool or f.primary) and f.player.secondary==expected
+                and f.payments==1 and f.target.index==-1
+                and f.player.readItem==book and f.player.readCount==1,'manual pickaxe grip interrupted ground work or reading')
+        end
+    end
     for _,kind in ipairs({'grave','stump','pickaxe','rock'})do
         for _,editor in ipairs({false,true})do
             local f=fixture(kind,client,{editor=editor})

@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.240
+
+- Tire inflation now uses a pump you have just equipped without fetching it again or interrupting later actions. Direct plumbing and ground work requests also respect pending tool choices, including two-handed grips.
+
 ### 0.2.239
 
 - Fishing and vehicle part jobs no longer interrupt the queue by fetching a tool you just equipped from a bag. If you put it back before the job starts, the character still fetches it and returns it afterwards.

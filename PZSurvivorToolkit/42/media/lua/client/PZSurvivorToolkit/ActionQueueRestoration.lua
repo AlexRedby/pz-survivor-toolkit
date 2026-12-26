@@ -199,7 +199,7 @@ local function installOwnIntent(saved)
     end
     if not watch or not origin(install,"ActionQueueTidyIntent.lua") or not origin(poll,"ActionQueueTidyIntent.lua")
         or firstLine(install) ~= 260 or firstLine(poll) ~= 187
-        or not sourceMatches("media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua",372178892,"PZSurvivorToolkit",true)
+        or not sourceMatches("media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua",1522744840,"PZSurvivorToolkit",true)
         or not selectorBinding()or not origin(actual,"ISInventoryPane.lua")or not selectedSelector()
         or not sourceMatches("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua",cleanContext and 3617806727 or 2508918337) then return end
     for name, entry in pairs(callbacks) do

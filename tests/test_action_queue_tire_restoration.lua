@@ -31,7 +31,8 @@ local function fixture(options)
     e.PZSurvivorToolkit.Settings.forceReequip=function()return options.force==true end
     local primary=not options.empty and f.tool(2401,'Base.Pen',f.inventory) or nil
     local secondary=not options.empty and f.tool(2402,'Base.Pencil',f.inventory) or nil
-    local pump=f.tool(2403,'Base.TirePump',options.held and f.inventory or f.source)
+    local pumpSource=(options.held or options.manualPrimary=='root') and f.inventory or f.source
+    local pump=f.tool(2403,'Base.TirePump',pumpSource)
     p.primary,p.secondary=options.held and pump or primary,secondary
     p.isEquipped=function(self,item)return self.primary==item or self.secondary==item end
     p.getWornItems=function()return {size=function()return 0 end,contains=function()return false end,getItem=function()end}end
@@ -69,6 +70,22 @@ local function fixture(options)
     assert(restoration.install()==true,'tire restoration did not bind')
     assert(e.ISVehiclePartMenu.onDeflateTire==originalDeflate,'deflation acquired equipment restoration')
     assert(e.ISVehiclePartMenu.onInflateTire~=originalInflate,'stock inflation producer did not bind')
+    if options.manualPrimary then
+        if options.manualPrimary=='bag' then
+            local bag=f.bag
+            p.getClothingItem_Back=function()return bag end
+            p.getWornItems=function()return {size=function()return 1 end,
+                contains=function(_,item)return item==bag end,
+                getItem=function(_,slot)if slot==0 then return bag end end}end
+            p.isEquippedClothing=function(_,item)return item==bag end
+        end
+        f.manualPickup,f.manualEquip=f.queueManualEquip(pump)
+        assert((f.manualPickup~=nil)==(options.manualPrimary=='bag') and p.primary==primary)
+        if options.changeGrip then
+            f.priorChoice=f.tool(2404,'Base.Spoon',f.inventory)
+            e.ISInventoryPaneContextMenu.OnPrimaryWeapon({f.priorChoice},0)
+        end
+    end
     local bodyType=options.deflate and 'ISDeflateTire' or 'ISInflateTire'
     e.ISVehiclePartMenu[options.deflate and 'onDeflateTire' or 'onInflateTire'](p,part)
     local body
@@ -239,6 +256,49 @@ for _,choice in ipairs({'new-primary','same-pump-before-fetch'}) do
 end
 end
 end
+-- The manual menu queues first while the pump and hands are still unchanged.
+local function manualBeforeInflation(client,editor,pumpSource,changeGrip)
+    local f=fixture({client=client,editor=editor,manualPrimary=pumpSource,changeGrip=changeGrip})
+    f.env.ISInventoryPaneContextMenu.readItem(f.book(2406,f.inventory),0)
+    local tail=assert(f.queue.queue[#f.queue.queue])
+    local pickups,equips,bodies=0,0,0
+    local context=' (client='..tostring(client)..', editor='..tostring(editor)..', source='..pumpSource..')'
+    for _=1,40 do
+        if not f.queue.current then break end
+        step(f,function(action)
+            if action.item==f.pump and action.Type=='ISInventoryTransferAction' then
+                assert(action==f.manualPickup,'inflation allocated a redundant pump transfer'..context)
+                pickups=pickups+1
+            elseif action.item==f.pump and action.Type=='ISEquipWeaponAction' then
+                equips=equips+1
+                assert(equips>1 or action==f.manualEquip,'manual pump equip was replaced'..context)
+            elseif action==f.body then
+                bodies=bodies+1
+                assert(f.player.primary==f.pump and f.player.secondary==f.secondary)
+            elseif action==tail and client then
+                assert(action:complete())
+            end
+        end)
+    end
+    local expectedMoves=pumpSource=='bag' and 1 or 0
+    assert(pickups==expectedMoves and #f.effects==expectedMoves and f.pump.container==f.inventory,
+        'inflation duplicated or returned a manual pump transfer'..context)
+    assert(equips==(changeGrip and 2 or 1) and f.finishedActions[f.manualEquip]
+        and f.player.primary==(f.priorChoice or f.pump) and f.player.secondary==f.secondary,
+        'inflation lost the manual grip or its required restoration'..context)
+    assert(bodies==1 and f.part.amount==f.body.psiTarget and f.pressureWrites==1,
+        'manual pump preparation changed the exact native inflation'..context)
+    assert(not f.queue.current and f.finishedActions[tail] and f.player.readCount==1,
+        'manual pump preparation lost the independent tail'..context)
+end
+for _,client in ipairs({false,true})do
+    for _,editor in ipairs({false,true})do
+        manualBeforeInflation(client,editor,'bag')
+        manualBeforeInflation(client,editor,'root')
+        manualBeforeInflation(client,editor,'bag',true)
+    end
+end
+
 -- The second menu sees the pump already in the primary hand. Stock queues
 -- only a path and inflation. Early hand restoration then leaves it in the root.
 local function adjacent(client,editor,variant)

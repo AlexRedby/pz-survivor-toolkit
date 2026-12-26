@@ -121,7 +121,7 @@ function Pickups.bind(checks)
         loan.handle = handle
         episode.loans[#episode.loans + 1] = loan
         episode.handles[#episode.handles + 1] = handle
-        if episode.mode == 'vehiclePart' then
+        if episode.clientTool and episode.clientTool.checkQueuedTool then
             Preparation.deferPickup(episode, episode.root, loan, checks.native)
         end
         return handle

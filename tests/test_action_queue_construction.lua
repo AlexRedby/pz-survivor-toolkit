@@ -45,6 +45,7 @@ local function fixture(kind,client,options)
         tool.class='HandWeapon';tool.getCategory=function()return 'Weapon'end
         tool.isTwoHandWeapon=function()return kind=='destroy' end
         tool.getSwingAnim=function()return 'Bat'end
+        tool.getCondition=function()return 10 end
     end
     tool.hasTag=function(_,tag)return kind=='plank' and (tag==e.ItemTag.REMOVE_BARRICADE or tag==e.ItemTag.CROWBAR)
         or kind=='destroy' and tag==e.ItemTag.SLEDGEHAMMER or kind=='plumb' and tag==e.ItemTag.PIPE_WRENCH end
@@ -124,6 +125,7 @@ local function fixture(kind,client,options)
     if options.foreign then e.ISPlumbItem.perform=function()end end
     if options.approach then assert(e.require('PZSurvivorToolkit/ActionQueueApproach').install())end
     binding.install()
+    if options.manual then f.pickup,f.equip=f.queueManualEquip(tool)end
     if kind=='destroy' then
         e.ISDestroyCursor.__index=e.ISDestroyCursor
         local cursor=setmetatable({character=p,sledgehammer=tool,objectIndex=1,cornerCounter=0},e.ISDestroyCursor)
@@ -142,7 +144,8 @@ local function fixture(kind,client,options)
     else
         local method=kind=='plumb' and 'onPlumbItem' or kind=='plank' and 'onUnbarricade'
             or kind=='metal' and 'onUnbarricadeMetal' or 'onUnbarricadeMetalBar'
-        if kind=='plumb' then e.ISWorldObjectContextMenu[method]({},0,object)
+        if options.context then f.getUp=f.queueGetUpOption(e.ISWorldObjectContextMenu[method],{},0,object)
+        elseif kind=='plumb' then e.ISWorldObjectContextMenu[method]({},0,object)
         else e.ISWorldObjectContextMenu[method]({},object,0)end
     end
     local body
@@ -152,7 +155,8 @@ local function fixture(kind,client,options)
     if options.stale then
         local original=e.ISPlumbItem.complete;e.ISPlumbItem.complete=function(self)return original(self)end
     end
-    if not options.unreachable then assert(body,'stock construction producer lost body')end
+    if f.getUp then assert(not body,'plumbing ran before the get-up callback')
+    elseif not options.unreachable then assert(body,'stock construction producer lost body')end
     if body then assert(body.maxTime==(kind=='plumb' and 100 or kind=='destroy' and 300 or 200),'native duration changed')end
     f.makeTool=f.tool
     f.body,f.tool,f.primary,f.secondary,f.object,f.barricade=body,tool,primary,options.shared and primary or secondary,object,b
@@ -161,7 +165,10 @@ local function fixture(kind,client,options)
 end
 local function step(f)
     local a=assert(f.queue.current)
-    if a.Type=='ISInventoryTransferAction' then f.advance(1000)end
+    if a.Type=='ISInventoryTransferAction' then
+        if f.pickup and (f.options.editor or f.getUp) and a.item==f.tool then assert(a==f.pickup,'construction repeated the manual pickup')end
+        f.advance(1000)
+    end
     for attempt=1,3 do if not a:waitToStart()then break end;assert(attempt<3)end
     if a.Type=='ISEquipWeaponAction' then
         if a.item==f.tool then assert(not a.twoHands,'stock construction primary request became shared')end
@@ -206,6 +213,22 @@ end
 end
 end
 for _,client in ipairs({false,true})do
+    for _,editor in ipairs({true,false})do
+        for _,context in ipairs({true,false})do
+            local f=fixture('plumb',client,{manual=true,editor=editor,approach=true,context=context})
+            local book=f.book(3514,f.inventory)
+            f.env.ISInventoryPaneContextMenu.readItem(book,0)
+            -- A direct call uses walkAdj immediately. The world menu waits
+            -- for the manual equip before it invokes the same callback.
+            local kept=context or editor
+            assert((f.queue:indexOf(f.equip)>0)==kept and (f.queue:indexOf(f.pickup)>0)==kept)
+            drive(f)
+            assert(f.object.external and f.plumbWrites==1 and f.player.readItem==book and f.player.readCount==1,
+                'manual wrench request interrupted plumbing or reading')
+            assert(f.player.primary==(kept and f.tool or f.primary) and f.player.secondary==f.secondary
+                and f.tool.container==(kept and f.inventory or f.source),'wrench return lost track of the surviving request')
+        end
+    end
     local disabled=fixture('plumb',client,{restoration=false});drive(disabled)
     local state=disabled.env.PZSurvivorToolkit.ActionQueueSettlement.operationState(disabled.body)
     assert(disabled.object.external and disabled.plumbWrites==1 and #disabled.effects==1

@@ -634,7 +634,41 @@ return function(client,options)
         item.getSwingAnim=function()return swing end
         return item
     end
+    -- Queue the real inventory menu before a work menu selects the same
+    -- tool. Keep the actual rows so callers can distinguish later jobs.
+    local function queueManualEquip(item,bothHands)
+        local menu=env.ISInventoryPaneContextMenu
+        local choose=bothHands and menu.OnTwoHandsEquip or menu.OnPrimaryWeapon
+        local from=item:getContainer()
+        local primary,secondary=player:getPrimaryHandItem(),player:getSecondaryHandItem()
+        local index=#queue.queue+1
+        choose({item},player:getPlayerNum())
+        local pickup
+        if from~=inventory then
+            pickup=assert(queue.queue[index])
+            assert(pickup.Type=='ISInventoryTransferAction' and pickup.item==item
+                and pickup.srcContainer==from and pickup.destContainer==inventory,'manual pickup lost its exact source')
+            index=index+1
+        end
+        local equip=assert(queue.queue[index])
+        assert(equip.Type=='ISEquipWeaponAction' and equip.item==item and (bothHands or equip.primary)
+            and (equip.twoHands==true)==(bothHands==true),'unexpected manual grip')
+        assert(item:getContainer()==from and player:getPrimaryHandItem()==primary and player:getSecondaryHandItem()==secondary,
+            'manual equipment ran before the next menu opened')
+        return pickup,equip
+    end
     return {env=env,player=player,queue=queue,source=source,inventory=inventory,book=book,garment=garment,list=list,tool=tool,weapon=weapon,
+        queueManualEquip=queueManualEquip,
+        -- ISWorldObjectContextMenuLogic uses addGetUpOption even when
+        -- standing. Its callback selects tools only after this native row.
+        queueGetUpOption=function(callback,...)
+            nativeFunction('client/ISUI/ISContextMenu.lua','function ISContextMenu:onGetUpAndThen(')
+            player.getTimedActionToRetrigger=function()end
+            env.ISContextMenu.onGetUpAndThen({player=player:getPlayerNum()},callback,...)
+            local row=queue.queue[#queue.queue]
+            assert(row.Type=='ISWaitWhileGettingUp' and row.onCompleteFunc==callback)
+            return row
+        end,
         dispatch=dispatch,phase=phase,remove=remove,start=start,deliver=deliver,stop=stop,transactions=transactions,events=events,adjacent=adjacent,
         effects=effects,engineTrace=engineTrace,bag=bag,createCarriedBag=carriedBag,hotbar=hotbar,acknowledge=acknowledge,world=world,origin=origin,
         duringReturnLookup=duringReturnLookup,

@@ -170,17 +170,8 @@ local function fixture(client, installing, explicitSource, extraMaterial, compos
         e.ISUninstallVehiclePart.new = function(...) return native(...) end
     end
     if manualPrimary then
-        e.ISInventoryPaneContextMenu.OnPrimaryWeapon({screwdriver}, 0)
-        if manualPrimary == 'bag' then
-            f.manualPickup = assert(rows[1])
-            assert(f.manualPickup.Type == 'ISInventoryTransferAction' and f.manualPickup.item == screwdriver
-                and f.manualPickup.srcContainer == f.source and f.manualPickup.destContainer == f.inventory
-                and screwdriver.container == f.source, 'the manual pickup must still be pending in the worn bag')
-        end
-        f.manualEquip = assert(rows[f.manualPickup and 2 or 1])
-        assert(f.manualEquip.Type == 'ISEquipWeaponAction' and f.manualEquip.item == screwdriver
-            and f.manualEquip.primary and actor.primary == f.initialPrimary,
-            'manual primary must still be pending when the stock job selects its tool')
+        f.manualPickup, f.manualEquip = f.queueManualEquip(screwdriver)
+        assert((f.manualPickup ~= nil) == (manualPrimary == 'bag') and actor.primary == f.initialPrimary)
     end
     selected(actor, part, installing and battery or nil)
     f.rows, f.part, f.battery, f.screwdriver = rows, part, battery, screwdriver

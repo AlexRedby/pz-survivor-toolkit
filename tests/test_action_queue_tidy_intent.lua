@@ -426,6 +426,8 @@ test('own primary secondary and both-hand revisions supersede only requested slo
     assert(secondary>primary and h.intent.primaryRequestRevision(h.player)==primary)
     ISInventoryPaneContextMenu.OnTwoHandsEquip({third},0)
     local both=h.intent.handRequestRevision(h.player,true)
+    assert(h.intent.pendingGrip(h.player,third,false,true)and h.intent.pendingGrip(h.player,third,true,true))
+    assert(not h.intent.pendingGrip(h.player,third,true,false)and not h.intent.pendingGrip(h.player,third,false,false))
     assert(both>secondary and both==h.intent.primaryRequestRevision(h.player)and both==h.intent.secondaryRequestRevision(h.player))
     h.drain();assert(h.player.primary==third and h.player.secondary==third)
 end)

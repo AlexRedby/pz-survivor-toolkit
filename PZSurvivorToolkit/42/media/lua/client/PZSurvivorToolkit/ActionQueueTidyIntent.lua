@@ -307,7 +307,10 @@ function Intent.pendingGrip(player,item,primary,bothHands)
     local pending=ownPending[player]
     if not current(player,pending)then return false end
     for action,record in pairs(pending.records)do
-        local grip=primary==nil or record.primary==primary and (record.twoHands==true)==bothHands
+        -- OnTwoHandsEquip and world menus pass opposite primary flags for
+        -- the same two-handed request. Native Equip checks both slots.
+        local grip=primary==nil and bothHands==nil
+            or (record.twoHands==true)==bothHands and (bothHands or record.primary==primary)
         if watching[action]==record and not record.effect and grip and same(item,record.item)
             and (action.item==item or isClient()) and guard(action) and unchanged(record)
             and (pending.waiting[action]==record or pending.queue:indexOf(action)>0)then return true end

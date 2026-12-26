@@ -109,7 +109,8 @@ local function deferEquipment(episode, member, workTool, native)
     if wear then
         if not (episode.clientTool and episode.clientTool.paid) then return end
     elseif member.kind ~= 'ISEquipWeaponAction' or not (workTool or cleaning(episode)
-        or mode == 'refuel' or mode == 'scythe' or mode == 'weaponUpgrade' or mode == 'vehiclePart') then
+        or mode == 'refuel' or mode == 'scythe' or mode == 'weaponUpgrade'
+        or episode.clientTool and episode.clientTool.checkQueuedTool) then
         return
     end
     Preparation.deferEquipment(episode, episode.root, action, saved, native)
