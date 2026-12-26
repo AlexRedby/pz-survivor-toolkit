@@ -59,6 +59,7 @@
 
 ## Build 42.23 compatibility
 
+- [ ] Review organizedCategories source drift before regenerating ItemCategoryData.lua. With the current Workshop classifier, test_item_category_generation compares unequal even on the previous selected INI. Compare the relevant type and category changes against organized_categories_baseline.json, then verify the reviewed input with generate_item_categories.py --check and the source-backed parity test.
 - [ ] If the grouped Host `corpse-burn-last-starter` preparation check fails again, compare `CORPSE_FAILED` starts, exact hands, progress and server outcome. Require the exact transfer transaction and successful native callback before crediting any unsampled pickup. Preserve the body, early stop, debit and restoration checks.
 - [ ] If the intermittent `razor-restoration` Host timeout at `prepared` recurs after `restore-success`, use the `FAILED` event’s `waitingFor` and `actual` fields to identify why `new-primary-intent` stalled. Compare with the server’s `PREPARED` event and recheck both cases together.
 - [ ] If `razor-restoration` on Host times out at `running` in `empty-primary` after `restore-success`, compare `FAILED.actual` with `expected` and `RESTORE_BOUNDARY`. Trace the secondary hammer on both peers from `PREPARED` through the razor pickup and unequip before changing restoration or fixture setup.
@@ -70,7 +71,6 @@ Keep one owner for shared queue code and automatic restoration. Use the [existin
 
 # Next queue deliveries
 
-- [ ] Check whether the stock attachment menu or CleanUI repair can select a different screwdriver or donor after the waiting command passes its final check. Reproduce with unmodified SP and Host selectors before changing native expansion. Verify exact pickups, charges and cleanup if the selection changes.
 - [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip, waiting single weapon attachment installation/removal and carried CleanUI repair with one non-depleting donor. Reuse shared identity, dependency and cleanup ownership for other fetch/use/return groups and retire the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.
 - [ ] Continue effect-based migration using the common coverage ledger and retire each replaced family-local rule with its consumer. Keep the remaining shared-resource and verification gates below; diagnostics alone do not complete a migration.
 
