@@ -137,6 +137,16 @@ local function matches(item,saved)
 end
 Preparation.matches=matches
 
+-- A bag inside a reachable crate has its own inventory. Only the exact
+-- direct source qualifies for these tool returns.
+function Preparation.directWorldSource(source,actor)
+    local adapters=Toolkit.ActionQueueItemEditAdapters
+    local check=adapters and adapters.worldContainer
+    if not source or type(check)~='function' then return end
+    local chain=check(source,actor)
+    if type(chain)=='table' and #chain==1 and chain[1]==source then return source:getParent() end
+end
+
 -- Menu selection may use the root or a carried bag. A queued pickup must
 -- be an ordinary transfer from a carried container into that exact root.
 function Preparation.isCarried(actor, item, inventory)

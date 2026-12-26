@@ -58,6 +58,7 @@ local hashes = {ISAddFuelAction = 4284759792, ISLightFromLiterature = 3684576966
     ISLightFromKindle = 314037598, ISBBQAddFuel = 541222922, ISBBQLightFromLiterature = 1313125538,
     ISBBQLightFromPetrol = 1501433250, ISBBQLightFromKindle = 2588990961}
 local Proof = require "PZSurvivorToolkit/SourceProof"
+local Preparation = require "PZSurvivorToolkit/ActionQueueToolPreparation"
 local function sourceMatches(path, expected, mod)
     return Proof.matches("media/lua/" .. path, expected, mod)
 end
@@ -463,9 +464,7 @@ local function petrolResultVisible(action, target)
 end
 
 local function petrolWorldSource(source, actor)
-    local adapters = Toolkit.ActionQueueItemEditAdapters
-    local chain = adapters and adapters.worldContainer and adapters.worldContainer(source, actor)
-    return chain and #chain == 1 and source:getParent()
+    return Preparation.directWorldSource(source, actor)
 end
 
 local function withPetrolRestoration(callback, character, saved, lighter, can, ...)

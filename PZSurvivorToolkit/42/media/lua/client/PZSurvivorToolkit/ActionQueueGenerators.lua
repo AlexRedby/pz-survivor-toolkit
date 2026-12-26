@@ -184,9 +184,7 @@ local function fuelBody(action, target)
     return true
 end
 local function fuelWorldSource(source, actor)
-    local adapters = Toolkit.ActionQueueItemEditAdapters
-    local chain = adapters and adapters.worldContainer and adapters.worldContainer(source, actor)
-    return chain and #chain == 1 and source:getParent()
+    return Preparation.directWorldSource(source, actor)
 end
 local function fuelPreparation(action, target)
     if action.Type == "ISPathFindAction" or action.Type == "ISWalkToTimedAction" or action.Type == "ISQueueActionsAction" then return "ignore" end

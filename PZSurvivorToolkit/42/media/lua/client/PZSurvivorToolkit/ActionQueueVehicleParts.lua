@@ -119,10 +119,7 @@ local function paid(action,target,snapshot,serverOutcome)
         and (snapshot.nativeCompleted==true or mounted:getCondition()<snapshot.condition)
 end
 local function worldSource(source,actor)
-    local adapters=Toolkit.ActionQueueItemEditAdapters
-    if not adapters or not adapters.worldContainer then return end
-    local chain=adapters.worldContainer(source,actor)
-    return chain and #chain==1 and source:getParent()
+    return Preparation.directWorldSource(source,actor)
 end
 local function currentHelpers()
     local vehicleUtils=VehicleUtils

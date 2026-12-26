@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.231
+
+- Vehicle work, generator refuelling and petrol ignition now share a check that borrowed tools and cans return only to the exact shelf or crate they came from.
+
 ### 0.2.230
 
 - Borrowed tools stay in your inventory if the original shelf moves or its container is replaced while the game looks up the return destination.

@@ -5,7 +5,8 @@ require = function(module)
         return PZSurvivorToolkit.BulkActions.transferBinding and PZSurvivorToolkit.BulkActions
             or assert(loadfile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. module .. ".lua"))()
     end
-    if module == "PZSurvivorToolkit/ActionQueueMembership" then
+    if module == "PZSurvivorToolkit/ActionQueueMembership"
+        or module == "PZSurvivorToolkit/ActionQueueToolPreparation" then
         return assert(loadfile(ProjectRoot .. "/PZSurvivorToolkit/42/media/lua/client/" .. module .. ".lua"))()
     end
     if module == 'PZSurvivorToolkit/InventoryClasses' then return dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. module .. '.lua') end
@@ -644,6 +645,23 @@ do
             if queued.item==starter and queued.srcContainer==inventory then lighterReturn=queued end
         end
         local binding, targetState = captured.binding, captured.target
+        if scenario=='paid' then
+            local adapters, getParent = toolkit.ActionQueueItemEditAdapters, crate.getParent
+            local parent, chain = {}, {crate}
+            crate.getParent = function() return parent end
+            toolkit.ActionQueueItemEditAdapters = {worldContainer=function(source,actor)
+                assert(source==crate and actor==player)
+                return chain
+            end}
+            assert(binding.worldSource(crate,player)==parent)
+            chain = {crate,container()}
+            assert(not binding.worldSource(crate,player),'nested storage cannot earn a direct return')
+            chain = {container()}
+            assert(not binding.worldSource(crate,player),'lookup resolved a different crate')
+            chain = nil
+            assert(not binding.worldSource(crate,player),'storage is no longer reachable')
+            toolkit.ActionQueueItemEditAdapters, crate.getParent = adapters, getParent
+        end
         assert(binding.matchesBody(body,targetState))
         assert(binding.preparation(pickup,targetState)=='gear'
             and binding.preparation(lighterPickup,targetState)=='native-pickup'
