@@ -14,7 +14,8 @@ ACTION_TYPES = {'heavyPickup': 'ISInventoryTransferAction', 'pickup': 'ISInvento
 SHARED_STEP_CASE = 'shared-step-new-intent'
 SHARED_CANCEL_CASES = {'shared-full-origin', 'shared-unavailable-origin', SHARED_STEP_CASE}
 SHARED_CASES = SHARED_CANCEL_CASES | {'shared-complete-full-origin', 'shared-complete-unavailable-origin'}
-BELT_CASES = {'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace'}
+BELT_PENDING_CASE = 'belt-scissors-pending'
+BELT_CASES = {'belt-scissors', BELT_PENDING_CASE, 'belt-scissors-cancel', 'belt-scissors-replace'}
 CANCEL_CASES = {'heavy-stone-anvil-cancel', 'cancel-active', 'belt-scissors-cancel'} | SHARED_CANCEL_CASES
 ACTION_FIELDS = ('fromHotbar', 'role', 'type', 'actionRef', 'itemId', 'constructorDuration', 'hairStyle', 'equipPrimary', 'equipTwoHands')
 RETURNED_CASES = {'heavy-stone-anvil', 'restore-success', 'empty-primary', 'trim-scissors', 'cut-hair-scissors', 'two-handed-axe', 'one-handed-axe', 'mandatory-both-stone-wheel'}
@@ -29,7 +30,7 @@ HEAVY_CASES = {STOP_AFTER_PICKUP, 'heavy-stone-anvil-cancel', 'heavy-stone-anvil
 UNAVAILABLE_HEAVY = 'heavy-stone-anvil-unavailable'
 SHARED_HAND_CASES = TWO_HANDED_AXE_CASES | MANDATORY_BOTH_CASES | HEAVY_CASES
 EQUIPMENT_CASES = AXE_CASES | MANDATORY_BOTH_CASES | HEAVY_CASES
-PREPARATION_BOUNDARY_CASES = ONE_HANDED_AXE_CASES | MANDATORY_BOTH_CASES | HEAVY_CASES
+PREPARATION_BOUNDARY_CASES = ONE_HANDED_AXE_CASES | MANDATORY_BOTH_CASES | HEAVY_CASES | {BELT_PENDING_CASE}
 INTENT_CASES = {'heavy-stone-anvil-new-primary-intent', 'new-primary-intent', 'two-handed-axe-new-primary-intent', 'one-handed-axe-new-primary-intent', 'mandatory-both-wood-axe-new-primary-intent'}
 RESTORE_BOUNDARY_CASES = {'empty-primary'} | (EQUIPMENT_CASES - INTENT_CASES - CANCEL_CASES - {UNAVAILABLE_HEAVY, STOP_AFTER_PICKUP})
 SCISSORS_CASES = {'trim-scissors', 'cut-hair-scissors'} | SHARED_CASES
@@ -162,7 +163,9 @@ def expected(ids, authority, authority_wire=False):
             if item['id'] == ids['items']['previous']['id']: item['container'] = state
     row['tail']['pages'] = row['tail']['characterPages'] = ids['items']['tail']['total']
     if ids['case'] in BELT_CASES:
-        if ids['case'] in CANCEL_CASES: row['belt']['occupant'] = False
+        if ids['case'] in CANCEL_CASES or ids['case'] == BELT_PENDING_CASE:
+            row['primary'] = ids['items']['razor']['id']
+            row['belt']['occupant'] = False
         if ids['case'] == 'belt-scissors-replace':
             row['belt']['tool'].update(slot=-1, slotType='' if authority_wire else False, model='' if authority_wire else False)
             row['belt']['replacement'].update(slot=ids['beltIndex'], slotType='SmallBeltLeft', model='Belt Left Screwdriver')
@@ -349,6 +352,8 @@ def producer_errors(ev, roles, ids):
     errors = []
     prefix = ['approach'] if 'approach' in roles else []
     names = prefix + ([] if ids.get('case') in BELT_CASES else ['pickup']) + ['preparationEquip', 'trim', 'command']
+    if ids.get('case') == BELT_PENDING_CASE:
+        names.insert(1, 'pendingCheck')
     expected = [roles[name][0]['actionRef'] for name in names]
     entries = ev.get('producerEntries')
     if ev.get('producerQueue') != expected or type(entries) is not list or len(entries) != len(names):
@@ -356,10 +361,13 @@ def producer_errors(ev, roles, ids):
     token = operation_key(roles['trim'][0]['operationRef'])
     for index, (name, entry) in enumerate(zip(names, entries), 1):
         action = roles[name][0]
+        manual = ids.get('case') == BELT_PENDING_CASE and name == 'preparationEquip'
+        original = operation_key(action.get('originalOperationRef', action.get('operationRef')))
         if (entry.get('position') != index or entry.get('actionRef') != action['actionRef'] or entry.get('role') != name
-                or any(entry.get(key) is not True for key in ('sameToken', 'actorSame', 'queueEntrySame'))
-                or operation_key(entry.get('operationRef')) != token
-                or operation_key(action.get('originalOperationRef', action.get('operationRef'))) != token):
+                or entry.get('sameToken') is not (not manual)
+                or any(entry.get(key) is not True for key in ('actorSame', 'queueEntrySame'))
+                or operation_key(entry.get('operationRef')) != original
+                or (original == token) != (not manual)):
             errors.append('Producer queue array identity/position/actor/token differs: ' + name)
     approach = ev.get('approach')
     if not prefix:
@@ -1039,10 +1047,67 @@ def belt_endpoint_errors(value, ids, authority, kind):
     return [] if value == wanted else ['Exact authority/client belt slot, hands, root tool or native effects differ']
 
 
+def pending_belt_errors(ev, roles, ids, kind):
+    errors = []
+    try:
+        ordered = [roles[name][0] for name in ('preparationEquip', 'pendingCheck', 'trim', 'command', 'tail')]
+        equip, check, trim, command, tail = ordered
+        scissors = ids['items']['razor']['id']
+        pending = ev['pendingEquip']
+        if (pending.get('source') != 'ISInventoryPaneContextMenu.OnPrimaryWeapon'
+                or pending.get('actionRef') != equip['actionRef'] or pending.get('nativeRef') != equip['nativeRef']
+                or type(pending.get('nativeRef')) is not str or pending['nativeRef'] in ('', 'nil')
+                or pending.get('itemId') != scissors or pending.get('iconId') != scissors
+                or pending.get('snapshot') != ids['baseline'] or pending.get('nativePresent') is not True
+                or pending.get('pendingAfterProducer') is not True or not number(pending.get('delta')) or pending['delta'] != 0
+                or not number(pending.get('at')) or not equip['admittedAt'] <= pending['at'] <= equip['startedAt']
+                or type(pending.get('before')) is not int or pending['before'] != ev['initialRevision']
+                or type(pending.get('after')) is not int or pending['after'] <= pending['before']
+                or ev.get('finalIconId') != scissors):
+            errors.append('Manual primary belt input, revision, exact pending allocation or final icon differs')
+        if (equip.get('equipPrimary') is not True or equip.get('equipTwoHands') is not False
+                or equip.get('fromHotbar') is not True
+                or any(action.get('type') != 'ISQueueActionsAction' or action.get('itemId') is not False
+                       for action in (check, command))):
+            errors.append('Manual belt Equip or pending/cleanup command type differs')
+        admissions = [action.get('admittedAt') for action in ordered]
+        if (any(type(action.get('admissions')) is not int or action['admissions'] != 1 for action in ordered)
+                or not all(number(at) for at in admissions) or admissions != sorted(admissions)
+                or not equip['startedAt'] <= check['admittedAt'] <= trim['startedAt']
+                or len({action_key(action['actionRef']) for action in ordered}) != len(ordered)):
+            errors.append('Pending manual Equip, pre-trim check, grooming, cleanup and reader must admit once in order')
+
+        tokens = [action.get('operationRef') for action in (equip, trim, tail)]
+        if (any(type(token) is not str or token in ('', 'nil') for token in tokens)
+                or len(set(map(operation_key, tokens))) != len(tokens)):
+            errors.append('Manual belt Equip, grooming and independent reader require distinct live operations')
+        if any(action.get('transfers') != [] for action in ordered):
+            errors.append('Pending belt Equip created unexpected inventory transfers')
+        if kind == 'mp':
+            for action in (equip, trim, tail):
+                acks = action['ack']
+                states = [ack.get('state') for ack in acks]
+                if (states not in (['completed'], ['started', 'completed'])
+                        or any(type(ack.get('transaction')) is not int or not -128 <= ack['transaction'] <= 127 or ack['transaction'] == 0
+                               or not number(ack.get('at')) or ack['at'] < action['admittedAt'] for ack in acks)
+                        or len(acks) == 2 and (acks[0]['at'] > acks[1]['at']
+                            or any(acks[0].get(key) != acks[1].get(key) for key in ('kind', 'token', 'transaction', 'nativeRef')))):
+                    errors.append('Pending belt Host admission or completed native transaction differs: ' + action['role'])
+            if not any(ack.get('state') == 'started' and ack['at'] <= ev['preparationBoundary']['at'] for ack in trim['ack']):
+                errors.append('Pending belt grooming checkpoint preceded its native Host Started receipt')
+        elif any(action.get('ack') != [] for action in ordered):
+            errors.append('Pending belt SP unexpectedly reported Host acknowledgements')
+        errors.extend(preparation_boundary_errors(ev, roles, ids, kind))
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
+        errors.append('Malformed manual pending belt evidence: ' + str(error))
+    return errors
+
+
 def check_belt_case(row, selection, prepared, verified):
     errors = []
     try:
         ids=row['ids']; ev=row['evidence']; case=row['id']; kind=selection['kind']; canceled=case in CANCEL_CASES
+        pending = case == BELT_PENDING_CASE
         if (ids != prepared or ids['case'] != case or row.get('status') != 'passed' or row.get('actor') != 'client1'
                 or row.get('kind') != kind or row.get('mode') != 'toolkit'):
             raise ValueError('belt case identity differs')
@@ -1061,7 +1126,8 @@ def check_belt_case(row, selection, prepared, verified):
         roles={}
         for action in ev['actions']: roles.setdefault(action['role'], []).append(action)
         required={'preparationEquip','trim','tail','command'}
-        if not canceled: required.add('restore')
+        if pending: required.add('pendingCheck')
+        elif not canceled: required.add('restore')
         if case == 'belt-scissors-replace': required.update(('slotDetach','slotAttach'))
         if set(roles) != required or any(len(value) != 1 for name,value in roles.items()):
             raise ValueError('belt native producer/cleanup topology differs')
@@ -1071,22 +1137,25 @@ def check_belt_case(row, selection, prepared, verified):
         get=lambda name: roles[name][0]
         equip,trim,tail=(get(name) for name in ('preparationEquip','trim','tail'))
         native_roles=[('preparationEquip','ISEquipWeaponAction','razor'),('trim','ISTrimBeard','razor'),('tail','ISReadABook','tail')]
-        if not canceled: native_roles.append(('restore','ISEquipWeaponAction','previous'))
+        if not canceled and not pending: native_roles.append(('restore','ISEquipWeaponAction','previous'))
         for name,kind_name,item in native_roles:
             action=get(name)
             if (action['type'] != kind_name or action.get('itemId') != ids['items'][item]['id']
                     or any(action.get(key) is not True for key in ('allocated','started','progress'))
                     or not number(action.get('effectiveDuration')) or action['effectiveDuration'] <= 1):
                 errors.append('Belt native allocation/progress/item differs: '+name)
-            errors.extend(lifecycle_errors(action,kind,canceled and name=='trim'))
-        if equip.get('fromHotbar') is not True or not canceled and get('restore').get('fromHotbar') is not False:
+            if not (pending and name == 'preparationEquip'):
+                errors.extend(lifecycle_errors(action,kind,canceled and name=='trim'))
+        if equip.get('fromHotbar') is not True or not canceled and not pending and get('restore').get('fromHotbar') is not False:
             errors.append('Belt native equip hotbar origin or plain hand restoration differs')
-        if not equip['startedAt'] <= trim['startedAt'] <= (tail if canceled else get('restore'))['startedAt'] <= tail['startedAt']:
+        if not equip['startedAt'] <= trim['startedAt'] <= (tail if canceled or pending else get('restore'))['startedAt'] <= tail['startedAt']:
             errors.append('Belt native grooming/restore/reader ordering differs')
         token=operation_key(trim['operationRef'])
-        if operation_key(equip['operationRef']) != token or operation_key(tail['operationRef']) == token:
+        if (operation_key(equip['operationRef']) == token) != (not pending) or operation_key(tail['operationRef']) == token:
             errors.append('Belt producer ownership or independent reader token differs')
-        if canceled:
+        if pending:
+            errors.extend(pending_belt_errors(ev, roles, ids, kind))
+        elif canceled:
             errors.extend(control_errors(ev,roles,ids,kind))
             errors.extend(canceled_cleanup_errors(roles))
         elif operation_key(get('restore')['operationRef']) != token:
@@ -1166,7 +1235,7 @@ def verify(root, selection, catalog):
             issues.append('Raw exact native action records differ from published case actions')
         if [value for _, value in intent_rows] != [dict(case=row['id'], observation=row['evidence']['intent']) for _, row in rows if 'intent' in row['evidence']]:
             issues.append('Raw accepted primary intent records differ')
-        for marker, field in (('PICKUP_STOP', 'pickupStop'), ('CONTROL', 'control'), ('BLOCKED', 'blocked'), ('KEEP', 'keep'), ('ORIGIN_REPLICA', 'originReplica'), ('RESTORE_BOUNDARY', 'restoreBoundary'), ('PREPARATION_BOUNDARY', 'preparationBoundary'), ('REPLACEMENT', 'replacement'), ('SHARED', 'shared'), ('SECOND_BOUNDARY', 'secondBoundary'), ('EXPLICIT_BOUNDARY', 'explicitBoundary')):
+        for marker, field in (('PICKUP_STOP', 'pickupStop'), ('CONTROL', 'control'), ('BLOCKED', 'blocked'), ('KEEP', 'keep'), ('ORIGIN_REPLICA', 'originReplica'), ('RESTORE_BOUNDARY', 'restoreBoundary'), ('PREPARATION_BOUNDARY', 'preparationBoundary'), ('PENDING_EQUIP', 'pendingEquip'), ('REPLACEMENT', 'replacement'), ('SHARED', 'shared'), ('SECOND_BOUNDARY', 'secondBoundary'), ('EXPLICIT_BOUNDARY', 'explicitBoundary')):
             values = records(client, PREFIX + marker + ' ')
             observations = [(row['id'], row['evidence'][field]) for _, row in rows if field in row['evidence']]
             if marker == 'ORIGIN_REPLICA':
@@ -1219,7 +1288,7 @@ def verify(root, selection, catalog):
         if [value for _, value in origins] != wanted_origins or [value for _, value in client_origins] != wanted_origins:
             issues.append('Independent raw authority/client origin intervention observations differ')
         if selection['kind'] == 'mp' and (records(client, PREFIX + 'ORIGIN ') or records(authority, PREFIX + 'ORIGIN_CLIENT ')
-                or any(records(authority, PREFIX + marker + ' ') for marker in ('PICKUP_STOP', 'CONTROL', 'BLOCKED', 'KEEP', 'RETOKEN', 'CANCEL_NATIVE', 'ORIGIN_REPLICA', 'EDITOR', 'RESTORE_BOUNDARY', 'PREPARATION_BOUNDARY', 'HAND_AUTHORITY', 'EXPLICIT_BOUNDARY'))):
+                or any(records(authority, PREFIX + marker + ' ') for marker in ('PICKUP_STOP', 'CONTROL', 'BLOCKED', 'KEEP', 'RETOKEN', 'CANCEL_NATIVE', 'ORIGIN_REPLICA', 'EDITOR', 'RESTORE_BOUNDARY', 'PREPARATION_BOUNDARY', 'PENDING_EQUIP', 'HAND_AUTHORITY', 'EXPLICIT_BOUNDARY'))):
             issues.append('Live razor control/origin evidence emitted by wrong process')
         for position, value in origins:
             index = cases.index(value['case'])

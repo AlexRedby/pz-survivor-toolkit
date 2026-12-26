@@ -93,7 +93,11 @@ local function role(action)
    return({razor='preparationEquip',previous='restore',replacement='explicitEquip'})[name]or'unknown'
   end end
  end
- if action.Type=='ISQueueActionsAction'then return exactApproach(action)and'approach'or'command'end
+ if action.Type=='ISQueueActionsAction'then
+  if exactApproach(action)then return 'approach'end
+  if F.beltPendingCase(ids.case)and not actions.trim then return 'pendingCheck'end
+  return 'command'
+ end
  return 'unknown'
 end
 local function track(action)
@@ -193,6 +197,7 @@ assert(T.ActionQueueLifecycle.registerObserver('fixture-razor-restoration',{
    local restore=assert(actions.restore);acknowledge(restore,assert(tracks[restore]))
   end
   row.admittedAt=getTimestampMs();observeEditor('native-admission',action)
+  if F.beltPendingCase(ids.case)then row.admissions=(row.admissions or 0)+1 end
   if F.restoreBoundaryCase(ids.case)and row.role=='returned'then
    local restore=assert(actions.restore);local restored=assert(tracks[restore])
    evidence.restoreBoundary={at=getTimestampMs(),actionRef=restored.actionRef,nativeRef=tostring(restore.action),
@@ -310,6 +315,25 @@ local function beltReady()
  end
  return ready
 end
+local function pendingGrip()
+ local player=getPlayer();local queue=q()
+ local tool=assert(F.find(player,ids.items.razor.id))
+ local bar=assert(getPlayerHotbar(player:getPlayerNum()))
+ ISInventoryPaneContextMenu.OnPrimaryWeapon({tool},player:getPlayerNum())
+ local manual=queue.current
+ assert(#queue.queue==1 and queue.queue[1]==manual and manual and manual.Type=='ISEquipWeaponAction'
+  and manual.item==tool and manual.primary and not manual.twoHands and manual.fromHotbar and manual.hotbar==bar
+  and manual.maxTimeInit==50 and manual.action and manual.maxTime>1 and manual:getJobDelta()==0
+  and player:getCharacterActions():contains(manual.action),'Equip Primary did not allocate one exact pending native belt equip')
+ local row=track(manual);row.native=manual.action;row.allocated=true
+ local observation={source='ISInventoryPaneContextMenu.OnPrimaryWeapon',at=getTimestampMs(),actionRef=row.actionRef,
+  nativeRef=tostring(row.native),itemId=row.itemId,before=evidence.initialRevision,after=T.ActionQueueTidyIntent.primaryRequestRevision(player),
+  delta=manual:getJobDelta(),nativePresent=true,iconId=bar.attachedItems[ids.beltIndex]==tool and tool:getID()or false,snapshot=F.snapshot(state)}
+ assert(type(observation.after)=='number'and observation.after>observation.before and observation.iconId==row.itemId
+  and #row.events==0 and F.same(observation.snapshot,ids.baseline),'manual intent changed the exact belt baseline before grooming')
+ evidence.pendingEquip=observation
+ return manual
+end
 local function produce()
  assert(empty()and F.same(F.snapshot(state),ids.baseline),'native producer baseline differs')
  assert(beltReady(),'exact native belt cache/slot not ready at menu boundary')
@@ -363,12 +387,24 @@ local function produce()
  assert(evidence.handSeed.requiresBoth==(F.mandatoryCase(ids.case)or F.heavyCase(ids.case))and evidence.handSeed.supportsTwo==weapon,
   'authority initial item mandatory/optional both-hands contract differs')
  phase='running'
+ local manual
+ if F.beltPendingCase(ids.case)then manual=pendingGrip()end
  if cut then ISCharacterScreen.onCutHair(getPlayer(),ids.targetHair,300)
  else ISCharacterScreen.onTrimBeard(getPlayer(),ids.targetBeard)end
  for _,action in ipairs(q().queue)do track(action)end
  assert((F.beltCase(ids.case)or actions.pickup)and actions.preparationEquip and actions.trim,'actual razor menu did not produce native pickup/equip/trim')
  local queue=q();local list=queue.queue;local prefix=actions.approach and 1 or 0
  local expected=F.beltCase(ids.case)and{'preparationEquip','trim','command'}or prefix==1 and {'approach','pickup','preparationEquip','trim','command'}or{'pickup','preparationEquip','trim','command'}
+ if manual then
+  expected={'preparationEquip','pendingCheck','trim','command'}
+  local row=tracks[manual]
+  assert(queue.current==manual and actions.preparationEquip==manual and manual.action==row.native
+   and getPlayer():getCharacterActions():contains(row.native)and manual:getJobDelta()==0 and #row.events==0
+   and actions.trim.item==manual.item and not actions.trim.action and F.same(F.snapshot(state),ids.baseline),
+   'grooming submission did not preserve the exact pending manual belt equip')
+  evidence.pendingEquip.pendingAfterProducer=true
+  raw('PENDING_EQUIP',{case=ids.case,observation=evidence.pendingEquip})
+ end
  assert(#list==#expected,'actual producer cleanup topology differs')
  evidence.producerQueue,evidence.producerEntries={},{}
  for position,action in ipairs(list)do
@@ -389,7 +425,8 @@ local function produce()
    operationRef=tostring(action.toolkitQueueOperation),queueSame=q()==queue,listSame=queue.queue==list,queueEntrySame=list[1]==action}
  end
  for position,entry in ipairs(evidence.producerEntries)do
-  assert(list[position]and tracks[list[position]].actionRef==entry.actionRef and entry.sameToken and entry.actorSame
+  assert(list[position]and tracks[list[position]].actionRef==entry.actionRef
+   and entry.sameToken==(list[position]~=manual)and entry.actorSame
    and entry.queueEntrySame and q()==queue and queue.queue==list,'producer receipt escaped exact queue array/token/actor')
  end
  if F.sharedCase(ids.case)then return end
@@ -595,10 +632,15 @@ local function observe()
  -- Use the same current Started receipt required by the grooming cancel policy.
  if row.progress and q().current==trim and (not isClient() or row.receipt
   and T.ActionQueueAcknowledgements.state(trim,row.receipt)=='started') then
-  if(F.oneHandedCase(ids.case)or F.mandatoryCase(ids.case)or F.heavyCase(ids.case))and not evidence.preparationBoundary then
+  if(F.oneHandedCase(ids.case)or F.mandatoryCase(ids.case)or F.heavyCase(ids.case)or F.beltPendingCase(ids.case))and not evidence.preparationBoundary then
    local prepared=assert(actions.preparationEquip);local equipped=assert(tracks[prepared])
    evidence.preparationBoundary={at=getTimestampMs(),actionRef=equipped.actionRef,nativeRef=tostring(prepared.action),
     groomingRef=row.actionRef,groomingNative=tostring(trim.action),groomingDelta=trim:getJobDelta(),snapshot=F.snapshot(state)}
+   if F.beltPendingCase(ids.case)then
+    local snapshot=evidence.preparationBoundary.snapshot
+    assert(snapshot.primary==ids.items.razor.id and snapshot.belt.occupant==false
+     and F.same(snapshot.belt.tool,ids.baseline.belt.tool),'grooming advanced before the exact belt scissors reached the hand')
+   end
    raw('PREPARATION_BOUNDARY',{case=ids.case,observation=evidence.preparationBoundary})
   end
   if F.unavailableHeavy(ids.case)and not heavyRequestedAt then
@@ -773,6 +815,23 @@ require('QueuePreflight').onTick(Events,function()
    elseif F.beltCase(ids.case)then
     assert(not actions.pickup and not actions.returned and #debts==0,'belt tool created inventory loan/debt')
     if ids.case=='belt-scissors-replace'then assert(evidence.replacement and actions.slotAttach and actions.slotDetach ,'newer native slot intent lost native actions')
+    elseif F.beltPendingCase(ids.case)then
+     local manual=tracks[actions.preparationEquip];local check=tracks[actions.pendingCheck]
+     assert(not actions.restore and evidence.preparationBoundary and manual.admissions==1 and manual.allocated and manual.progress
+      and check.admissions==1 and check.admittedAt<=tracks[actions.trim].admittedAt,
+      'manual belt equip or pending check did not run exactly once')
+     local phases=isClient()and{'perform'}or{'perform','complete'}
+     assert(#manual.events==#phases*2,'duplicate or missing native manual Equip completion')
+     for i,boundary in ipairs(phases)do
+      local first,last=manual.events[i*2-1],manual.events[i*2]
+      assert(first.phase==boundary and first.boundary=='begin'and last.phase==boundary and last.boundary=='finish'
+       and last.succeeded and first.nativeRef==evidence.pendingEquip.nativeRef and last.nativeRef==first.nativeRef,
+       'native manual Equip completion differs from the original allocation')
+     end
+     if isClient()then
+      if not manual.lastAck or manual.lastAck=='started'then return end
+      assert(manual.lastAck=='completed','Host did not complete the exact pending Equip')
+     end
     elseif F.cancelCase(ids.case)then assert(not actions.restore,'unfinished belt grooming restored the old grip')
     else assert(actions.restore,'belt grooming hand restoration missing')end
     if F.cancelCase(ids.case)then assert(evidence.control and evidence.control.nativeStop.after,'belt active cancel lacked native stop')end
@@ -800,6 +859,11 @@ require('QueuePreflight').onTick(Events,function()
     else assert(#debts==1 and debts[1].itemId==ids.items.razor.id and debts[1].state=='blocked','unpaid blocked razor debt missing')end
    end
    if not F.verify(state)then return end
+   if F.beltPendingCase(ids.case)then
+    local bar=assert(getPlayerHotbar(player:getPlayerNum()));local tool=assert(F.find(player,ids.items.razor.id))
+    assert(bar.attachedItems[ids.beltIndex]==tool,'primary scissors lost the native belt icon')
+    evidence.finalIconId=tool:getID()
+   end
    quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<500 then return end
    evidence.debts=debts;evidence.queueIdle=true;evidence.nativeCallbacksUntouched=callbacksUnchanged();phase='verified';request('Verify')
   elseif phase=='verified'and receipt then

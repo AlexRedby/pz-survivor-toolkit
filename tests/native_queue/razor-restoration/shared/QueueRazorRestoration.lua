@@ -3,7 +3,8 @@ local F={}
 function F.sharedStepCase(case)return case=='shared-step-new-intent'end
 function F.sharedCase(case)return F.sharedStepCase(case)or case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='shared-complete-full-origin'or case=='shared-complete-unavailable-origin'end
 function F.unavailableOrigin(case)return case=='unavailable-origin'or case=='shared-unavailable-origin'or case=='shared-complete-unavailable-origin'end
-function F.beltCase(case)return case=='belt-scissors'or case=='belt-scissors-cancel'or case=='belt-scissors-replace'end
+function F.beltPendingCase(case)return case=='belt-scissors-pending'end
+function F.beltCase(case)return case=='belt-scissors'or F.beltPendingCase(case)or case=='belt-scissors-cancel'or case=='belt-scissors-replace'end
 function F.cancelCase(case)return case=='heavy-stone-anvil-cancel'or F.sharedStepCase(case)or case=='shared-full-origin'or case=='shared-unavailable-origin'or case=='cancel-active'or case=='belt-scissors-cancel'end
 function F.beltSnapshot(s)
  if not F.beltCase(s.ids.case)then return end
@@ -280,8 +281,9 @@ function F.expected(ids,authorityWire)
  end
  row.tail.pages=ids.items.tail.total;row.tail.characterPages=ids.items.tail.total
  if F.beltCase(ids.case)then
-  row.primary=ids.items[F.cancelCase(ids.case)and'razor'or'previous'].id
-  if F.cancelCase(ids.case)then row.belt.occupant=false end
+  local keepsTool=F.cancelCase(ids.case)or F.beltPendingCase(ids.case)
+  row.primary=ids.items[keepsTool and'razor'or'previous'].id
+  if keepsTool then row.belt.occupant=false end
   if ids.case=='belt-scissors-replace'then
    row.belt.tool.slot=-1
    -- Native Host SyncItemFields encodes nil strings as UTF length zero;

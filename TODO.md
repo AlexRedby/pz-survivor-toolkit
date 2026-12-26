@@ -14,7 +14,6 @@ Keep one owner for shared queue code and automatic restoration. Use the [existin
 
 # Next queue deliveries
 
-- [ ] Fix the second native Equip when haircut or beard trimming follows a manual belt-scissors choice. Reuse the checked hotbar slot and queue position, preserve a withdrawn choice's original preparation and cleanup, and keep the player's hands and the next command after a real selection. Check both editor modes on game sources and the paid grooming result in selected-pack SP and menu Host.
 - [ ] Extend the qualified equipment contract beyond untouched carried fetch/equip, waiting single weapon attachment installation/removal and carried CleanUI repair with one donor that leaves a usable remainder or disappears without replacement. Reuse shared identity, dependency and cleanup ownership for other fetch/use/return groups and retire the checks it supersedes. Qualify Host proxy replacement, active interruption, hotbar/worn/heavy/activation branches and native entity registration separately. Hammer's Script+Attributes components remain protected until their effects are proved. Native admission/outcomes remain authoritative; no replay or future inventory-space credit.
 - [ ] Continue effect-based migration using the common coverage ledger and retire each replaced family-local rule with its consumer. Keep the remaining shared-resource and verification gates below; diagnostics alone do not complete a migration.
 

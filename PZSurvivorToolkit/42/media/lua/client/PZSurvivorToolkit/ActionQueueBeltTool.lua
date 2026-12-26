@@ -17,10 +17,11 @@ local function native(hotbar)
   and ISHotbar.isItemAttached==helpers.attached and ISHotbar.setAttachAnim==helpers.animate
   and hotbar and hotbar.isItemAttached==helpers.attached and hotbar.setAttachAnim==helpers.animate
 end
-local function state(actor,item,allowDetached,back)
- local attachment=back and 'Shovel'or 'Screwdriver'
+local scissors={fullType='Base.Scissors',attachment='Screwdriver'}
+local rod={fullType='Base.FishingRod',attachment='Shovel'}
+local function state(actor,item,profile,allowDetached)
  if not instanceof(item,'InventoryItem')or getClassSimpleName(item)~='HandWeapon'
-  or item:getFullType()~=(back and 'Base.FishingRod'or 'Base.Scissors')or item:getAttachmentType()~=attachment
+  or item:getFullType()~=profile.fullType or item:getAttachmentType()~=profile.attachment
   or item:getContainer()~=actor:getInventory()or actor:getInventory():getItemById(item:getID())~=item
   or item:isBroken()or item:getIsCraftingConsumed()or item:canBeActivated()
   or item:isForceDropHeavyItem()or item:isRequiresEquippedBothHands()or actor:isEquippedClothing(item)then return end
@@ -43,8 +44,8 @@ local function state(actor,item,allowDetached,back)
   or type(definition.attachments)~='table'or getmetatable(definition.attachments)
   or type(definition.animset)~='string'or definition.animset==''
   or hotbar.attachedItems[index]~=item or not hotbar:isItemAttached(item)then return end
- local assigned=definition.attachments[attachment]
- if back then
+ local assigned=definition.attachments[profile.attachment]
+ if profile==rod then
   -- With a backpack, the native Back slot can use a replacement model.
   local replacements=hotbar.replacements
   if kind~='Back'or definition.name~='Back'or assigned~='Shovel Back'
@@ -65,30 +66,36 @@ local function state(actor,item,allowDetached,back)
  return {item=item,hotbar=hotbar,index=index,kind=kind,model=model,definition=definition}
 end
 function Belt.capture(actor,item)
- local ok,result=pcall(state,actor,item,false)
+ local ok,result=pcall(state,actor,item,scissors)
  if ok then return result end
 end
 function Belt.current(actor,item)
  -- A newer native detach/replacement clears assignment metadata. In that case
  -- ordinary hand cleanup is safe and must never resurrect the original slot.
- local ok,result=pcall(state,actor,item,true)
+ local ok,result=pcall(state,actor,item,scissors,true)
  if ok then return result end
 end
--- A rod already in hand only satisfies the native Equip after the manual
--- command has removed its model. Never change the assignment here.
-function Belt.rodGrip(actor,item)
- local ok,original=pcall(state,actor,item,false,true)
- if not ok or not original then return end
+-- A manual Equip can satisfy the grip and still have work left on the
+-- attached model. Retain the native Equip unless both effects are visible.
+local function detachedGrip(actor,original,profile)
+ local item=original.item
  local function ready()
-  local current=state(actor,item,false,true)
+  local current=state(actor,item,profile)
   return current and current.hotbar==original.hotbar and current.index==original.index
-   and current.model==original.model and current.definition==original.definition
+   and current.kind==original.kind and current.model==original.model and current.definition==original.definition
    and not actor:getAttachedItem(current.model)and not actor:getAttachedItems():contains(item)
  end
  return function(value)
   if value~=item then return false end
   local checked,detached=pcall(ready)
   return checked and detached==true
- end,original.hotbar
+ end
+end
+function Belt.scissorsGrip(actor,original)
+ return detachedGrip(actor,original,scissors)
+end
+function Belt.rodGrip(actor,item)
+ local ok,original=pcall(state,actor,item,rod)
+ if ok and original then return detachedGrip(actor,original,rod),original.hotbar end
 end
 return Belt

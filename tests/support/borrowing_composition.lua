@@ -418,7 +418,7 @@ return function(client,options)
         value.getLearnedRecipes=function()return list({})end
         value.setJobDelta=function()end;value.setJobType=function()end;value.setAlreadyReadPages=function()end
         value.getJobType=function()return 'Transfer'end;value.getName=function()return 'Book'end;value.getDisplayName=value.getName
-        for _,name in ipairs({'isFavorite','getIsCraftingConsumed','hasTag','isHumanCorpse','hasModData','IsClothing','canBeActivated','isForceDropHeavyItem','isOnGroundOrInsideBagOnSquare'})do value[name]=function()return false end end
+        for _,name in ipairs({'isFavorite','isBroken','getIsCraftingConsumed','hasTag','isHumanCorpse','hasModData','IsClothing','canBeActivated','isForceDropHeavyItem','isOnGroundOrInsideBagOnSquare'})do value[name]=function()return false end end
         value.getWorldItem=function()end;value.getEquipParent=function()end;value.getReadType=function()end
         value.getAttachedSlot=function()return -1 end
         value.isRequiresEquippedBothHands=function()return false end;value.IsInventoryContainer=function()return false end

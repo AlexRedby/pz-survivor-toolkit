@@ -81,6 +81,12 @@ local function beginSelection(episode, action, settlement)
     return true
 end
 
+local function beltCheck(episode, callback)
+    local row = command(episode.actor, callback)
+    episode.equipCheck = row
+    return row
+end
+
 local function observeEquip(episode, action, settlement)
     local actor, tool = episode.actor, episode.tool
     local function guard(value)
@@ -130,6 +136,11 @@ local function observeEquip(episode, action, settlement)
             return episode.hand ~= nil
         end,
     })
+    if episode.belt and episode.equipHandle then
+        episode.queue = ISTimedActionQueue.queues[actor]
+        Preparation.deferEquipment(episode, actor:getInventory(), action, episode.selection,
+            guard, beltCheck, Belt.scissorsGrip(actor, episode.belt))
+    end
 end
 
 function Razor.observe(episode, action)
@@ -279,8 +290,10 @@ function Razor.finish(episode)
     local body, actor = episode.body, episode.actor
     local token = body.toolkitQueueOperation
     local queue = ISTimedActionQueue.queues[actor]
+    local preparation = episode.equipCheck or episode.equip
     if not token or episode.pickup and episode.pickup.toolkitQueueOperation ~= token or episode.equip.toolkitQueueOperation ~= token
-        or not queue or queue.queue[#queue.queue] ~= body or queue.queue[#queue.queue - 1] ~= episode.equip
+        or episode.equipCheck and (preparation.toolkitQueueOperation ~= token or not Toolkit.ActionQueueOperations.isCommand(preparation))
+        or not queue or queue.queue[#queue.queue] ~= body or queue.queue[#queue.queue - 1] ~= preparation
         or not Toolkit.ActionQueueDefinitions.inspect(body) or not episode.source() then return end
     local parent
     parent = command(actor, function() restore(episode, parent) end)

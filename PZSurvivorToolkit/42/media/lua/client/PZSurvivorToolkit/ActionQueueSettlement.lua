@@ -263,11 +263,21 @@ function Settlement.beginIndependentRestoration(episode, action)
     local alarm = Toolkit.ActionQueueRadialAlarm
     local alarmPickup = alarm and executionProof.closure(alarm.ownsPickup, "ActionQueueRadialAlarm.lua")
         and alarm.ownsPickup(episode, action) == true
+    local beltCheck
     if not craftPickup and not wringPickup and not fluidPickup and not dryPickup and not worldPickup and not fishingPickup and not healthPickup and not alarmPickup then
         local producer = Toolkit.ActionQueueRazorProducer
         if not producer or not executionProof.closure(producer.owns, "ActionQueueRazorProducer.lua")
-            or not producer.owns(episode) or (action ~= episode.pickup and not (episode.belt and action == episode.equip))
-            or action ~= episode.currentAction then return false end
+            or not producer.owns(episode) then return false end
+        local current = episode.currentAction
+        if not current or current ~= episode.pickup and not (episode.belt and current == episode.equip) then return false end
+        if action ~= current then
+            -- Only the sealed command sitting in this belt Equip's place
+            -- can share its editor-off lifecycle. It earns no grip itself.
+            if not episode.belt or current ~= episode.equip or action ~= episode.equipCheck
+                or action.toolkitQueueOperation ~= current.toolkitQueueOperation
+                or not Toolkit.ActionQueueOperations.isCommand(action) then return false end
+            beltCheck = true
+        end
     end
     if action.character ~= episode.actor then return false end
     local token = action.toolkitQueueOperation
@@ -281,7 +291,7 @@ function Settlement.beginIndependentRestoration(episode, action)
         record.craftPickups = record.craftPickups or {}
         record.craftPickups[action] = true
     end
-    if worldPickup or healthPickup or fishingPickup then
+    if worldPickup or healthPickup or fishingPickup or beltCheck then
         record.restorationPreparations = record.restorationPreparations or {}
         record.restorationPreparations[action] = true
     end

@@ -55,6 +55,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.250
+
+- Haircuts and beard trims now honor a pending manual selection of belt scissors. They no longer repeat the equip and drop the following command. If the selection is withdrawn, grooming still takes the scissors and restores the previous hand.
+
 ### 0.2.249
 
 - Fishing tackle changes now keep a rod already selected from the Back slot in the primary hand without equipping it twice. The hotbar icon stays in place, and the original secondary item can return after the work finishes.

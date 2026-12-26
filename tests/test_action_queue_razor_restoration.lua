@@ -451,18 +451,91 @@ do
         'a new queued cleanup ignored opt-out after a preceding return settled')
     assert(#f.effects==3 and f.player:getHumanVisual().hair=='Bald','active-return opt-out replayed payment or lost later native grooming')
 end
-string.contains=originalContains
-
-local function finishBeltTrim(editor,occupied)
+local function beltTools(editor,occupied)
  local f=create(false,{p4=false,razor=true,queue=editor,belt=true})
- local e,q,t=f.env,f.queue,f.env.PZSurvivorToolkit
+ local t=f.env.PZSurvivorToolkit
  local scissors=f.tool(851,'Base.Scissors',f.inventory)
+ scissors.getCondition=function()return 3 end
  local secondary=f.tool(852,'Base.Pen',f.inventory)
  local previous=occupied and f.tool(855,'Base.Hammer',f.inventory) or nil
  f.player.primary,f.player.secondary=previous,secondary
  local slot=f.hotbar.availableSlot[2].def
  f.hotbar:attachItem(scissors,slot.attachments.Screwdriver,2,slot,false)
  assert(t.ActionQueueRazorRestoration.enabled(f.player),'default P4-free startup did not enable native belt tools')
+ return f,scissors,secondary,slot,previous
+end
+
+-- A native Equip that reaches complete with the same grip returns false.
+-- It must not erase the selected haircut/trim or the independent next choice.
+for _,editor in ipairs({true,false})do
+ for _,cut in ipairs({true,false})do
+  local f,scissors,secondary,slot=beltTools(editor,true)
+  local q,screen=f.queue,f.env.ISCharacterScreen
+  local _,manual=f.queueManualEquip(scissors)
+  f.start(manual)
+  if cut then screen.onCutHair(f.player,'Bald',300)else screen.onTrimBeard(f.player,'Moustache')end
+  local nextTool=f.tool(856,'Base.Screwdriver',f.inventory)
+  local _,tail=f.queueManualEquip(nextTool)
+  f.dispatch(manual,'perform')
+  for _=1,10 do
+   if q.current==tail then break end
+   local row=assert(q.current,'pending scissors lost the next manual choice')
+   assert(row.Type~='ISEquipWeaponAction'and row.Type~='ISUnequipAction','repeated or restored the manual belt grip')
+   f.start(row);f.dispatch(row,'perform')
+  end
+  assert(q.current==tail,'pending scissors failed to reach the next choice')
+  local visual=f.player:getHumanVisual()
+  assert((cut and visual.hair=='Bald'and f.player.hairGrowthResets==1 or not cut and visual.beard=='Moustache')
+   and f.player.primary==scissors and f.player.secondary==secondary and f.hotbar.attachedItems[2]==scissors
+   and not f.player:getAttachedItem(slot.attachments.Screwdriver)and #f.effects==0,'paid grooming changed the manual grip')
+  f.start(tail);f.dispatch(tail,'perform')
+  assert(not q.current and f.player.primary==nextTool and f.player.secondary==secondary)
+ end
+end
+-- If the manual row was removed, or lost its effect, the original Equip
+-- must still work. Only this real automatic grip earns hand restoration.
+for _,withdraw in ipairs({true,false})do
+ for _,editor in ipairs({true,false})do
+  local f,scissors,secondary,_,previous=beltTools(editor,true)
+  local q,menu=f.queue,f.env.ISInventoryPaneContextMenu
+  if withdraw then menu.readItem(f.book(857,f.inventory),0)end
+  local _,manual=f.queueManualEquip(scissors)
+  f.env.ISCharacterScreen.onTrimBeard(f.player,'Moustache')
+  if withdraw then
+   q:removeFromQueue(manual)
+  else
+   local changed=false
+   f.afterEquip(scissors,function()
+    if changed then return end
+    changed=true
+    f.player:setPrimaryHandItem(previous)
+   end)
+  end
+  local equipped,restored=false,false
+  for _=1,12 do
+   local row=q.current
+   if not row then break end
+   if row.Type=='ISEquipWeaponAction'and row~=manual then
+    if row.item==scissors then
+     assert(not equipped and row.fromHotbar and row.primary and not row.twoHands)
+     equipped=true
+    else
+     assert(equipped and not restored and row.item==previous)
+     restored=true
+    end
+   end
+   f.start(row);f.dispatch(row,'perform')
+  end
+  assert(not q.current and equipped and restored and f.player.primary==previous and f.player.secondary==secondary
+   and f.player:getHumanVisual().beard=='Moustache'and f.hotbar.attachedItems[2]==scissors
+   and #f.effects==0,'missing native belt preparation or its earned cleanup')
+ end
+end
+string.contains=originalContains
+
+local function finishBeltTrim(editor,occupied)
+ local f,scissors,secondary,slot,previous=beltTools(editor,occupied)
+ local e,q,t=f.env,f.queue,f.env.PZSurvivorToolkit
  e.ISCharacterScreen.onTrimBeard(f.player,'Moustache')
  assert(#q.queue==3,'belt grooming added a pickup/borrowed-return continuation or lost its cleanup')
  local equip,body,cleanup=unpack(q.queue)

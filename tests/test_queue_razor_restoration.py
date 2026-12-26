@@ -66,6 +66,48 @@ def control_observation(case):
     return ids, roles, ev
 
 
+def belt_pending_observation(kind):
+    ids, _, _ = control_observation('belt-scissors-pending')
+    scissors, book = (ids['items'][name]['id'] for name in ('razor', 'tail'))
+    specs = (
+        ('preparationEquip', 'ISEquipWeaponAction', scissors, 'manual', 1),
+        ('pendingCheck', 'ISQueueActionsAction', False, 'grooming', 4),
+        ('trim', 'ISTrimBeard', scissors, 'grooming', 5),
+        ('command', 'ISQueueActionsAction', False, 'grooming', 8),
+        ('tail', 'ISReadABook', book, 'reading', 9),
+    )
+    phases = ('perform', 'complete') if kind == 'sp' else ('perform',)
+    roles = {}
+    for role, action_type, item, operation, admitted in specs:
+        action = dict(role=role, actionRef=role, type=action_type, operationRef=operation, itemId=item,
+                      admissions=1, admittedAt=admitted, startedAt=admitted + 1, nativeRef='native-' + role,
+                      ack=[], transfers=[])
+        action['events'] = [dict(boundary=boundary, phase=phase, nativeRef=action['nativeRef'], at=admitted + 2, succeeded=True)
+                            for phase in phases for boundary in ('begin', 'finish')]
+        if kind == 'mp' and action_type != 'ISQueueActionsAction':
+            ack = dict(kind=action_type, transaction=admitted, token='12345678-1234-1234-1234-123456789abc',
+                       nativeRef=action['nativeRef'], operationRef=operation,
+                       **dict.fromkeys(('nativeSame', 'actorSame', 'queueSame', 'rootSame', 'itemSame', 'operationSame'), True))
+            action['ack'] = [dict(ack, state='started', at=admitted + 1), dict(ack, state='completed', at=admitted + 2)]
+        roles[role] = [action]
+    equip = roles['preparationEquip'][0]
+    equip.update(equipPrimary=True, equipTwoHands=False, fromHotbar=True)
+    ev = dict(
+        initialRevision=6, finalIconId=scissors, approach=False,
+        pendingEquip=dict(source='ISInventoryPaneContextMenu.OnPrimaryWeapon', at=1.5, actionRef='preparationEquip',
+                          nativeRef='native-preparationEquip', itemId=scissors, before=6, after=7, delta=0, nativePresent=True,
+                          iconId=scissors, pendingAfterProducer=True, snapshot=copy.deepcopy(ids['baseline'])),
+        preparationBoundary=dict(at=6.5, actionRef='preparationEquip', nativeRef='native-preparationEquip',
+                                 groomingRef='trim', groomingNative='native-trim', groomingDelta=.4,
+                                 snapshot=v.borrowed_snapshot(ids)),
+        producerQueue=[name for name, *_ in specs[:-1]],
+        producerEntries=[dict(position=index, role=name, actionRef=name, operationRef=operation, sameToken=name != 'preparationEquip',
+                              actorSame=True, queueEntrySame=True)
+                         for index, (name, _, _, operation, _) in enumerate(specs[:-1], 1)],
+    )
+    return ids, roles, ev
+
+
 def shared_step_observation(kind='sp'):
     # Focused cancellation/intent boundary sub-schemas, never a native run pass.
     ids, roles, _ = control_observation(v.SHARED_STEP_CASE)
@@ -415,6 +457,63 @@ class RazorRestorationTests(unittest.TestCase):
             self.assertTrue(v.belt_endpoint_errors(changed,ids,True,'mp'))
         self.assertEqual(host['belt']['tool']['slotType'], '')
 
+    def test_pending_belt_grooming_keeps_manual_grip_and_separate_grooming_and_reader(self):
+        for kind in ('sp', 'mp'):
+            with self.subTest(kind=kind):
+                ids, roles, ev = belt_pending_observation(kind)
+                self.assertEqual(v.producer_errors(ev, roles, ids), [])
+                self.assertEqual(v.pending_belt_errors(ev, roles, ids, kind), [])
+                final = v.expected(ids, True, authority_wire=kind == 'mp')
+                self.assertEqual(final['appearance']['beard'], 'Moustache')
+                self.assertEqual(final['primary'], ids['items']['razor']['id'])
+                self.assertIs(final['belt']['occupant'], False)
+                self.assertEqual(final['belt']['tool'], ids['baseline']['belt']['tool'])
+                self.assertEqual(final['tail']['pages'], ids['items']['tail']['total'])
+                for mutate in (lambda r: r.update(primary=ids['items']['previous']['id']),
+                               lambda r: r['appearance'].update(beard=ids['initialBeard']),
+                               lambda r: r['belt'].update(occupant=ids['items']['razor']['id']),
+                               lambda r: r['belt']['tool'].update(slot=-1),
+                               lambda r: r['tail'].update(pages=ids['items']['tail']['initial'])):
+                    wrong = copy.deepcopy(final); mutate(wrong)
+                    self.assertTrue(v.belt_endpoint_errors(wrong, ids, True, kind))
+
+    def test_pending_belt_grooming_rejects_lost_manual_input_or_replayed_action(self):
+        ids, roles, ev = belt_pending_observation('sp')
+        for mutate in (lambda e: e['pendingEquip'].update(source='ISHotbar.activateSlot'),
+                       lambda e: e['pendingEquip'].update(after=e['initialRevision']),
+                       lambda e: e['pendingEquip'].update(nativeRef='foreign'),
+                       lambda e: e['pendingEquip'].update(delta=.1),
+                       lambda e: e['pendingEquip'].update(pendingAfterProducer=False),
+                       lambda e: e['pendingEquip']['snapshot'].update(primary=ids['items']['razor']['id']),
+                       lambda e: e['preparationBoundary']['snapshot']['belt'].update(occupant=ids['items']['razor']['id']),
+                       lambda e: e.update(finalIconId=ids['items']['replacement']['id'])):
+            wrong = copy.deepcopy(ev); mutate(wrong)
+            self.assertTrue(v.pending_belt_errors(wrong, roles, ids, 'sp'))
+        for mutate in (lambda a: a['preparationEquip'][0].update(admissions=2),
+                       lambda a: a['preparationEquip'][0].update(equipPrimary=False),
+                       lambda a: a['pendingCheck'][0].update(type='ISEquipWeaponAction'),
+                       lambda a: a['pendingCheck'][0].update(admittedAt=10),
+                       lambda a: a['command'][0].update(transfers=[{}]),
+                       lambda a: a['tail'][0].update(operationRef='manual')):
+            wrong = copy.deepcopy(roles); mutate(wrong)
+            self.assertTrue(v.pending_belt_errors(ev, wrong, ids, 'sp'))
+        for mutate in (lambda e: e['producerQueue'].insert(2, 'restore'),
+                       lambda e: e['producerEntries'][0].update(sameToken=True),
+                       lambda e: e['producerEntries'][1].update(operationRef='manual')):
+            wrong = copy.deepcopy(ev); mutate(wrong)
+            self.assertTrue(v.producer_errors(wrong, roles, ids))
+
+    def test_pending_belt_host_requires_exact_completed_manual_equip_and_grooming_admission(self):
+        ids, roles, ev = belt_pending_observation('mp')
+        for mutate in (lambda a: a['preparationEquip'][0]['ack'].pop(),
+                       lambda a: a['preparationEquip'][0]['ack'][-1].update(transaction=0),
+                       lambda a: a['preparationEquip'][0]['ack'][-1].update(transaction=128),
+                       lambda a: a['preparationEquip'][0]['ack'][-1].update(actorSame=False),
+                       lambda a: a['preparationEquip'][0]['ack'][-1].update(token='not-a-uuid'),
+                       lambda a: a['trim'][0]['ack'].pop(0)):
+            wrong = copy.deepcopy(roles); mutate(wrong)
+            self.assertTrue(v.pending_belt_errors(ev, wrong, ids, 'mp'))
+
     def test_selection_refuses_wrong_provider_and_dedicated_host(self):
         mutations = [lambda s: s.update(mode='native'), lambda s: s['mods'].append('P4TidyUpMeister'),
                      lambda s: s['options'].pop('mp_host'), lambda s: s.update(cases=list(reversed(a.CASES))),
@@ -431,7 +530,7 @@ class RazorRestorationTests(unittest.TestCase):
                                   'one-handed-axe', 'one-handed-axe-new-primary-intent',
                                   'mandatory-both-stone-wheel', 'mandatory-both-wood-axe-new-primary-intent',
                                   'heavy-stone-anvil', 'heavy-stone-anvil-cancel', 'heavy-stone-anvil-stop-after-pickup', 'heavy-stone-anvil-new-primary-intent', 'heavy-stone-anvil-unavailable',
-                                  'belt-scissors', 'belt-scissors-cancel', 'belt-scissors-replace', 'shared-full-origin', 'shared-unavailable-origin', 'shared-complete-full-origin', 'shared-complete-unavailable-origin', 'shared-step-new-intent'))
+                                  'belt-scissors', 'belt-scissors-pending', 'belt-scissors-cancel', 'belt-scissors-replace', 'shared-full-origin', 'shared-unavailable-origin', 'shared-complete-full-origin', 'shared-complete-unavailable-origin', 'shared-step-new-intent'))
         for kind in ('sp', 'mp'):
             for cases in (list(a.CASES[:2]), *([case] for case in a.CASES), list(a.CASES[2:])):
                 value = selection(kind); value['cases'] = cases
