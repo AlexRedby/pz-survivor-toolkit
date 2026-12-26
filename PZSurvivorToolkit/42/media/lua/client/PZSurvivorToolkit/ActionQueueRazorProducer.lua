@@ -215,7 +215,7 @@ bind=function(run)
  if type(operations)~='table'or type(firstLine)~='function'
   or not closure(run,'ActionQueueOperations.lua')or firstLine(run)~=125
   or not closure(operations.producer,'ActionQueueOperations.lua')or firstLine(operations.producer)~=392 then return end
- if not matches('media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua',943722976,'PZSurvivorToolkit',true)then sourceFailure('bind');return end
+ if not matches('media/lua/client/PZSurvivorToolkit/ActionQueueOperations.lua',1629203321,'PZSurvivorToolkit',true)then sourceFailure('bind');return end
  boundRun,boundQuery,boundOperations=run,operations.producer,operations
  return function(_,token,producer,callback,...)return dispatch(token,producer,callback,...)end
 end

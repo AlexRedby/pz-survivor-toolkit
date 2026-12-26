@@ -10,7 +10,8 @@ local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.
 local function execute(env,source,path)
  local chunk=assert(loadstring(source,'@media/lua/'..path));setfenv(chunk,env);return chunk()
 end
-local function setup(_,editor,closedHood,paidMode)
+local function setup(manual,editor,closedHood,paidMode,client)
+ local cleanUI=manual and CleanUIInventoryContextMenuSource
  local sources={
   ['Vehicles/ISUI/EHR_ISVehicleMechanics_AddContextMenu']={source=VROHeaterMenuSource,
    path='media/lua/client/Vehicles/ISUI/EHR_ISVehicleMechanics_AddContextMenu.lua',mod='VehicleRepairOverhaul'},
@@ -37,7 +38,10 @@ local function setup(_,editor,closedHood,paidMode)
   ['TimedActions/ISRebuildEngine']={source=VROEngineActionSource,
    path='media/lua/shared/TimedActions/ISRebuildEngine.lua',mod='VehicleRepairOverhaul'},
  }
- local f=create(false,{queue=editor==true,carried=true,externalSources=sources,
+ local f=create(client==true,{queue=editor==true,carried=true,externalSources=sources,
+  cleanUISelectorSource=cleanUI and CleanUIInventoryPaneSource,
+  cleanUISelectorCompiledSource=cleanUI and CleanUIInventoryPaneCompiledSource,
+  cleanUIContextSource=cleanUI and CleanUIInventoryContextMenuSource,
   activeMods={VehicleRepairOverhaul=true,VehicleSalvageOverhaulB42=paidMode=='salvage'},beforeQueueLoad=function(e,native,nativeFunction)
   e.triggerEvent=function()end;e.sendEquip=function(actor)assert(actor.class=='IsoPlayer')end
   e.ISVehicleMechanics={doPartContextMenu=function()end}
@@ -49,7 +53,7 @@ local function setup(_,editor,closedHood,paidMode)
    native('shared/Vehicles/TimedActions/ISCloseVehicleDoor.lua')
   end
   nativeFunction('client/Vehicles/ISUI/ISVehiclePartMenu.lua','function ISVehiclePartMenu.toPlayerInventory(')
-  nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')
+  if not cleanUI then nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.wearItem = function(')end
   -- World navigation is an engine boundary; keep its queue/preparation role.
   e.ISPathFindAction=e.ISBaseTimedAction:derive('ISPathFindAction')
   e.ISPathFindAction.__index=e.ISPathFindAction
@@ -97,6 +101,12 @@ local function setup(_,editor,closedHood,paidMode)
  e.require('PZSurvivorToolkit/ActionQueueTidyIntent')
  local scrap=e.require('PZSurvivorToolkit/ActionQueueWorldScrap')
  if paidMode then
+  -- This fixture loads the vehicle producers without the other OnGameStart
+  -- clients that normally install hand intent before either menu can open.
+  assert(e.PZSurvivorToolkit.ActionQueueRestoration.prepareOwnHandIntent())
+  if manual then
+   for _,callback in ipairs(f.events.OnGameStart or {})do callback()end
+  end
   if paidMode=='salvage' then
    local before=e.ISVehicleMenu.onVehicleSalvage;scrap.installVROVehicleSalvage()
    assert(e.ISVehicleMenu.onVehicleSalvage~=before,'selected VSO producer was not qualified')
@@ -228,7 +238,23 @@ local function setup(_,editor,closedHood,paidMode)
  return f,item,part,commands,drain,idle
 end
 
-if VROPaidSetupOnly then return setup end
+local function selectGear(f,mask,torch)
+ if mask then f.env.ISInventoryPaneContextMenu.wearItem(mask,f.player:getPlayerNum())end
+ if torch then f.queueManualEquip(torch)end
+ local manual={}
+ for _,row in ipairs(f.queue.queue)do manual[row]=true end
+ local start=f.start
+ f.start=function(row)
+  if (mask and row.item==mask or torch and row.item==torch) and
+    (row.Type=='ISInventoryTransferAction' or row.Type=='ISWearClothing'
+     or row.Type=='ISEquipWeaponAction' or row.Type=='ISUnequipAction')then
+   assert(manual[row],'vehicle work repeated manual preparation via '..row.Type)
+  end
+  start(row)
+ end
+end
+
+if VROPaidSetupOnly then return setup,selectGear end
 
 local function serverRepair(f,part,source,command)
  local e=f.env;local vehicle=part:getVehicle()
@@ -318,6 +344,98 @@ for _,editor in ipairs({true,false})do
   serverRepair(f,heater,VROHeaterCommandSource,assert(commands[1]));idle()
   assert(wears==1 and f.player.readCount==1 and f.player.readItem==book and not f.queue.current,
    'deferred Wear repeated or lost the independent reader')
+ end
+ -- The repair sees inventory before an earlier menu selection takes effect.
+ for _,choice in ipairs({'mask','torch','both'})do
+  local f,item,part,commands,drain,idle=setup(true,editor,false,'heater');local e=f.env
+  local torch=item(1050,'Base.BlowTorch','BlowTorch')
+  local mask=f.mask(1051,choice=='both'and f.inventory or f.source)
+  local material=item(1052,'Base.SmallSheetMetal')
+  local heater,book=part('Heater'),f.book(1053,f.inventory)
+  local wear,equip=choice~='torch',choice~='mask'
+  selectGear(f,wear and mask,equip and torch)
+  e.ISVehicleMechanics.EHR_onRepairHeater(f.player,heater,{['Base.SmallSheetMetal']=1},torch,mask,84,1,2)
+  e.ISInventoryPaneContextMenu.readItem(book,0)
+  local body
+  for _,row in ipairs(f.queue.queue)do if row.Type=='EHRRepairHeater'then body=row end end
+  drain(assert(body))
+  assert(f.player.primary==torch and f.player:isEquippedClothing(mask) and torch.uses==20)
+  f.start(body);f.dispatch(body,'perform')
+  serverRepair(f,heater,VROHeaterCommandSource,assert(commands[1]));idle()
+  assert(#commands==1 and material.container==nil and torch.uses==10 and f.player.readItem==book
+   and f.player.readCount==1 and not f.queue.current,'heater payment or independent read changed')
+  assert(mask.container==(wear and f.inventory or f.source) and f.player:isEquippedClothing(mask)==wear
+   and torch.container==(equip and f.inventory or f.source) and (f.player.primary==torch)==equip,
+   'heater failed to distinguish selected gear from borrowed gear')
+ end
+ -- Grab moves a tool to the main inventory without choosing a hand. When
+ -- that row disappears, the work must perform and own its original pickup.
+ for _,what in ipairs({'torch','mask','removed'})do
+  local f,item,part,commands,drain,idle=setup(true,editor,false,'heater');local e=f.env
+  local torch=item(1060,'Base.BlowTorch','BlowTorch')
+  local mask=f.mask(1061,f.source)
+  local material=item(1062,'Base.SmallSheetMetal')
+  local heater,book=part('Heater'),f.book(1063,f.inventory)
+  local choice=what=='torch'and torch or mask
+  local menu=e.ISInventoryPaneContextMenu
+  menu.readItem(book,0)
+  if menu.onGrabItems then menu.onGrabItems({choice},0)else menu.transferIfNeeded(f.player,choice)end
+  local pickup=assert(f.queue.queue[2])
+  assert(pickup.Type=='ISInventoryTransferAction' and pickup.item==choice and pickup.srcContainer==f.source
+   and pickup.destContainer==f.inventory and #f.queue.queue==2,'manual Grab was not a standalone native pickup')
+  e.ISVehicleMechanics.EHR_onRepairHeater(f.player,heater,{['Base.SmallSheetMetal']=1},torch,mask,84,1,2)
+  if what=='removed'then f.queue:removeFromQueue(pickup)end
+  local body
+  for _,row in ipairs(f.queue.queue)do if row.Type=='EHRRepairHeater'then body=row end end
+  local start,fetched=f.start
+  f.start=function(row)
+   if row.Type=='ISInventoryTransferAction' and row.item==choice and row.destContainer==f.inventory then
+    assert(not fetched and (row==pickup)==(what~='removed'),'heater repeated or replaced the wrong Grab')
+    fetched=true
+   end
+   start(row)
+  end
+  drain(assert(body))
+  assert(fetched and f.player.primary==torch and f.player:isEquippedClothing(mask))
+  f.start(body);f.dispatch(body,'perform')
+  serverRepair(f,heater,VROHeaterCommandSource,assert(commands[1]));idle()
+  assert(#commands==1 and material.container==nil and torch.uses==10 and f.player.readItem==book
+   and f.player.readCount==1 and not f.queue.current)
+  assert(torch.container==(what=='torch'and f.inventory or f.source) and (f.player.primary==torch)==(what=='torch')
+   and mask.container==(what=='mask'and f.inventory or f.source) and not f.player:isEquippedClothing(mask),
+   'heater borrowed the manual pickup or lost its own return')
+ end
+ -- During a Host refresh the worn slot can still contain the previous replica.
+ do
+  local f,item,part,commands,drain=setup(false,editor,false,'heater',true);local e=f.env
+  local torch=item(1064,'Base.BlowTorch','BlowTorch',f.inventory)
+  f.player.primary=torch
+  local old=f.mask(1065,f.inventory,true)
+  old.container=nil
+  local mask=f.mask(1065,f.inventory)
+  assert(f.inventory:getItemById(mask:getID())==mask and f.player:getWornItem(mask:getBodyLocation())==old)
+  local wear=e.require('PZSurvivorToolkit/ActionQueueToolWear')
+  local prep=e.require('PZSurvivorToolkit/ActionQueueToolPreparation')
+  local episode={actor=f.player,clientTool={paid=true,checkQueuedGear=true}}
+  local member={item=prep.reference(mask)}
+  assert(not wear.capture(episode,member,mask),'switching the inventory replica earned removal of a worn mask')
+  local spare=f.mask(1067,f.source)
+  assert(wear.capture(episode,{item=prep.reference(spare)},spare),'a different mask of the same type suppressed native wear')
+  item(1066,'Base.SmallSheetMetal')
+  local heater=part('Heater')
+  e.ISVehicleMechanics.EHR_onRepairHeater(f.player,heater,{['Base.SmallSheetMetal']=1},torch,mask,84,1,2)
+  local body
+  for _,row in ipairs(f.queue.queue)do
+   if row.Type=='EHRRepairHeater'then body=row end
+   assert(row.Type~='ISWearClothing','Host tried to wear a fresh replica of the same worn mask')
+  end
+  local start=f.start
+  f.start=function(row)
+   assert(row.Type~='ISWearClothing','Host repeated the wear after reading the worn slot')
+   start(row)
+  end
+  drain(assert(body))
+  assert(f.queue.current==body and f.player:getWornItem(mask:getBodyLocation())==old and #commands==0)
  end
  -- Cancellation before dispatch never pays, returns borrowed gear or replays
  -- independent work that the native stop discarded.

@@ -19,7 +19,7 @@ end
 function Wear.capture(episode, member, item)
     if item:getFullType() ~= 'Base.WeldingMask'
         and not (episode.clientTool and episode.clientTool.paid and item:IsClothing())
-        or episode.actor:isEquipped(item) then return end
+        or episode.actor:isEquipped(item) or Preparation.wornReplica(episode, item, member.item) then return end
     member.before = outfit(episode.actor)
     return {worn=member.before}
 end

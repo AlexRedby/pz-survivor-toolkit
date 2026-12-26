@@ -8,10 +8,14 @@ from tools.queue_checks.adapters import vro_engine_rebuild as A
 
 def fixture(case):
     base = case.removesuffix('-editor-off')
+    wear = case == 'borrowed-heater-pending-wear'
+    grab_torch = case == 'borrowed-heater-grab-torch-editor-off'
+    grip = case == 'borrowed-whole-salvage-pending-grip' or grab_torch
+    grab = case == 'borrowed-heater-pending-grab'
     cancel = base == 'borrowed-heater-cancel-force'
     craft = base == 'detached-salvage-kept-tools'
     generic = base == 'borrowed-generic-repair'
-    salvage = base == 'borrowed-whole-salvage'
+    salvage = base == 'borrowed-whole-salvage' or grip and not grab_torch
     types = ['Base.NormalCarSeat1'] if craft else [] if salvage else ['Base.SheetMetal'] * 2 if generic else ['Base.SmallSheetMetal'] * 3
     seed = dict(case=case, vehicleId=55, bagId=1, toolId=2, primaryId=3, secondaryId=4, maskId=False if craft else 5,
                 toolType='Base.Scissors' if craft else 'Base.BlowTorch', partIds=list(range(10, 10 + len(types))),
@@ -23,8 +27,8 @@ def fixture(case):
                   ground=[], outputs=[], parts=[dict(id=i, present=True, type=t) for i,t in zip(seed['partIds'], types)],
                   xp=dict(Mechanics=100, MetalWelding=100, Tailoring=100))
     after = copy.deepcopy(before)
-    after.update(primary=seed['toolId'] if cancel else seed['primaryId'] if craft else False, toolSource='root' if cancel else 'bag', toolUses=before['toolUses'] - (0 if cancel or craft else 3 if generic else 10),
-                 maskSource=False if craft else 'root' if cancel else 'bag', maskWorn=cancel, removed=salvage,
+    after.update(primary=seed['toolId'] if cancel or grip else seed['primaryId'] if craft else False, toolSource='root' if cancel or grip else 'bag', toolUses=before['toolUses'] - (0 if cancel or craft else 3 if generic else 10),
+                 maskSource=False if craft else 'root' if cancel or wear or grab else 'bag', maskWorn=cancel or wear, removed=salvage,
                  condition=40 if cancel else 76 if generic else 74, hbr=1 if generic else False,
                  parts=copy.deepcopy(before['parts']) if cancel else [dict(id=i,present=False,type=False) for i in seed['partIds']])
     if salvage: after['ground'] = [dict(id=110, fullType='Base.ScrapMetal')]
@@ -37,6 +41,27 @@ def fixture(case):
                     cancelled=cancel, bodyPerformed=not cancel, bodyStopped=cancel, nativeStopCleanup=cancel, constructorDuration=seed['duration'], nativeDuration=seed['duration'],
                     noP4=True, menuCallback=True, bodyProgress=True, borrowedAtStart=True,
                     nativePutBack=craft, nativeReturnStarted=craft, recipe='Base.SalvageVehicleSeats' if craft else False)
+    if wear or grip or grab:
+        seed['readerId'] = 7
+        item = seed['toolId'] if grip else seed['maskId']
+        action = dict(itemId=item, explicit=True, allocated=True, starts=1, performs=1)
+        fetch = dict(action, type='ISInventoryTransferAction', source='bag', destination='root')
+        if grab:
+            choice, menu = 'grab', 'onGrabItems'
+            equipment = dict(action, type='ISWearClothing', explicit=False, unwornInRootBefore=True)
+            removal = dict(action, type='ISUnequipAction', explicit=False, wornBefore=True, paidBefore=True)
+            actions = [fetch, equipment, removal]
+        elif wear:
+            choice, menu = 'wear', 'onWearItems'
+            actions = [fetch, dict(action, type='ISWearClothing')]
+        else:
+            choice, menu = ('grab-torch', 'onGrabItems') if grab_torch else ('grip', 'OnPrimaryWeapon')
+            actions = [fetch, dict(action, type='ISEquipWeaponAction', explicit=not grab_torch, primary=True, twoHands=False)]
+        evidence['pendingChoice'] = dict(choice=choice, itemId=item, readerId=seed['readerId'],
+                                         producer='ISInventoryPaneContextMenu.' + menu, pending=True, readyBeforeBody=True,
+                                         guardEffects=0, actions=actions)
+        if grab_torch:
+            evidence['pendingChoice']['separateMaskId'] = seed['maskId']
     return seed, after, evidence
 
 
@@ -96,3 +121,72 @@ class BorrowedEffectsTests(unittest.TestCase):
         seed, after, evidence = fixture('borrowed-generic-repair')
         after['parts'][0]['present'] = True
         with self.assertRaises(ValueError): A.check(seed,after,evidence)
+
+    def test_pending_explicit_actions_must_be_real_and_execute_once(self):
+        for case in ('borrowed-heater-pending-wear', 'borrowed-whole-salvage-pending-grip'):
+            self.assertIn(case, A.CASES)
+            A.check(*fixture(case))
+            for mutation in (
+                lambda proof: proof.update(pending=False),
+                lambda proof: proof.update(readyBeforeBody=False),
+                lambda proof: proof.update(guardEffects=1),
+                lambda proof: proof['actions'].append(dict(proof['actions'][0], explicit=False)),
+                lambda proof: proof['actions'].append(dict(proof['actions'][1], explicit=False)),
+                lambda proof: proof['actions'][0].update(starts=2),
+                lambda proof: proof['actions'][1].update(performs=0),
+                lambda proof: proof['actions'][0].update(type='ISQueueActionsAction'),
+                lambda proof: proof['actions'][1].update(allocated=False),
+                lambda proof: proof['actions'][1].update(itemId=99),
+                lambda proof: proof['actions'][0].update(source='root'),
+            ):
+                seed, after, evidence = fixture(case)
+                mutation(evidence['pendingChoice'])
+                with self.subTest(case=case, proof=evidence['pendingChoice']), self.assertRaises(ValueError):
+                    A.check(seed, after, evidence)
+
+    def test_pending_choice_keeps_manual_equipment_and_returns_automatic_equipment(self):
+        for case, invalid_states in (
+            ('borrowed-heater-pending-wear', (
+                dict(maskSource='bag', maskWorn=False), dict(toolSource='root', primary=2))),
+            ('borrowed-whole-salvage-pending-grip', (
+                dict(toolSource='bag', primary=False), dict(maskSource='root', maskWorn=True))),
+            ('borrowed-heater-pending-grab', (
+                dict(maskSource='bag'), dict(maskWorn=True), dict(toolSource='root', primary=2))),
+        ):
+            for invalid in invalid_states:
+                # Keep the client and authority in agreement to exercise the disposition check itself.
+                seed, after, evidence = fixture(case)
+                after.update(invalid)
+                with self.subTest(case=case, invalid=invalid), self.assertRaises(ValueError):
+                    A.check(seed, after, evidence)
+
+    def test_manual_torch_transfer_cannot_absorb_the_automatic_mask_pickup(self):
+        case = 'borrowed-heater-grab-torch-editor-off'
+        A.check(*fixture(case))
+        for mask_id in (None, True, 2):
+            seed, after, evidence = fixture(case)
+            evidence['pendingChoice']['separateMaskId'] = mask_id
+            with self.subTest(mask_id=mask_id), self.assertRaises(ValueError):
+                A.check(seed, after, evidence)
+
+    def test_pending_grab_only_transfers_once_and_puts_the_mask_on_until_payment(self):
+        case = 'borrowed-heater-pending-grab'
+        self.assertIn(case, A.CASES)
+        A.check(*fixture(case))
+        for mutation in (
+            lambda actions: actions.insert(1, dict(actions[0], explicit=False, starts=0, performs=0, allocated=False)),
+            lambda actions: actions[0].update(explicit=False),
+            lambda actions: actions[1].update(explicit=True),
+            lambda actions: actions[1].update(unwornInRootBefore=False),
+            lambda actions: actions[1].update(performs=2),
+            lambda actions: actions[2].update(paidBefore=False),
+            lambda actions: actions[2].update(wornBefore=False),
+            lambda actions: actions[2].update(allocated=False),
+            lambda actions: actions.append(dict(actions[2])),
+            lambda actions: actions.pop(),
+        ):
+            seed, after, evidence = fixture(case)
+            actions = evidence['pendingChoice']['actions']
+            mutation(actions)
+            with self.subTest(actions=actions), self.assertRaises(ValueError):
+                A.check(seed, after, evidence)

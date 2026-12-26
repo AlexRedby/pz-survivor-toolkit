@@ -41,8 +41,8 @@ local matchesPaidVehicle = Integrations.matchesPaidVehicle
 local inventoryRepairSource='ActionQueueInventoryRepair.lua'
 local clientTools={
     engineRebuild={body='ISRebuildEngine', vehicle=true},
-    heaterRepair={paid=true,equip=true},
-    vehicleSalvage={paid=true,equip=true},
+    heaterRepair={paid=true,equip=true,checkQueuedGear=true},
+    vehicleSalvage={paid=true,equip=true,checkQueuedGear=true},
     vroRepair={paid=true,equip=true,checkStorageRoom=true,keepItemFrom=Integrations.vroSource},
     inventoryRepair={paid=true,nativeOutcome=true,checkStorageRoom=true,keepItemFrom=inventoryRepairSource},
     farming={paid=true,nativeOutcome=true,checkQueuedTool=true},
@@ -216,7 +216,7 @@ local function prepare(actor,target,callback,mode)
     if not watch then return end
     local episode={actor=actor,root=actor:getInventory(),queue=ISTimedActionQueue.getTimedActionQueue(actor),
         target=target,mode=mode,clientTool=tool,keepItem=keepItem,loans={},equipment={},handles={},seen={}}
-    episode.checkQueuedTool=tool and tool.checkQueuedTool or Cleaning.applies(episode)
+    episode.checkQueuedTool=tool and (tool.checkQueuedTool or tool.checkQueuedGear) or Cleaning.applies(episode)
         or mode=='tree' or mode=='scythe'
     if binding then episode.source=function() return binding.current() and watch() end
     else episode.source=watch end

@@ -55,6 +55,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.246
+
+- Heater repair and vehicle salvage now respect an earlier Grab, Wear or Equip command for a welding mask or blowtorch. Tools you fetched stay in your inventory. Toolkit keeps the gear you chose equipped and returns gear borrowed for the job, even with the queue editor off.
+
 ### 0.2.245
 
 - Move or cancel a waiting CleanUI repair even when it uses up the selected roll of tape or bottle of glue. Toolkit rechecks the material before pickup and waits for the repair and removal of the spent item before returning the repaired part.

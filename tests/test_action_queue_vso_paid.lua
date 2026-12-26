@@ -5,13 +5,13 @@ if not NativeActionRoot or not VSOVehicleMenuSource or not VSOVehicleActionSourc
  return
 end
 VROPaidSetupOnly=true
-local setup=assert(loadfile(ProjectRoot..'/tests/test_action_queue_vro_special.lua'))()
+local setup,selectGear=assert(loadfile(ProjectRoot..'/tests/test_action_queue_vro_special.lua'))()
 VROPaidSetupOnly=nil
 local function execute(env,source,path)
  local chunk=assert(loadstring(source,'@media/lua/'..path));setfenv(chunk,env);return chunk()
 end
-local function fixture(editor,location)
- local f,item,part,commands,drain,idle=setup(false,editor,false,'salvage')
+local function fixture(editor,location,manual)
+ local f,item,part,commands,drain,idle=setup(manual,editor,false,'salvage')
  local e=f.env
  local primary=item(1100,'Base.Hammer',nil,f.inventory)
  local secondary=item(1101,'Base.Pencil',nil,f.inventory)
@@ -69,6 +69,19 @@ for _,editor in ipairs({true,false})do
    'VSO paid cleanup lost exact tools, fuel, native removal or unrelated hand')
   assert(location=='bag'and f.player.primary==nil or location~='bag'and f.player.primary==torch,
    'VSO unborrowed torch or release-only hand behavior changed')
+ end
+ -- Only the other item belongs to the loan.
+ for _,wear in ipairs({false,true})do
+  local f,item,commands,drain,idle,torch,mask,vehicle,decoy,secondary,pay,queue=fixture(editor,'bag',true)
+  selectGear(f,wear and mask,not wear and torch)
+  local body=queue();drain(body)
+  assert(f.player.primary==torch and f.player:isEquippedClothing(mask))
+  f.start(body);f.dispatch(body,'perform');drain();pay();drain();idle()
+  assert(vehicle:isRemovedFromWorld() and torch.uses==10 and f.player.secondary==secondary
+   and decoy.container==f.source and not f.queue.current)
+  assert(mask.container==(wear and f.inventory or f.source) and f.player:isEquippedClothing(mask)==wear
+   and torch.container==(wear and f.source or f.inventory) and (f.player.primary==torch)~=wear,
+   'VSO returned manually chosen gear or kept borrowed gear')
  end
  for _,choice in ipairs({'primary','secondary','both'})do
   local f,item,commands,drain,idle,torch,mask,vehicle,decoy,secondary,pay,queue=fixture(editor,'bag');local e=f.env

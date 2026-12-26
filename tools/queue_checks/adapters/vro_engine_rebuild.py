@@ -11,6 +11,13 @@ CASES = ['borrowed-wrench', 'borrowed-wrench-editor-off',
 EXTENDED = ['borrowed-heater', 'borrowed-heater-cancel-force', 'borrowed-generic-repair',
             'detached-salvage-kept-tools', 'borrowed-whole-salvage']
 CASES += [case + suffix for case in EXTENDED for suffix in ('', '-editor-off')]
+PENDING = {
+    'borrowed-heater-pending-wear': ('borrowed-heater', 'wear'),
+    'borrowed-whole-salvage-pending-grip': ('borrowed-whole-salvage', 'grip'),
+    'borrowed-heater-pending-grab': ('borrowed-heater', 'grab'),
+    'borrowed-heater-grab-torch-editor-off': ('borrowed-heater', 'grab-torch'),
+}
+CASES += list(PENDING)
 
 
 def definitions():
@@ -64,7 +71,7 @@ def complete(selection, role, text):
 
 def check(seed, authority, evidence):
     case, before, after = seed['case'], seed['baseline'], evidence['after']
-    if any(case == name or case == name + '-editor-off' for name in EXTENDED):
+    if case in PENDING or case.removesuffix('-editor-off') in EXTENDED:
         return check_extended(seed, authority, evidence)
     lightbar = case.startswith('borrowed-screwdriver-lightbar')
     tool_type, part_id = ('Base.Screwdriver', 'lightbar') if lightbar else ('Base.Wrench', 'Engine')
@@ -120,6 +127,7 @@ def verify(root, selection, catalog):
             check(seed, result, observation)
             ids = {seed[key] for key in ('bagId', 'toolId', 'primaryId', 'secondaryId')} | set(seed['partIds'])
             if seed.get('maskId'): ids.add(seed['maskId'])
+            if seed['case'] in PENDING: ids.add(seed['readerId'])
             if ids & owned:
                 raise ValueError('owned rebuild item identity reused')
             owned.update(ids)
@@ -133,13 +141,15 @@ def verify(root, selection, catalog):
 
 def check_extended(seed, authority, evidence):
     case, before, after = seed['case'], seed['baseline'], evidence['after']
-    base = case.removesuffix('-editor-off')
+    base, choice = PENDING.get(case, (case.removesuffix('-editor-off'), None))
     cancel, craft, salvage = base == 'borrowed-heater-cancel-force', base == 'detached-salvage-kept-tools', base == 'borrowed-whole-salvage'
+    retain_torch, retain_mask = cancel or choice in ('grip', 'grab-torch'), cancel or choice == 'wear'
     expected_types = ['Base.NormalCarSeat1'] if craft else [] if salvage else ['Base.SheetMetal'] * 2 if base == 'borrowed-generic-repair' else ['Base.SmallSheetMetal'] * 3
     if seed['toolType'] != ('Base.Scissors' if craft else 'Base.BlowTorch') or seed['partTypes'] != expected_types or len(seed['partIds']) != len(expected_types):
         raise ValueError('extended VRO exact tool/material types differ')
     ids = [seed[key] for key in ('bagId', 'toolId', 'primaryId', 'secondaryId')] + seed['partIds']
     if seed.get('maskId'): ids.append(seed['maskId'])
+    if choice: ids.append(seed['readerId'])
     if (base not in EXTENDED or any(type(value) is not int for value in ids) or len(ids) != len(set(ids))
             or authority != after or evidence['authority'] != after or evidence['case'] != case
             or evidence['editor'] is not (not case.endswith('-editor-off'))
@@ -150,25 +160,29 @@ def check_extended(seed, authority, evidence):
             or type(evidence['nativeDuration']) not in (int, float) or evidence['nativeDuration'] <= 1
             or any(evidence.get(key) is not True for key in ('noP4', 'menuCallback', 'bodyProgress', 'borrowedAtStart'))):
         raise ValueError('extended VRO identity/native progress or cancellation proof differs')
+    if choice:
+        check_pending_choice(seed, evidence, choice)
     for row in (before, after):
+        primary = seed['primaryId'] if row is before or craft else seed['toolId'] if retain_torch else False
         if (row['case'] != case or row['vehicleId'] != seed['vehicleId'] or row['bagId'] != seed['bagId']
                 or row['toolId'] != seed['toolId'] or row['toolType'] != seed['toolType']
                 or row['bagWorn'] is not True or row['secondary'] != seed['secondaryId']
                 or row['originalPrimaryPresent'] is not True
-                or row['primary'] != (seed['primaryId'] if row is before or craft else seed['toolId'] if cancel else False)
-                or type(row['primary']) is not type(seed['primaryId'] if row is before or craft else seed['toolId'] if cancel else False)):
+                or row['primary'] != primary or type(row['primary']) is not type(primary)):
             raise ValueError('extended VRO exact source/hand identity differs')
-    if (before['toolSource'] != 'bag' or after['toolSource'] != ('root' if cancel else 'bag')
+    if (before['toolSource'] != 'bag' or after['toolSource'] != ('root' if retain_torch else 'bag')
             or before['toolUses'] - after['toolUses'] != (0 if cancel or craft else 3 if base == 'borrowed-generic-repair' else 10)
             or after['toolCondition'] > before['toolCondition'] or not craft and after['toolCondition'] != before['toolCondition']):
         raise ValueError('extended VRO borrowed tool return/payment differs')
     if not craft:
         for row in (before, after):
+            mask_worn = retain_mask and row is after
+            mask_in_root = (retain_mask or choice == 'grab') and row is after
             if (row['maskId'] != seed['maskId'] or row['maskType'] != 'Base.WeldingMask'
-                    or row['maskSource'] != ('root' if cancel and row is after else 'bag')
-                    or row['maskWorn'] is not (cancel and row is after)
+                    or row['maskSource'] != ('root' if mask_in_root else 'bag')
+                    or row['maskWorn'] is not mask_worn
                     or row['maskCondition'] != before['maskCondition']):
-                raise ValueError('extended VRO welding mask return/cancel state differs')
+                raise ValueError('extended VRO welding mask disposition differs')
     if before['parts'] != [dict(id=i, present=True, type=t) for i,t in zip(seed['partIds'], seed['partTypes'])]:
         raise ValueError('extended VRO exact initial material set differs')
     expected = before['parts'] if cancel else [dict(id=i, present=False, type=False) for i in seed['partIds']]
@@ -194,3 +208,38 @@ def check_extended(seed, authority, evidence):
     for name in ('Mechanics', 'MetalWelding') if not craft else ('Tailoring',):
         if cancel and before['xp'][name] != after['xp'][name] or not cancel and (not salvage or name == 'MetalWelding') and after['xp'][name] <= before['xp'][name]:
             raise ValueError('extended VRO XP payment differs')
+
+
+def check_pending_choice(seed, evidence, choice):
+    proof = evidence.get('pendingChoice')
+    torch = choice in ('grip', 'grab-torch')
+    item = seed['toolId'] if torch else seed['maskId']
+    producer = {'wear': 'onWearItems', 'grip': 'OnPrimaryWeapon', 'grab': 'onGrabItems', 'grab-torch': 'onGrabItems'}[choice]
+    if (type(proof) is not dict or proof.get('choice') != choice or proof.get('pending') is not True
+            or proof.get('readyBeforeBody') is not True or proof.get('producer') != 'ISInventoryPaneContextMenu.' + producer
+            or type(proof.get('itemId')) is not int or proof['itemId'] != item
+            or type(proof.get('readerId')) is not int or proof['readerId'] != seed['readerId']
+            or type(proof.get('guardEffects')) is not int or proof['guardEffects'] != 0):
+        raise ValueError('explicit VRO choice did not wait for the real reader and reach the paid body unchanged')
+    actions = proof.get('actions')
+    if choice == 'grab-torch' and (type(proof.get('separateMaskId')) is not int or proof['separateMaskId'] != seed['maskId']):
+        raise ValueError('automatic mask pickup was merged or replaced')
+    equip = 'ISEquipWeaponAction' if torch else 'ISWearClothing'
+    kinds = ('ISInventoryTransferAction', equip)
+    if choice == 'grab':
+        kinds += ('ISUnequipAction',)
+    if type(actions) is not list or len(actions) != len(kinds):
+        raise ValueError('pending VRO choice has missing or repeated real preparation')
+    for index, (action, kind) in enumerate(zip(actions, kinds)):
+        explicit = choice in ('grip', 'wear') or index == 0
+        if (type(action) is not dict or action.get('type') != kind
+                or type(action.get('itemId')) is not int or action['itemId'] != item
+                or action.get('explicit') is not explicit or action.get('allocated') is not True
+                or any(type(action.get(field)) is not int or action[field] != 1 for field in ('starts', 'performs'))):
+            raise ValueError('explicit VRO preparation was skipped, repeated or replaced')
+    if (actions[0].get('source') != 'bag' or actions[0].get('destination') != 'root'
+            or torch and (actions[1].get('primary') is not True or actions[1].get('twoHands') is not False)):
+        raise ValueError('explicit VRO preparation used a different source or equipment slot')
+    if choice == 'grab' and (actions[1].get('unwornInRootBefore') is not True
+                             or actions[2].get('wornBefore') is not True or actions[2].get('paidBefore') is not True):
+        raise ValueError('Grab must precede automatic Wear from root and mask removal after native heater payment')

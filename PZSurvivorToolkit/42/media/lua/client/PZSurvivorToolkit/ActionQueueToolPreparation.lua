@@ -307,13 +307,26 @@ local function soleEntry(value)
     return value[1]
 end
 
+-- A prior Grab can supply a pickup but earns no automatic return. A prior
+-- Wear can also satisfy the later clothing request. Recheck each at its slot.
+local function pendingGear(episode,saved,native,source)
+    if not (episode.clientTool and episode.clientTool.checkQueuedGear)then return end
+    for _,row in ipairs(episode.queue.queue)do
+        local wear=row.Type=='ISWearClothing'
+        if (wear or source and row.Type=='ISInventoryTransferAction') and not episode.seen[row]
+            and Preparation.referencesExactItem(row.item,saved) and native(row,episode)
+            and (wear or repeatsTransfer(row,source,episode.root,Toolkit.ActionQueuePolicy))then return true end
+    end
+end
+
 -- A second transfer whose item has already arrived starts no Host
 -- transaction. Never wait for that receipt or borrow the manual pickup.
 function Preparation.deferPickup(episode,inventory,loan,native,command)
     local actor,policy=episode.actor,Toolkit.ActionQueuePolicy
     local action,saved,source=loan.action,loan.item,loan.source
     if loan.worldParent or loan.nativeReturn or source==inventory
-        or not Toolkit.ActionQueueTidyIntent.pendingGrip(actor,saved.item)then return end
+        or not (Toolkit.ActionQueueTidyIntent.pendingGrip(actor,saved.item)
+            or pendingGear(episode,saved,native,source))then return end
     local function ordinary()
         if not policy.isCarriedContainer(source,actor) or not policy.isOrdinaryTransfer(action)then return false end
         local group=soleEntry(action.queueList)
@@ -342,20 +355,34 @@ local function deferredPickup(episode,item)
     end
 end
 
+-- The Host inventory and worn slot can receive the same mask on different
+-- ticks. A same-ID slot can veto a second Wear, never prove a paid result.
+function Preparation.wornReplica(episode,item,saved)
+    if not (episode.clientTool and episode.clientTool.checkQueuedGear and isClient()
+        and item:IsClothing())then return false end
+    local slot=item:getBodyLocation()
+    return slot and slot~='' and matches(episode.actor:getWornItem(slot),saved)
+end
+
 -- Native Equip and Wear reject redundant work. A menu can see an existing
--- grip or a manual equip still in flight. Decide at the original queue slot,
+-- grip or a menu selection still in flight. Decide at the original queue slot,
 -- after earlier native effects, independently of later restoration settings.
 function Preparation.deferEquipment(episode,inventory,action,saved,native,command)
     local actor=episode.actor
-    if action.item:getContainer()~=inventory and not deferredPickup(episode,action.item)then return end
+    local arriving=action.item:getContainer()~=inventory
+    if arriving and not deferredPickup(episode,action.item)then return end
     local wear=action.Type=='ISWearClothing'
     local primary,both=action.primary,action.twoHands==true
     local function satisfied(item)
-        if wear then return actor:getWornItems():contains(item)end
+        if wear then return actor:getWornItems():contains(item) or Preparation.wornReplica(episode,item,saved)end
         return Preparation.hasExactGrip(actor,item,primary,both)
     end
-    if not satisfied(action.item)and (wear or action.fromHotbar or action.alwaysTurnOn
-        or not Toolkit.ActionQueueTidyIntent.pendingGrip(actor,action.item,primary,both))then return end
+    if not satisfied(action.item)then
+        if wear then
+            if not arriving and not pendingGear(episode,saved,native)then return end
+        elseif action.fromHotbar or action.alwaysTurnOn
+            or not Toolkit.ActionQueueTidyIntent.pendingGrip(actor,action.item,primary,both)then return end
+    end
 
     local unchanged=Preparation.bindEquipmentRequest(action)
     defer(episode,action,command,function()
@@ -365,7 +392,7 @@ function Preparation.deferEquipment(episode,inventory,action,saved,native,comman
         if not item or not satisfied(item) then return end
         -- A producer can retain a grip that was already present at this
         -- slot. This does not earn an equip or a return for the operation.
-        if episode.existingGrips then episode.existingGrips[primary]=saved end
+        if not wear and episode.existingGrips then episode.existingGrips[primary]=saved end
         return true
     end)
 end

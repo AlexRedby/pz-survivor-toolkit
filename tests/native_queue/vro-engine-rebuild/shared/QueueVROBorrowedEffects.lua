@@ -1,6 +1,15 @@
 -- Test-only native producers and physical receipts for the remaining VRO loans.
 local E={}
-function E.kind(case)return case:gsub('%-editor%-off$','')end
+local explicitChoices={
+ ['borrowed-heater-pending-wear']={kind='borrowed-heater',choice='wear'},
+ ['borrowed-whole-salvage-pending-grip']={kind='borrowed-whole-salvage',choice='grip'},
+ ['borrowed-heater-pending-grab']={kind='borrowed-heater',choice='grab'},
+ ['borrowed-heater-grab-torch-editor-off']={kind='borrowed-heater',choice='grab-torch'},
+}
+function E.kind(case)
+ local explicit=explicitChoices[case]
+ return explicit and explicit.kind or case:gsub('%-editor%-off$','')
+end
 function E.accepts(case)
  local k=E.kind(case)
  return k=='borrowed-heater'or k=='borrowed-heater-cancel-force'or k=='borrowed-generic-repair'or k=='borrowed-whole-salvage'or k=='detached-salvage-kept-tools'
@@ -55,11 +64,15 @@ end
 function E.valid(ids,a)
  if not a then return false end
  local k=E.kind(ids.case);local b=ids.baseline;local cancel=k=='borrowed-heater-cancel-force';local craft=k=='detached-salvage-kept-tools';local salvage=k=='borrowed-whole-salvage'
+ local explicit=explicitChoices[ids.case]
+ local retainTorch=cancel or explicit~=nil and (explicit.choice=='grip'or explicit.choice=='grab-torch')
+ local retainMask=cancel or explicit~=nil and explicit.choice=='wear'
+ local maskInRoot=retainMask or explicit~=nil and explicit.choice=='grab'
  if a.case~=ids.case or a.vehicleId~=ids.vehicleId or a.bagId~=ids.bagId or not a.bagWorn or a.toolId~=ids.toolId or a.toolType~=ids.toolType
-  or a.primary~=(cancel and ids.toolId or craft and ids.primaryId or false)or a.secondary~=ids.secondaryId or not a.originalPrimaryPresent
-  or a.toolSource~=(cancel and'root'or'bag')or b.toolUses-a.toolUses~=(cancel and 0 or craft and 0 or k=='borrowed-generic-repair'and 3 or 10)
+  or a.primary~=(retainTorch and ids.toolId or craft and ids.primaryId or false)or a.secondary~=ids.secondaryId or not a.originalPrimaryPresent
+  or a.toolSource~=(retainTorch and'root'or'bag')or b.toolUses-a.toolUses~=(cancel and 0 or craft and 0 or k=='borrowed-generic-repair'and 3 or 10)
   or a.toolCondition>b.toolCondition or not craft and a.toolCondition~=b.toolCondition then return false end
- if not craft and(a.maskId~=ids.maskId or a.maskType~='Base.WeldingMask'or a.maskSource~=(cancel and'root'or'bag')or a.maskWorn~=cancel or a.maskCondition~=b.maskCondition)then return false end
+ if not craft and(a.maskId~=ids.maskId or a.maskType~='Base.WeldingMask'or a.maskSource~=(maskInRoot and'root'or'bag')or a.maskWorn~=retainMask or a.maskCondition~=b.maskCondition)then return false end
  for i,row in ipairs(a.parts)do if row.id~=ids.partIds[i]or row.present~=cancel or row.type~=(cancel and ids.partTypes[i]or false)then return false end end
  if #a.parts~=#ids.partIds then return false end
  if salvage then
@@ -98,6 +111,16 @@ function E.prepare(p,case,pad,proof)
   primaryId=primary:getID(),secondaryId=secondary:getID(),maskId=mask and mask:getID()or false,partIds={},partTypes=types,
   duration=generic and 280 or salvage and 1920 or craft and false or 150,x=v:getSquare():getX(),y=v:getSquare():getY(),initialRoot={}}
  for _,item in ipairs(materials)do ids.partIds[#ids.partIds+1]=item:getID()end
+ if explicitChoices[case]then
+  local book=assert(root:AddItem('Base.BookCarpentry1'))
+  local pages=book:getNumberOfPages()
+  assert(pages>1,'native VRO reader needs a real skill book')
+  p:setPerkLevelDebug(Perks.Woodwork,0)
+  -- On Host the server computes the action duration from the character.
+  book:setAlreadyReadPages(pages-1);p:setAlreadyReadPages(book:getFullType(),pages-1)
+  ids.readerId=book:getID()
+  if isServer()then sendAddItemToContainer(root,book)end
+ end
  if craft then ids.duration=assert(getScriptManager():getCraftRecipe('SalvageVehicleSeats')):getTime(p)*5 end
  for i=0,root:getItems():size()-1 do local item=root:getItems():get(i);ids.initialRoot[tostring(item:getID())]=true end
  local s={player=p,ids=ids};ids.baseline=assert(E.snapshot(s))
@@ -114,6 +137,16 @@ function E.dispose(s)
  local p,ids,F=s.player,s.ids,E.F;local root=p:getInventory();local bag=assert(F.find(p,ids.bagId))
  p:setPrimaryHandItem(nil);p:setSecondaryHandItem(nil)
  local owned={ids.toolId,ids.primaryId,ids.secondaryId};if ids.maskId then owned[#owned+1]=ids.maskId end
+ if ids.readerId then owned[#owned+1]=ids.readerId end
+ -- Only the cancelled heater kept the exact sheets created by this case.
+ -- Do not let them take part in the next repair's native selection.
+ if E.kind(ids.case)=='borrowed-heater-cancel-force'then
+  for i,itemId in ipairs(ids.partIds)do
+   local part=assert(F.find(p,itemId))
+   assert(part:getContainer()==root and part:getFullType()==ids.partTypes[i],'cancelled heater material changed before cleanup')
+   owned[#owned+1]=itemId
+  end
+ end
  for _,itemId in ipairs(owned)do local item=assert(F.find(p,itemId));if p:getWornItems():contains(item)then p:removeWornItem(item,false);if isServer()then sendClothing(p,item:canBeEquipped(),nil)end end
   local pool=item:getContainer();pool:Remove(item);if isServer()then sendRemoveItemFromContainer(pool,item)end
  end
@@ -138,6 +171,8 @@ function E.start(p,ids)
  local options=PZAPI.ModOptions:getOptions('PZSurvivorToolkit');options:getOption('ActionQueue'):setValue(editor);local retired=options:getOption('ForceReequip');if retired then retired:setValue(false)end
  assert(PZSurvivorToolkit.Settings.actionQueue()==editor and(not PZSurvivorToolkit.Settings.forceReequip or not PZSurvivorToolkit.Settings.forceReequip()))
  local evidence={case=ids.case,editor=editor,forceReequip=false,cancelled=false,noP4=true,menuCallback=true,bodyProgress=false,borrowedAtStart=false,bodyPerformed=false,bodyStopped=false,nativeDuration=ids.duration}
+ local explicit=explicitChoices[ids.case]
+ local pending=explicit and require('QueueVROPendingChoice').start(p,ids,explicit.choice)
  local v=assert(E.F.vehicle(ids));local menu,window,predicate
  if craft then
   local input=assert(E.F.find(p,ids.partIds[1]));local page=getPlayerInventory(p:getPlayerNum());page:refreshBackpacks()
@@ -177,7 +212,7 @@ function E.start(p,ids)
  assert(evidence.constructorDuration==ids.duration and evidence.constructorDuration>1,'native VRO constructor duration changed')
  if craft then assert(body.craftRecipe:getScriptObjectFullType()==evidence.recipe,'native craft recipe differs')
  elseif salvage then assert(body.vehicle==v,'native salvage vehicle differs')else assert(body.part==v:getPartById(ids.partId),'native repair part differs')end
- return body,evidence
+ return body,evidence,pending
 end
 function E.observe(p,ids,body,evidence)
  local q=ISTimedActionQueue.getTimedActionQueue(p)

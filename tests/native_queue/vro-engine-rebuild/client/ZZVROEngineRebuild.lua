@@ -4,9 +4,10 @@ require 'Vehicles/ISUI/ELR_ISVehicleMechanics_AddContextMenu'
 require 'PZSurvivorToolkit/ActionQueuePanel'
 local VRO=require 'VRO/Core'
 local E=require 'QueueVROBorrowedEffects'
+local Pending=require 'QueueVROPendingChoice'
 local F=require 'QueueVROEngineRebuild';local P=require 'QueueEnergyPlacement';local J=require 'QueueHealthEvents';local config=require 'QueueTestSelection'
 local index,phase,started,done,since=1,'layout',false,false,getTimestampMs()
-local layout,ids,state,authority,previous,receipt,placing,proof,body,evidence,quiet,window
+local layout,ids,state,authority,previous,receipt,placing,proof,body,evidence,quiet,window,pending
 local function emit(event,row)print('[VRO_ENGINE_REBUILD] '..event..' '..J.encode(row))end
 local function queue()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #queue().queue==0 and not getPlayer():hasTimedActions()end
@@ -31,7 +32,12 @@ local function find(menu,part,callback)
  return found
 end
 local function produce(p)
- if E.accepts(ids.case)then body,evidence=E.start(p,ids);phase='running';since=getTimestampMs();return end
+ if E.accepts(ids.case)then
+  if ids.readerId and not F.find(p,ids.readerId)then return end
+  body,evidence,pending=E.start(p,ids)
+  if pending then Pending.submitted(pending,body);evidence.pendingChoice=pending.record end
+  phase='running';since=getTimestampMs();return
+ end
  local lightbar=F.lightbar(ids.case);local perk=lightbar and Perks.Electricity or Perks.Mechanics
  p:setPerkLevelDebug(perk,ids.level);p:getXp():setXPToLevel(perk,ids.level)
  local editor=not ids.case:find('editor%-off');PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(editor)
@@ -60,8 +66,14 @@ local function produce(p)
  assert(body,'native rebuild body missing');phase='running';since=getTimestampMs()
 end
 assert(PZSurvivorToolkit.ActionQueueLifecycle.registerObserver('vro-engine-rebuild-test',{
+ started=function(action)if pending then Pending.started(pending,action)end end,
  begin=function()return true end,
- finish=function(action,boundary,ok)if action==body and ok then if boundary=='perform'then evidence.bodyPerformed=true elseif boundary=='stop'then evidence.bodyStopped=true end end end,
+ finish=function(action,boundary,ok)
+  if pending then Pending.finished(pending,action,boundary,ok)end
+  if action==body and ok then
+   if boundary=='perform'then evidence.bodyPerformed=true elseif boundary=='stop'then evidence.bodyStopped=true end
+  end
+ end,
 }))
 require('QueuePreflight').onGameStart(Events,function()started=true;since=getTimestampMs()end)
 require('QueuePreflight').onTick(Events,function()
@@ -103,6 +115,10 @@ require('QueuePreflight').onTick(Events,function()
     assert(p:getPrimaryHandItem():getID()==(F.lightbar(ids.case)and ids.toolId or ids.primaryId)and p:getSecondaryHandItem():getID()==ids.secondaryId,'native repair grip differs')
     evidence.bodyProgress=true;evidence.borrowedAtStart=true
    end
+   if pending then
+    Pending.observe(pending)
+    if evidence.bodyProgress then Pending.bodyStarted(pending)end
+   end
    if not empty()then quiet=nil;return end;quiet=quiet or getTimestampMs();if getTimestampMs()-quiet<1200 then return end
    if not evidence.bodyProgress or not(evidence.bodyPerformed or evidence.cancelled and evidence.bodyStopped)then
     local observed=F.snapshot(state) or {}
@@ -121,7 +137,7 @@ require('QueuePreflight').onTick(Events,function()
    evidence.after=result;evidence.authority=receipt;emit('EVIDENCE',evidence)
    if not isClient()then previous=authority end
    index=index+1;if not config.cases[index]then emit('COMPLETE',{cases=config.cases});done=true;return end
-   layout,ids,state,authority,receipt,placing,proof,body,evidence,quiet=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;phase='layout';since=getTimestampMs()
+   layout,ids,state,authority,receipt,placing,proof,body,evidence,quiet,pending=nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil;phase='layout';since=getTimestampMs()
   end
  end)
  if not ok then done=true;if window then window:close()end;emit('FAIL',{phase=phase,error=tostring(err)})end

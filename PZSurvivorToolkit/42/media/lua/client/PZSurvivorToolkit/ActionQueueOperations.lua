@@ -636,7 +636,14 @@ local function operationCanMerge(action, following)
     if type(token) == "table" and token.toolkitCancelled then return false end
     if PZSurvivorToolkit.Settings.actionQueue() and following
         and token ~= following.toolkitQueueOperation then return false end
-    return canMerge(action, following)
+    local merge = canMerge(action, following)
+    -- B42 wipes a merged row. Even with the editor off, an independently
+    -- owned pickup still needs its own native completion to earn its return.
+    if merge and following and token ~= following.toolkitQueueOperation then
+        local settlement = PZSurvivorToolkit.ActionQueueSettlement
+        if settlement and settlement.restorationActive and settlement.restorationActive(following) then return false end
+    end
+    return merge
 end
 ISInventoryTransferAction.canMergeAction = operationCanMerge
 
@@ -802,8 +809,8 @@ local function installTransferPanes()
     InventoryClasses.panes(installTransferPane)
 end
 Events.OnGameStart.Add(function()
-    -- A manual swap can precede the first work-gear request on Host.
-    if Operations.wearMenu and isClient() then Operations.wearMenu.install(true) end
+    -- In SP and Host the first CleanUI Wear can precede the first work menu.
+    if Operations.wearMenu then Operations.wearMenu.install(true) end
     Operations.installVolumeProducer()
     installTransferPanes()
     InventoryClasses.onToggle(installTransferPanes)
