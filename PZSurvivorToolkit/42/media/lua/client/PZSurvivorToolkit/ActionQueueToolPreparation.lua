@@ -101,6 +101,12 @@ function Preparation.referencesExactItem(value,saved)
     return value and (value==saved.item or isClient() and referencesItem(value,saved))
 end
 
+-- A native one-hand equip takes this item out of the opposite hand.
+-- Its inventory entry can be current while Host still shows the old replica.
+function Preparation.inOtherHand(actor,primary,saved)
+    return Preparation.referencesExactItem(Preparation.hand(actor,not primary),saved)
+end
+
 -- Check the current selection even if the same row is still queued. A
 -- callback that changes the queue during inspection invalidates this pass.
 -- Each producer decides which fields and item identities count as a use.

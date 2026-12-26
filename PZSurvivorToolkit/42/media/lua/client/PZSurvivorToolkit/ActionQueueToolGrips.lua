@@ -4,6 +4,7 @@ local Toolkit = PZSurvivorToolkit
 local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local hand, revision = Preparation.hand, Preparation.handRevision
 local ref, same, inRoot = Preparation.optionalReference, Preparation.sameSelection, Preparation.inRoot
+local inOtherHand = Preparation.inOtherHand
 local Grips = {}
 
 -- A pending choice can block an old grip without requesting this tool.
@@ -59,6 +60,7 @@ local function restoreSpent(episode, member, parent, cleanup)
             and (not current or current:getContainer() == root and root:getItemById(current:getID()) == current)
             and inRoot(root, member.before) == previous and not laterChoice(episode, member, cleanup.native)
             and revision(actor, member.primary, false) == member.revision
+            and not inOtherHand(actor, member.primary, member.before)
     end
     if guard() then
         cleanup.ownedChild(episode, parent, equip, guard, function() return {} end,
@@ -100,7 +102,7 @@ local function keepTwoHandTool(episode, member, parent, requested, item, cleanup
     local function available()
         return pending() and Toolkit.ActionQueueSettlement.earned(effect) and not hand(actor, primary)
             and revision(actor, primary, false) == stamp and not laterChoice(episode, other, cleanup.native, requested)
-            and inRoot(episode.root, saved)
+            and not inOtherHand(actor, primary, saved) and inRoot(episode.root, saved)
     end
     cleanup.follow(episode, parent, function(resume)
         local prior = available()
@@ -142,7 +144,7 @@ local function restoreOtherHand(episode, member, parent, item, effect, paidHostG
         local choice = {primary=primary, item=member.item, action=member.action}
         if hand(actor, primary) or revision(actor, primary, false) ~= member.otherRevision
             or laterChoice(episode, choice, cleanup.native) then return end
-        return inRoot(episode.root, member.beforeOther)
+        if not inOtherHand(actor, primary, member.beforeOther) then return inRoot(episode.root, member.beforeOther) end
     end
     cleanup.follow(episode, parent, function(nextGrip)
         local previous = previousOtherHand()
@@ -194,8 +196,12 @@ function Grips.restore(episode, member, parent, item, cleanup)
     end
 
     if releaseOnly and not choice and revision(actor, member.primary, false) ~= member.revision then return end
-    local restorePrevious = not releaseOnly and not choice
-        and revision(actor, member.primary, member.shared) == member.revision
+    local function canRestorePrevious()
+        return revision(actor, member.primary, member.shared) == member.revision
+            and (member.shared or not member.before or not inOtherHand(actor, member.primary, member.before)
+                or member.twoHands and same(hand(actor, member.primary), member.before))
+    end
+    local restorePrevious = not releaseOnly and not choice and canRestorePrevious()
     local previous = restorePrevious and inRoot(episode.root, member.before)
     if (member.before and restorePrevious or cleared) and not previous then return end
     local other = hand(actor, not member.primary)
@@ -207,8 +213,7 @@ function Grips.restore(episode, member, parent, item, cleanup)
             or not gripMatches(inRoot(episode.root, member.item)) then return false end
         if previous then
             return inRoot(episode.root, member.before) == previous and value.item == previous
-                and revision(actor, member.primary, member.shared) == member.revision
-                and not laterChoice(episode, member, cleanup.native)
+                and not laterChoice(episode, member, cleanup.native) and canRestorePrevious()
                 and (not member.shared or same(hand(actor, not member.primary), member.afterOther))
         end
         if value.item ~= inRoot(episode.root, member.item) or actor:getWornItems():contains(value.item)

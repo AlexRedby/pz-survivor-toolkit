@@ -149,7 +149,7 @@ local function restore(e,parent)
             if available(e,loan.item)then settlement.enqueueBorrowedReturn(loan.handle)end
         end
     end
-    local function step(owner,isPrimary)
+    local function step(owner,isPrimary,retainedRod)
         -- The other slot may have acquired a new request during the first
         -- equip. Only the original menu snapshot authorizes a restoration.
         local saved,original=e.before.secondary,e.secondaryRevision
@@ -167,22 +167,30 @@ local function restore(e,parent)
             allowed=allowed and current and (same(current,e.rod)or same(current,e.item))
             previous,saved=nil,false
         end
+        -- If the original primary is gone, no first equip will free the
+        -- temporary rod. Only that untouched grip can move back to secondary.
+        local keepRod=isPrimary and saved and not previous and current==expectedPrimary
         local continuation
         continuation=command(e,function()
-            if isPrimary and not e.shared then step(continuation,false)else returns()end
+            if isPrimary and not e.shared then step(continuation,false,keepRod)else returns()end
         end)
         ops.adopt(continuation,parent.toolkitQueueOperation)
         if not settlement.inheritCleanup(continuation,owner)then return end
         local normalize=isPrimary and previous and current==previous and p:getSecondaryHandItem()==previous and not e.shared
-        if allowed and (not saved or previous)and (current~=previous or normalize)then
+        local function gripAvailable()
+            if e.shared or normalize then return p:getSecondaryHandItem()==expectedSecondary end
+            if not saved or not Preparation.inOtherHand(p,isPrimary,saved)then return true end
+            return retainedRod and p:getPrimaryHandItem()==expectedPrimary and e.primaryRevision~=nil
+                and revision(p,true,false)==e.primaryRevision
+        end
+        if allowed and (not saved or previous)and (current~=previous or normalize)and gripAvailable()then
             local a=previous and ISEquipWeaponAction:new(p,previous,50,isPrimary,e.shared)
                 or current and ISUnequipAction:new(p,current,50)
             if a then
                 local function guard(row)
                     return row==a and paid(e)and native(e,row)and revision(p,isPrimary,e.shared)==chosenRevision
                         and hand(p,isPrimary)==current
-                        and (not e.shared or p:getSecondaryHandItem()==expectedSecondary)
-                        and (not saved or root(e,saved)==previous)
+                        and (not saved or root(e,saved)==previous)and gripAvailable()
                 end
                 ops.adopt(a,parent.toolkitQueueOperation)
                 if settlement.inheritCleanup(a,owner)then
@@ -198,7 +206,7 @@ local function restore(e,parent)
         end
         ISTimedActionQueue.add(continuation)
     end
-    step(parent,true)
+    step(parent,true,false)
 end
 function FishingReturn.ownsPreparation(e,a)
     return e~=nil and active==e and e.current==a and live(e)

@@ -700,6 +700,19 @@ for _,hand in ipairs({false,true})do
     assert(f.player.readItem==book and f.player.readCount==1,'scything skipped or replayed its independent reader')
 end
 end
+-- The selected scythe occupied only primary before the native menu
+-- borrowed the other slot. Only its temporary second grip must be released.
+do
+    local f,_,secondary,cutter,cursor,squares=prepScythe(true)
+    f.source:DoRemoveItem(cutter)
+    f.inventory:AddItem(cutter)
+    f.player.primary=cutter
+    cursor:create(0,0,0,false,nil)
+    drive(f)
+    assert(not squares['0:0'].grass and f.player.primary==cutter and f.player.secondary==secondary,
+        'the temporary shared scythe grip displaced the original one-hand selection')
+end
+
 -- A prior stock normal scythe can occupy both hands; the selected hand scythe
 -- must restore that exact shared grip after returning to its carried bag.
 do
@@ -760,7 +773,7 @@ end
 end
 -- A secondary choice made after primary restoration must win over the
 -- continuation, even if the secondary equip has already been queued.
-for _,late in ipairs({false,true})do
+for _,choice in ipairs({'queued','late','moved'})do
     local f,primary,secondary,cutter,cursor,squares=prepScythe(true)
     cursor:create(0,0,0,false,nil)
     local body
@@ -782,16 +795,18 @@ for _,late in ipairs({false,true})do
     local menu=f.env.ISInventoryPaneContextMenu
     local selected=f.tool(974,'Base.Screwdriver',f.inventory)
     local skipped
-    if late then
+    if choice~='queued'then
+        local expectedPrimary,expectedSecondary=primary,selected
+        if choice=='moved'then expectedPrimary,expectedSecondary=secondary,nil end
         f.beforeAllocation('ISEquipWeaponAction',secondary,function(row)
             skipped=row
-            f.player.secondary=selected
+            f.player.primary,f.player.secondary=expectedPrimary,expectedSecondary
         end)
         local book=f.book(990,f.inventory)
         menu.readItem(book,0)
         drive(f)
-        assert(skipped and not skipped.action and f.player.primary==primary and f.player.secondary==selected,
-            'queued scythe cleanup replaced the new secondary grip')
+        assert(skipped and not skipped.action and f.player.primary==expectedPrimary and f.player.secondary==expectedSecondary,
+            'queued scythe cleanup replaced the new hand choice '..choice)
         assert(cutter.container==f.source and f.player.readItem==book and f.player.readCount==1,
             'late grip choice blocked the cutter return or independent reader')
     else

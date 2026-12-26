@@ -102,7 +102,8 @@ local function fixture(editor,method,options)
     p.primary,p.secondary=options.empty and nil or primary,options.empty and nil or secondary
     -- Lua's and/or cannot preserve nil; set empty baseline explicitly.
     if options.empty then p.primary,p.secondary=nil,nil end
-    if options.held then p.primary=rod end
+    if options.held=='secondary'then p.secondary=rod
+    elseif options.held then p.primary=rod end
     p.isEquipped=function(self,value)return self.primary==value or self.secondary==value end
     p.getWornItems=function()return {size=function()return 0 end,contains=function()return false end,getItem=function()end}end
     p.getEmitter=function()return {isPlaying=function()return false end,playSound=function()return 1 end,stopSound=function()end}end
@@ -194,6 +195,40 @@ for _,both in ipairs({false,true})do
             'lost the native single-hand request after the rod grip changed')
     else
         assert(nextRow==body,'already satisfied rod equip was repeated')
+        drive(f)
+        assert(f.player.primary==f.rod and f.player.secondary==f.secondary and f.item.container==f.source,
+            'cleanup failed to release the extra rod grip and restore the original secondary')
+    end
+end
+
+-- The native body moved the rod into primary. If the displaced book is
+-- gone, there is no primary equip to free the rod before restoring it.
+for _,missing in ipairs({true,false})do
+    local f=fixture(true,'addLure',{held='secondary'})
+    local body
+    for _,a in ipairs(f.queue.queue)do if a.Type=='AIAttachLureAction'then body=a end end
+    drive(f,assert(body))
+    if missing then f.inventory:DoRemoveItem(f.primary)end
+    advance(f,body)
+    local pending
+    f.beforeAllocation('ISEquipWeaponAction',f.rod,function(row)
+        pending=row
+        assert(not row.primary and not f.player.secondary)
+        if missing then
+            assert(f.player.primary==f.rod,'native primary rod was not retained')
+        else
+            assert(f.player.primary==f.primary,'expected the original book back before the rod')
+            f.player.primary=f.rod
+        end
+    end)
+    drive(f)
+    assert(pending,'secondary rod restoration never reached admission')
+    if missing then
+        assert(pending.action and not f.player.primary and f.player.secondary==f.rod,
+            'lost the legitimate rod return from the native temporary grip')
+    else
+        assert(not pending.action and f.player.primary==f.rod and not f.player.secondary,
+            'an already released rod was reclaimed from the new primary grip')
     end
 end
 
@@ -216,7 +251,7 @@ end
 for _,editor in ipairs({true,false})do
 for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='changeHook'},{method='changeLine'},
     {method='addLure',spent=true},{method='changeLine',spent=true},{method='addLure',proxy=true},
-    {method='changeLine',late=true}})do
+    {method='changeLine',late=true},{method='changeLine',late=true,proxy=true}})do
     local method=scenario.method
     local f=fixture(editor,method,{client=true,food=method=='addLure',
         deplete=scenario.spent and method=='changeLine',depleteFood=scenario.spent and method=='addLure'})
@@ -294,19 +329,25 @@ for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='chan
             and f.rod.container==f.inventory,'alive empty fishing item was accepted as a consumed item')
         f.inventory:DoRemoveItem(f.item);f.queue:tick()
     end
-    local skipped
+    local skipped,expectedPrimary=nil,f.primary
     if scenario.late then
-        expectedSecondary=f.tool(2122,'Base.Pen',f.inventory)
-        f.beforeAllocation('ISEquipWeaponAction',f.secondary,function(row)
+        f.beforeAllocation('ISEquipWeaponAction',expectedSecondary,function(row)
             skipped=row
-            p:setSecondaryHandItem(expectedSecondary)
+            if scenario.proxy then
+                -- The hand still names the previous replica of the moved item.
+                expectedPrimary,expectedSecondary=f.secondary,nil
+                p:setPrimaryHandItem(expectedPrimary)
+            else
+                expectedSecondary=f.tool(2122,'Base.Pen',f.inventory)
+                p:setSecondaryHandItem(expectedSecondary)
+            end
         end)
     end
     local book=f.book(2110,f.inventory);e.ISInventoryPaneContextMenu.readItem(book,0)
     local tail=f.queue.queue[#f.queue.queue]
     hostDrive(tail)
     assert(not scenario.late or skipped and not skipped.action,'late Host hand update lost to a queued equip')
-    assert(p.primary==f.primary and p.secondary==expectedSecondary,'Host fishing lost exact baseline '..method..'/'..tostring(editor)..' hands='..tostring(p.primary and p.primary:getFullType())..'/'..tostring(p.secondary and p.secondary:getFullType()))
+    assert(f.queue.current==tail and p.primary==expectedPrimary and p.secondary==expectedSecondary,'Host fishing lost exact baseline '..method..'/'..tostring(editor)..' hands='..tostring(p.primary and p.primary:getFullType())..'/'..tostring(p.secondary and p.secondary:getFullType()))
     assert(f.rod.container==f.source,'Host rod loan did not return '..method)
     if method=='removeLure'then assert(output.container==f.inventory,'Host native artificial output moved')
     elseif method=='changeHook'or scenario.spent then assert(f.item.container==nil,'Host consumed fishing input was recreated')
@@ -483,6 +524,28 @@ for _,late in ipairs({false,true})do
     assert(not late or skipped and not skipped.action,'stale fishing grip reached native allocation')
     assert(f.player.secondary==chosen and f.player.primary==f.primary and f.rod.container==f.source
         and f.item.container==f.source,'fishing cleanup replaced a new hand or lost the rod or line return')
+end
+
+-- Equipping the old secondary would take it out of the primary hand.
+for _,late in ipairs({false,true})do
+    local f=startLineCleanup(true)
+    advance(f,f.queue.current)
+    local skipped
+    if late then
+        f.beforeAllocation('ISEquipWeaponAction',f.secondary,function(row)
+            skipped=row
+            f.player.primary=f.secondary
+        end)
+    else
+        f.player.primary=f.secondary
+    end
+    local book=f.book(2124,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    drive(f)
+    assert(not late or skipped and not skipped.action,'automatic fishing equip took a moved item')
+    assert(f.player.primary==f.secondary and not f.player.secondary,'fishing moved the pencil out of the new hand')
+    assert(f.rod.container==f.source and f.item.container==f.source and f.player.readItem==book and f.player.readCount==1,
+        'cross-hand choice lost the rod, line or independent reader')
 end
 
 -- A single prior grip needs both slots, even for a secondary-only request.

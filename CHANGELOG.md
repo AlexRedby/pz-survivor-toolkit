@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.235
+
+- After fishing or using a tool, automatic restoration leaves an item in the hand you moved it to. A rod or scythe held in both hands for the job can still return to its original one-handed grip.
+
 ### 0.2.234
 
 - When you change what you are holding after tool work, fishing or a trim with belt scissors, a queued hand restoration rechecks your choice before it starts.
