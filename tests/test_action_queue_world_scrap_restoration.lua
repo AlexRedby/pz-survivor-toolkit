@@ -773,7 +773,7 @@ end
 end
 -- A secondary choice made after primary restoration must win over the
 -- continuation, even if the secondary equip has already been queued.
-for _,choice in ipairs({'queued','late','moved'})do
+for _,choice in ipairs({'queued','late','moved','activation'})do
     local f,primary,secondary,cutter,cursor,squares=prepScythe(true)
     cursor:create(0,0,0,false,nil)
     local body
@@ -798,9 +798,14 @@ for _,choice in ipairs({'queued','late','moved'})do
     if choice~='queued'then
         local expectedPrimary,expectedSecondary=primary,selected
         if choice=='moved'then expectedPrimary,expectedSecondary=secondary,nil end
+        if choice=='activation'then
+            expectedSecondary=nil
+            secondary.isActivated=function()error('forced activation reached native Equip')end
+        end
         f.beforeAllocation('ISEquipWeaponAction',secondary,function(row)
             skipped=row
-            f.player.primary,f.player.secondary=expectedPrimary,expectedSecondary
+            if choice=='activation'then row.alwaysTurnOn=true
+            else f.player.primary,f.player.secondary=expectedPrimary,expectedSecondary end
         end)
         local book=f.book(990,f.inventory)
         menu.readItem(book,0)

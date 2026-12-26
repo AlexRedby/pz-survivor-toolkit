@@ -512,10 +512,9 @@ local function ownedChild(episode,parent,action,guard,capture,observed,delay)
     ops.adopt(action,parent.toolkitQueueOperation)
     if not settlement.inheritCleanup(action,parent) then return end
     local saved=ref(action.item)
-    local primary,twoHands,fromHotbar=action.primary,action.twoHands,action.fromHotbar
+    local sameRequest=Preparation.bindEquipmentRequest(action)
     local function bound(value)
-        return value==action and live(episode) and native(value,episode) and same(value.item,saved)
-            and value.primary==primary and value.twoHands==twoHands and value.fromHotbar==fromHotbar
+        return sameRequest(value) and live(episode) and native(value,episode) and same(value.item,saved)
     end
     local effect=settlement.observeCleanupEffect(action,{guard=bound,sourceGuard=bound,admit=guard,
         capture=capture,observed=observed},parent)

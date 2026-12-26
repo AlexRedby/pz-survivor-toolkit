@@ -532,6 +532,29 @@ for _,occupied in ipairs({false,true})do
   and #t.ActionQueueSettlement.blockedReturns(p)==0,'root belt cleanup moved an item or created return debt')
 end
 
+-- The hand and slot are still correct, but the action no longer belongs
+-- to the hotbar that selected these scissors.
+do
+ local f,scissors,secondary,slot,body,cleanup=finishBeltTrim(true,false)
+ local q,p=f.queue,f.player
+ local book=f.book(856,f.inventory)
+ f.env.ISInventoryPaneContextMenu.readItem(book,0)
+ local reader=q.queue[#q.queue]
+ local changed
+ f.beforeAllocation('ISUnequipAction',scissors,function(row)
+  assert(row.fromHotbar and row.hotbar==f.hotbar)
+  changed=row
+  row.hotbar={}
+ end)
+ f.start(cleanup);f.dispatch(cleanup,'perform')
+ assert(changed and not changed.action and q.current==reader,'belt cleanup accepted a different hotbar')
+ assert(p.primary==scissors and p.secondary==secondary and not p:getAttachedItem(slot.attachments.Screwdriver))
+ f.start(reader);f.dispatch(reader,'perform')
+ assert(not q.current and p.readItem==book and p.readCount==1 and #f.effects==0
+  and #f.env.PZSurvivorToolkit.ActionQueueSettlement.blockedReturns(p)==0,
+  'a rejected belt cleanup moved an item, created return debt or disrupted reading')
+end
+
 -- Root belt tools keep their native detached grip after an unfinished step.
 for _,individual in ipairs({false,true})do
  local f=create(false,{p4=false,razor=true,queue=true,belt=true})

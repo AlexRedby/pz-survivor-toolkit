@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.236
+
+- Automatic equipment returns after tool work, fishing or grooming skip a queued action if its target hand, activation setting or hotbar binding changed before it started.
+
 ### 0.2.235
 
 - After fishing or using a tool, automatic restoration leaves an item in the hand you moved it to. A rod or scythe held in both hands for the job can still return to its original one-handed grip.

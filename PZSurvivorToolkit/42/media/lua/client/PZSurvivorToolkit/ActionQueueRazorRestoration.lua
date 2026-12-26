@@ -203,9 +203,10 @@ local function restore(episode, parent)
     end
     ops.adopt(action, token)
     if not settlement.inheritCleanup(action, parent) then report('return', 'unowned-cleanup'); return end
+    local sameRequest = not generator and Preparation.bindEquipmentRequest(action)
     local function bound(value)
-        if value ~= action then return false end
-        if generator then return Generator.bound(generator, value) end
+        if generator then return value == action and Generator.bound(generator, value) end
+        if not sameRequest(value) then return false end
         if drop then
             return (value.item == pickup.item or value.item == Heavy.restoredRoot(drop))
                 and isPrimaryEquip(value, actor, value.item, true)

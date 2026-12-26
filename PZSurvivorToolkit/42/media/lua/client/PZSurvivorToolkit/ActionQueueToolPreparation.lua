@@ -13,6 +13,22 @@ function Preparation.hasExactGrip(actor,item,primary,bothHands)
     return Preparation.hand(actor,primary)==item and (Preparation.hand(actor,not primary)==item)==bothHands
 end
 
+-- Bind the request after the native constructor has normalized its grip.
+-- The producer still owns item identity: Equip can refresh a Host replica,
+-- and a hotbar can change its visible attachments during a valid action.
+function Preparation.bindEquipmentRequest(action)
+    local kind,primary,twoHands=action.Type,action.primary,action.twoHands
+    local fromHotbar,hotbar=action.fromHotbar,action.hotbar
+    local alwaysTurnOn,reason=action.alwaysTurnOn,action.reason
+    return function(row)
+        if row~=action or row.Type~=kind or row.fromHotbar~=fromHotbar
+            or row.primary~=primary or row.twoHands~=twoHands then return false end
+        if kind=='ISEquipWeaponAction'then return row.hotbar==hotbar and row.alwaysTurnOn==alwaysTurnOn end
+        if kind=='ISUnequipAction'then return row.hotbar==hotbar and row.reason==reason end
+        return kind=='ISWearClothing'
+    end
+end
+
 -- Use the observed slots, never an item's ability to use two hands.
 function Preparation.sharedGrip(hands)
     return hands.primary and hands.secondary and hands.primary.item == hands.secondary.item or false

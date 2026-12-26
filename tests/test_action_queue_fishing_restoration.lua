@@ -548,6 +548,25 @@ for _,late in ipairs({false,true})do
         'cross-hand choice lost the rod, line or independent reader')
 end
 
+-- A changed destination is not the native request made by this cleanup.
+for _,field in ipairs({'primary','twoHands'})do
+    local f=startLineCleanup(true)
+    advance(f,f.queue.current)
+    local skipped
+    f.beforeAllocation('ISEquipWeaponAction',f.secondary,function(row)
+        assert(not row.primary and not row.twoHands)
+        skipped=row
+        row[field]=true
+    end)
+    local book=f.book(2125,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
+    drive(f)
+    assert(skipped and not skipped.action and f.player.primary==f.primary and not f.player.secondary,
+        'fishing restored a changed hand request '..field)
+    assert(f.rod.container==f.source and f.item.container==f.source and f.player.readItem==book and f.player.readCount==1,
+        'changed fishing equip blocked the independent reader or bag returns')
+end
+
 -- A single prior grip needs both slots, even for a secondary-only request.
 for _,requested in ipairs({false,true})do
     local f=fixture(true,'changeLine',{shared=true})

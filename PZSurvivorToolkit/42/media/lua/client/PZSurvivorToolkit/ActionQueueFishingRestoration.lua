@@ -195,7 +195,8 @@ local function restore(e,parent)
                 ops.adopt(a,parent.toolkitQueueOperation)
                 if settlement.inheritCleanup(a,owner)then
                     local selected=ref(a.item)
-                    local function bound(row)return row==a and live(e)and native(e,row)and same(row.item,selected)end
+                    local sameRequest=Preparation.bindEquipmentRequest(a)
+                    local function bound(row)return sameRequest(row)and live(e)and native(e,row)and same(row.item,selected)end
                     local effect=settlement.observeCleanupEffect(a,{guard=bound,sourceGuard=bound,admit=guard,
                         capture=function()return {item=ref(current)}end,
                         observed=function()return (hand(p,isPrimary))==previous
