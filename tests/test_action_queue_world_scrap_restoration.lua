@@ -701,16 +701,31 @@ for _,hand in ipairs({false,true})do
 end
 end
 -- The selected scythe occupied only primary before the native menu
--- borrowed the other slot. Only its temporary second grip must be released.
-do
+-- borrowed the other slot. Once another secondary replaces the extra grip,
+-- a redundant one-hand equip would be rejected by the native action.
+for _,late in ipairs({false,true})do
     local f,_,secondary,cutter,cursor,squares=prepScythe(true)
     f.source:DoRemoveItem(cutter)
     f.inventory:AddItem(cutter)
     f.player.primary=cutter
     cursor:create(0,0,0,false,nil)
+    local skipped
+    if late then
+        local body
+        for _,action in ipairs(f.queue.queue)do if action.Type=='ISScything'then body=action end end
+        drive(f,assert(body))
+        secondary=f.tool(979,'Base.Screwdriver',f.inventory)
+        f.beforeAllocation('ISEquipWeaponAction',cutter,function(row)
+            skipped=row
+            f.player.secondary=secondary
+        end)
+    end
+    local book=f.book(990,f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book,0)
     drive(f)
-    assert(not squares['0:0'].grass and f.player.primary==cutter and f.player.secondary==secondary,
-        'the temporary shared scythe grip displaced the original one-hand selection')
+    assert(not late or skipped and not skipped.action,'redundant scythe grip reached native allocation')
+    assert(not squares['0:0'].grass and f.player.primary==cutter and f.player.secondary==secondary
+        and f.player.readItem==book and f.player.readCount==1,'temporary scythe grip displaced a hand or blocked reading')
 end
 
 -- A prior stock normal scythe can occupy both hands; the selected hand scythe
@@ -773,8 +788,12 @@ end
 end
 -- A secondary choice made after primary restoration must win over the
 -- continuation, even if the secondary equip has already been queued.
-for _,choice in ipairs({'queued','late','moved','activation'})do
+for _,choice in ipairs({'queued','late','moved','activation','pistol'})do
     local f,primary,secondary,cutter,cursor,squares=prepScythe(true)
+    if choice=='pistol'then
+        secondary=f.weapon(976,'Base.Hammer','Bat')
+        f.player.secondary=secondary
+    end
     cursor:create(0,0,0,false,nil)
     local body
     for _,action in ipairs(f.queue.queue)do if action.Type=='ISScything'then body=action end end
@@ -798,6 +817,7 @@ for _,choice in ipairs({'queued','late','moved','activation'})do
     if choice~='queued'then
         local expectedPrimary,expectedSecondary=primary,selected
         if choice=='moved'then expectedPrimary,expectedSecondary=secondary,nil end
+        if choice=='pistol'then expectedPrimary,expectedSecondary=f.weapon(977,'Base.Pistol','Handgun'),nil end
         if choice=='activation'then
             expectedSecondary=nil
             secondary.isActivated=function()error('forced activation reached native Equip')end

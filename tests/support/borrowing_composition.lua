@@ -628,7 +628,13 @@ return function(client,options)
             or fullType=='Base.Scissors'and tag==env.ItemTag.SCISSORS end
         return value
     end
-    return {env=env,player=player,queue=queue,source=source,inventory=inventory,book=book,garment=garment,list=list,tool=tool,
+    local function weapon(id,fullType,swing)
+        local item=tool(id,fullType,inventory)
+        item.class='HandWeapon'
+        item.getSwingAnim=function()return swing end
+        return item
+    end
+    return {env=env,player=player,queue=queue,source=source,inventory=inventory,book=book,garment=garment,list=list,tool=tool,weapon=weapon,
         dispatch=dispatch,phase=phase,remove=remove,start=start,deliver=deliver,stop=stop,transactions=transactions,events=events,adjacent=adjacent,
         effects=effects,engineTrace=engineTrace,bag=bag,createCarriedBag=carriedBag,hotbar=hotbar,acknowledge=acknowledge,world=world,origin=origin,
         duringReturnLookup=duringReturnLookup,

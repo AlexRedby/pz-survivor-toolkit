@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.237
+
+- After tool work or fishing, restoring a free hand no longer puts away a newly held pistol, two-handed weapon or heavy item. Compatible pairs still return normally.
+
 ### 0.2.236
 
 - Automatic equipment returns after tool work, fishing or grooming skip a queued action if its target hand, activation setting or hotbar binding changed before it started.

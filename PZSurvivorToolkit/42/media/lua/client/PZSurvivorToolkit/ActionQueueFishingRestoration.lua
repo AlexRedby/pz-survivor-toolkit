@@ -179,7 +179,7 @@ local function restore(e,parent)
         local normalize=isPrimary and previous and current==previous and p:getSecondaryHandItem()==previous and not e.shared
         local function gripAvailable()
             if e.shared or normalize then return p:getSecondaryHandItem()==expectedSecondary end
-            if not saved or not Preparation.inOtherHand(p,isPrimary,saved)then return true end
+            if not saved or not Preparation.otherHandConflict(p,isPrimary,saved,previous)then return true end
             return retainedRod and p:getPrimaryHandItem()==expectedPrimary and e.primaryRevision~=nil
                 and revision(p,true,false)==e.primaryRevision
         end

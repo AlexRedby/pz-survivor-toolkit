@@ -117,10 +117,17 @@ function Preparation.referencesExactItem(value,saved)
     return value and (value==saved.item or isClient() and referencesItem(value,saved))
 end
 
--- A native one-hand equip takes this item out of the opposite hand.
--- Its inventory entry can be current while Host still shows the old replica.
-function Preparation.inOtherHand(actor,primary,saved)
-    return Preparation.referencesExactItem(Preparation.hand(actor,not primary),saved)
+-- B42 Equip can clear the other hand even for a one-hand request.
+-- A temporary shared grip is released by its owner. A separately held
+-- mandatory two-hand item can be visible in just one slot during replication.
+function Preparation.otherHandConflict(actor,primary,saved,item)
+    local other=Preparation.hand(actor,not primary)
+    if not other then return false end
+    if Preparation.referencesExactItem(other,saved) or other:isForceDropHeavyItem()then return true end
+    if other:isRequiresEquippedBothHands()then return other~=Preparation.hand(actor,primary)end
+    if not instanceof(item,'HandWeapon')or not instanceof(other,'HandWeapon')then return false end
+    local main=primary and item or other
+    return main:getSwingAnim()=='Handgun'
 end
 
 -- Check the current selection even if the same row is still queued. A

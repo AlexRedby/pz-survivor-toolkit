@@ -72,7 +72,7 @@ local function fixture(editor,method,options)
     assert(adapter.install(),'native fishing producers not installed')
     local primary=f.tool(2101,'Base.Book',f.inventory)
     primary.class='Literature' -- Actual Java class of the native fixture baseline.
-    local secondary=f.tool(2102,'Base.Pencil',f.inventory)
+    local secondary=options.book and f.book(2102,f.inventory)or f.weapon(2102,'Base.Pencil','Stab')
     if options.shared then
         primary=f.tool(2121,'Base.TestTwoHandItem',f.inventory)
         primary.isRequiresEquippedBothHands=function()return true end
@@ -131,7 +131,7 @@ local function replacePriorSecondary(f)
     local prior=f.secondary
     assert(f.player.secondary~=prior,'fishing preparation did not displace the prior hand item')
     f.inventory:DoRemoveItem(prior)
-    return f.tool(prior:getID(),prior:getFullType(),f.inventory)
+    return f.weapon(prior:getID(),prior:getFullType(),prior:getSwingAnim())
 end
 local function advance(f,a)
     f.start(a)
@@ -251,7 +251,8 @@ end
 for _,editor in ipairs({true,false})do
 for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='changeHook'},{method='changeLine'},
     {method='addLure',spent=true},{method='changeLine',spent=true},{method='addLure',proxy=true},
-    {method='changeLine',late=true},{method='changeLine',late=true,proxy=true}})do
+    {method='changeLine',late=true},{method='changeLine',late=true,proxy=true},
+    {method='changeLine',late=true,pistol=true},{method='changeLine',late=true,rifle=true}})do
     local method=scenario.method
     local f=fixture(editor,method,{client=true,food=method=='addLure',
         deplete=scenario.spent and method=='changeLine',depleteFood=scenario.spent and method=='addLure'})
@@ -333,7 +334,18 @@ for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='chan
     if scenario.late then
         f.beforeAllocation('ISEquipWeaponAction',expectedSecondary,function(row)
             skipped=row
-            if scenario.proxy then
+            if scenario.rifle or scenario.pistol then
+                if scenario.rifle then
+                    -- Only primary has replicated so far, but the rifle still needs both hands.
+                    expectedPrimary=f.weapon(2126,'Base.HuntingRifle','Rifle')
+                    expectedPrimary.isTwoHandWeapon=function()return true end
+                    expectedPrimary.isRequiresEquippedBothHands=function()return true end
+                else
+                    expectedPrimary=f.weapon(2126,'Base.Pistol','Handgun')
+                end
+                expectedSecondary=nil
+                p:setPrimaryHandItem(expectedPrimary)
+            elseif scenario.proxy then
                 -- The hand still names the previous replica of the moved item.
                 expectedPrimary,expectedSecondary=f.secondary,nil
                 p:setPrimaryHandItem(expectedPrimary)
@@ -478,8 +490,8 @@ for _,editor in ipairs({true,false})do
     assert(p.secondary==f.item,'lost the later line equip')
 end
 
-local function startLineCleanup(editor)
-    local f=fixture(editor,'changeLine',{})
+local function startLineCleanup(editor,options)
+    local f=fixture(editor,'changeLine',options)
     local body
     for _,a in ipairs(f.queue.queue)do if a.Type=='ISChangeFishingRodEquip'then body=a end end
     drive(f,assert(body))
@@ -546,6 +558,30 @@ for _,late in ipairs({false,true})do
     assert(f.player.primary==f.secondary and not f.player.secondary,'fishing moved the pencil out of the new hand')
     assert(f.rod.container==f.source and f.item.container==f.source and f.player.readItem==book and f.player.readCount==1,
         'cross-hand choice lost the rod, line or independent reader')
+end
+
+-- B42 clears a primary handgun when equipping a secondary HandWeapon.
+-- Passive items and pairs of ordinary weapons still work independently.
+for _,case in ipairs({'pistol','book','axe','generator'})do
+    local f=startLineCleanup(true,{book=case=='book'})
+    advance(f,f.queue.current)
+    local selected
+    if case=='generator'then
+        selected=f.tool(2126,'Base.Generator',f.inventory)
+        selected.isForceDropHeavyItem=function()return true end
+        selected.isRequiresEquippedBothHands=function()return true end
+    elseif case=='axe'then
+        selected=f.weapon(2126,'Base.Axe','Bat')
+        selected.isTwoHandWeapon=function()return true end
+    else
+        selected=f.weapon(2126,'Base.Pistol','Handgun')
+    end
+    f.player.primary=selected
+    local expected=(case=='axe'or case=='book')and f.secondary or nil
+    drive(f)
+    assert(f.player.primary==selected and selected.container==f.inventory and f.player.secondary==expected,
+        'fishing restored incompatible grips or refused compatible ones '..case)
+    assert(f.rod.container==f.source and f.item.container==f.source,'primary weapon blocked fishing loan returns')
 end
 
 -- A changed destination is not the native request made by this cleanup.
