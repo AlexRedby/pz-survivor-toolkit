@@ -14,9 +14,14 @@
 - [ ] Qualify the paired SP restore with a real, stopped current-build save before using it as a game-performance baseline. Keep standalone captures independent of preparation.
 - [ ] Compare any gameplay candidate on equivalent inputs and verify Host behavior before recommending a Windows comparison.
 
-## Driving performance on 42.23.0
+### Loot rolls in bins, dumpsters and bags
 
-- [ ] Qualify the native stage_profile in a live SP drive with a sealed current-build optimizer-benchmark seed, optimizer_enabled=false and no optimizer_archive. Require native viewport, joined stage and tile timings, and no diagnostic losses before relying on live results.
+- [ ] Measure how often the existing `Rand.Next(10000)` draw already rules out a drop in `BinItems`. Separate direct rolls from nested trash bags, and junk from ordinary rolls. Check the real Host server settings and source squares before estimating savings.
+- [ ] If the potential saving is meaningful, prototype a conservative early miss in the isolated loot fixture. Keep the first item lookup, the native draw and the full and short name removal checks. Preserve the lazy removal-list refresh. Leave missing items, `Empty` fallbacks, unknown modifiers and unverified regional paths on the native path.
+- [ ] Verify float rounding at the boundary, mutable tags and sandbox settings, errors, callback order, resulting contents and the next RNG value. Test equal workloads with and without nested bags. Reject the shortcut if a supported hook cannot preserve the native result and side effects.
+- [ ] Compare complete fills and long frames on matched full-pack SP and menu Host routes. Measure the server tick and client separately. Keep the experiment disabled unless repeated gains survive that comparison.
+
+## Driving performance on 42.23.0
 
 - [ ] On an isolated full-pack run, check wall cutaway visibility and frame times through town with the current renderer fix. Use this build as the common baseline for subsequent loot comparisons.
 
