@@ -79,7 +79,7 @@ local function fixture(editor,method,options)
         secondary=primary
     end
     if options.untrusted then e.ISInventoryPaneContextMenu.unequipItem=function()end end
-    local rod=f.tool(2103,'Base.FishingRod',(options.held or options.queuedRod)and f.inventory or f.source)
+    local rod=f.tool(2103,'Base.FishingRod',(options.held or options.queuedRod==true)and f.inventory or f.source)
     local kind=method=='changeLine'and(options.lineType or'Base.FishingLine')or method=='changeHook'and'Base.FishingHook'
         or options.food and'Base.Cheese'or'Base.Worm'
     local item=method~='removeLure'and f.tool(2104,kind,f.source)or nil
@@ -126,8 +126,24 @@ local function fixture(editor,method,options)
     assert(adapter.original(method,before)and e.getFilenameOfClosure(adapter.original(method,before)):find('ISInventoryPaneContextMenu.lua',1,true))
     if options.queuedRod then
         e.ISInventoryPaneContextMenu.OnPrimaryWeapon({rod},0)
-        f.manual=f.queue.current
-        assert(f.manual and f.manual.Type=='ISEquipWeaponAction'and f.manual.item==rod and p.primary~=rod)
+        for _,row in ipairs(f.queue.queue)do
+            if row.item==rod then
+                if row.Type=='ISInventoryTransferAction'then f.manualPickup=row end
+                if row.Type=='ISEquipWeaponAction'then f.manual=row end
+            end
+        end
+        assert(f.manual and f.manual.primary and p.primary~=rod)
+        assert((f.manualPickup~=nil)==(options.queuedRod=='bag'))
+        local function repack()
+            if f.repacked then return end
+            assert(p.primary==rod and rod.container==f.inventory)
+            p:setPrimaryHandItem(primary)
+            f.inventory:DoRemoveItem(rod)
+            f.source:AddItem(rod)
+            f.repacked=true
+        end
+        if options.repacked then f.afterEquip(rod,repack)end
+        f.repack=repack
     end
     e.ISInventoryPaneContextMenu[method](0,rod,item)
     return f
@@ -155,30 +171,65 @@ end
 -- The previous player command can satisfy an equip after the menu has
 -- queued it. Native Complete rejects even a primary-only duplicate.
 local function onlyManualRod(f)
-    local seen
+    local equipped,pickedUp
     for _,event in ipairs(f.engineTrace)do
         local row=event.action
-        if event.event=='native-allocation'and row.Type=='ISEquipWeaponAction'and row.item==f.rod then
-            assert(not seen and row==f.manual,'fishing allocated another equip for a rod already in primary')
-            seen=true
+        if event.event=='native-allocation'and row.item==f.rod then
+            if row.Type=='ISInventoryTransferAction'then
+                assert(not pickedUp and row==f.manualPickup,'fishing repeated the manual rod pickup')
+                pickedUp=row
+            elseif row.Type=='ISEquipWeaponAction'then
+                assert(not equipped and row==f.manual,'fishing allocated another equip for a rod already in primary')
+                equipped=row
+            end
         end
     end
-    assert(seen,'the manual rod request did not reach the engine')
+    assert(equipped and pickedUp==f.manualPickup,'the manual rod request did not reach the engine')
 end
 for _,editor in ipairs({true,false})do
-    local f=fixture(editor,'changeLine',{queuedRod=true})
+for _,options in ipairs({{queuedRod=true},{queuedRod='bag'},{queuedRod='bag',repacked=true}})do
+    local f=fixture(editor,'changeLine',options)
     local book=f.book(2131,f.inventory)
     f.env.ISInventoryPaneContextMenu.readItem(book,0)
     local body
     for _,row in ipairs(f.queue.queue)do if row.Type=='ISChangeFishingRodEquip'then body=row end end
     drive(f,assert(body))
-    onlyManualRod(f)
+    if not options.repacked then onlyManualRod(f)end
     assert(f.queue.current==body and f.player.primary==f.rod and f.player.secondary==f.item)
     drive(f)
     assert(f.md.fishing_LineType==f.item:getFullType()and f.item:getCurrentUses()==9 and f.item.container==f.source,
         'the queued rod lost or replayed line work')
-    assert(f.rod.container==f.inventory and f.player.primary==f.rod and f.player.secondary==f.secondary
-        and f.player.readItem==book and f.player.readCount==1,'the manual grip, secondary or unrelated reader was lost')
+    local source=options.repacked and f.source or f.inventory
+    local primary=options.repacked and f.primary or f.rod
+    assert(f.rod.container==source and f.player.primary==primary and f.player.secondary==f.secondary
+        and f.player.readItem==book and f.player.readCount==1,'the manual grip, borrowed rod or unrelated reader was lost')
+end
+end
+
+-- A container hook can move the tool or reset the queue while the
+-- second pickup checks the source. Never reuse the pre-hook location.
+for _,mode in ipairs({'repack','reset'})do
+    local f=fixture(true,'changeLine',{queuedRod='bag'})
+    local check
+    for i,row in ipairs(f.queue.queue)do
+        if row.Type=='ISChangeFishingRodEquip'then check=f.queue.queue[i-2]end
+    end
+    drive(f,assert(check))
+    assert(check.Type=='ISQueueActionsAction'and f.player.primary==f.rod and f.player.secondary==f.item)
+    local original=f.source.getContainingItem
+    function f.source:getContainingItem()
+        self.getContainingItem=original
+        if mode=='repack'then f.repack()else f.queue:resetQueue()end
+        return original(self)
+    end
+    f.start(check)
+    if mode=='reset'then
+        assert(not f.queue.current and #f.queue.queue==0,'a late pickup lookup reopened the cancelled queue')
+    else
+        local pickup=f.queue.queue[2]
+        assert(f.repacked and pickup and pickup.Type=='ISInventoryTransferAction'and pickup.item==f.rod,
+            'lost a required pickup after the source check moved the rod')
+    end
 end
 
 for _,editor in ipairs({true,false})do
@@ -303,12 +354,13 @@ end
 -- body callbacks and shared receipt/cleanup policy are the actual sources.
 for _,editor in ipairs({true,false})do
 for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='changeHook'},{method='changeLine'},
-    {method='changeLine',queuedRod=true},
+    {method='changeLine',queuedRod=true},{method='changeLine',queuedRod='bag'},
+    {method='changeLine',queuedRod='bag',repacked=true},
     {method='addLure',spent=true},{method='changeLine',spent=true},{method='addLure',proxy=true},
     {method='changeLine',late=true},{method='changeLine',late=true,proxy=true},
     {method='changeLine',late=true,pistol=true},{method='changeLine',late=true,rifle=true}})do
     local method=scenario.method
-    local f=fixture(editor,method,{client=true,food=method=='addLure',queuedRod=scenario.queuedRod,
+    local f=fixture(editor,method,{client=true,food=method=='addLure',queuedRod=scenario.queuedRod,repacked=scenario.repacked,
         deplete=scenario.spent and method=='changeLine',depleteFood=scenario.spent and method=='addLure'})
     local e,p=f.env,f.player
     e.getPlayerByOnlineID=function(id)if id==p:getOnlineID()then return p end end
@@ -338,7 +390,9 @@ for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='chan
         error('Host fishing did not settle')
     end
     hostDrive(body)
-    if scenario.queuedRod then onlyManualRod(f)end
+    local manual=scenario.queuedRod and not scenario.repacked
+    if manual then onlyManualRod(f)end
+    if scenario.repacked then assert(f.repacked and f.rod.container==f.inventory and p.primary==f.rod)end
     local expectedSecondary=scenario.proxy and replacePriorSecondary(f)or f.secondary
     start(body)
     local hungry=f.item and f.item.hunger
@@ -385,7 +439,7 @@ for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='chan
             and f.rod.container==f.inventory,'alive empty fishing item was accepted as a consumed item')
         f.inventory:DoRemoveItem(f.item);f.queue:tick()
     end
-    local skipped,expectedPrimary=nil,scenario.queuedRod and f.rod or f.primary
+    local skipped,expectedPrimary=nil,manual and f.rod or f.primary
     if scenario.late then
         f.beforeAllocation('ISEquipWeaponAction',expectedSecondary,function(row)
             skipped=row
@@ -415,7 +469,8 @@ for _,scenario in ipairs({{method='addLure'},{method='removeLure'},{method='chan
     hostDrive(tail)
     assert(not scenario.late or skipped and not skipped.action,'late Host hand update lost to a queued equip')
     assert(f.queue.current==tail and p.primary==expectedPrimary and p.secondary==expectedSecondary,'Host fishing lost exact baseline '..method..'/'..tostring(editor)..' hands='..tostring(p.primary and p.primary:getFullType())..'/'..tostring(p.secondary and p.secondary:getFullType()))
-    assert(f.rod.container==(scenario.queuedRod and f.inventory or f.source),'Host rod left its original container '..method)
+    assert(f.rod.container==(manual and f.inventory or f.source),'Host rod left its original container '..method)
+    if scenario.queuedRod then assert(f.item:getCurrentUses()==9,'Host repeated or skipped the line change')end
     if method=='removeLure'then assert(output.container==f.inventory,'Host native artificial output moved')
     elseif method=='changeHook'or scenario.spent then assert(f.item.container==nil,'Host consumed fishing input was recreated')
     else assert(f.item.container==f.source,'Host native residue did not return '..method)end

@@ -302,12 +302,13 @@ end
 -- An accepted menu equip can reach its hand before a queued job starts.
 -- This is only a reason to check again at the job's turn, never evidence
 -- that the requested item is already held or that an equip succeeded.
+-- A bag pickup needs the item in inventory regardless of the requested hand.
 function Intent.pendingGrip(player,item,primary,bothHands)
     local pending=ownPending[player]
     if not current(player,pending)then return false end
     for action,record in pairs(pending.records)do
-        if watching[action]==record and not record.effect and record.primary==primary
-            and (record.twoHands==true)==bothHands and same(item,record.item)
+        local grip=primary==nil or record.primary==primary and (record.twoHands==true)==bothHands
+        if watching[action]==record and not record.effect and grip and same(item,record.item)
             and (action.item==item or isClient()) and guard(action) and unchanged(record)
             and (pending.waiting[action]==record or pending.queue:indexOf(action)>0)then return true end
     end

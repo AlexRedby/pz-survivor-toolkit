@@ -257,23 +257,11 @@ local function inRoot(inventory,saved)
 end
 Preparation.inRoot=inRoot
 
--- Native Equip and Wear reject redundant work. A menu can see an existing
--- grip or a manual equip still in flight. Decide at the original queue slot,
--- after earlier native effects, independently of later restoration settings.
-function Preparation.equipmentCommand(episode,inventory,action,saved,native,command)
+-- Run the decision at the original position, after the preceding native
+-- complete. Only the original row can earn a pickup or an equipment effect.
+local function defer(episode,action,command,satisfied)
     local actor,queue=episode.actor,episode.queue
-    if action.item:getContainer()~=inventory then return end
-    local wear=action.Type=='ISWearClothing'
-    local primary,both=action.primary,action.twoHands==true
-    local function satisfied(item)
-        if wear then return actor:getWornItems():contains(item)end
-        return Preparation.hasExactGrip(actor,item,primary,both)
-    end
-    if not satisfied(action.item)and (wear or action.fromHotbar or action.alwaysTurnOn
-        or not Toolkit.ActionQueueTidyIntent.pendingGrip(actor,action.item,primary,both))then return end
-
     local ops,token=Toolkit.ActionQueueOperations,action.toolkitQueueOperation
-    local unchanged=Preparation.bindEquipmentRequest(action)
     local check
     local function resolve()
         local list,generation=queue.queue,queue.toolkitOperationGeneration
@@ -283,11 +271,8 @@ function Preparation.equipmentCommand(episode,inventory,action,saved,native,comm
                 and queue.toolkitOperationGeneration==generation and check.toolkitQueueOperation==token
                 and check._isAddingActions and ops.isCommand(check)
         end
-        if not current()then return end
-        local item=inRoot(inventory,saved)
-        if item and native(action,episode)and actor:getInventory()==inventory and matches(action.item,saved)
-            and unchanged(action)and satisfied(item)then return end
-        -- A lookup can reset the queue. Never reopen it with the old equip.
+        if not current()or satisfied()then return end
+        -- A lookup can reset the queue. Never reopen it with the old request.
         if current()then
             action.ignoreAction=false
             ISTimedActionQueue.add(action)
@@ -295,8 +280,83 @@ function Preparation.equipmentCommand(episode,inventory,action,saved,native,comm
     end
     check=command and command(episode,resolve)or ops.command(actor,resolve,{})
     check[deferredGear]=action
+    episode.seen[check]=true
     ops.adopt(check,token)
-    return check
+    if not Toolkit.Settings.actionQueue()then
+        episode.current=check
+        if not Toolkit.ActionQueueSettlement.beginIndependentRestoration(episode,check)then
+            episode.invalid=true
+            return
+        end
+    end
+    ISTimedActionQueue.add(check)
+    action.ignoreAction=true
+    return true
+end
+
+local function soleEntry(value)
+    if type(value)~='table' or getmetatable(value)then return end
+    for key in pairs(value)do if key~=1 then return end end
+    return value[1]
+end
+
+-- A second transfer whose item has already arrived starts no Host
+-- transaction. Never wait for that receipt or borrow the manual pickup.
+function Preparation.deferPickup(episode,inventory,loan,native,command)
+    local actor,policy=episode.actor,Toolkit.ActionQueuePolicy
+    local action,saved,source=loan.action,loan.item,loan.source
+    if loan.worldParent or loan.nativeReturn or source==inventory
+        or not Toolkit.ActionQueueTidyIntent.pendingGrip(actor,saved.item)then return end
+    local function ordinary()
+        if not policy.isCarriedContainer(source,actor) or not policy.isOrdinaryTransfer(action)then return false end
+        local group=soleEntry(action.queueList)
+        return action.Type=='ISInventoryTransferAction' and not action.started and not action.action
+            and not action.dontAdd and not action.allowMissingItems and action.transactionId==0
+            and type(group)=='table' and not getmetatable(group) and soleEntry(group.items)==saved.item
+            and samePickup(action,saved.item,source,inventory)
+    end
+    if not ordinary()then return end
+    loan.deferred=defer(episode,action,command,function()
+        -- Source checks can reenter. Read the actual destination last.
+        if not native(action,episode) or not ordinary() or actor:getInventory()~=inventory then return end
+        local item=inRoot(inventory,saved)
+        if not item or item:getWorldItem()then return end
+        -- A skipped pickup has no return. A later real equip can still earn
+        -- hand restoration independently of the player's earlier transfer.
+        for index,candidate in ipairs(episode.loans)do
+            if candidate==loan then table.remove(episode.loans,index);return true end
+        end
+    end)
+end
+
+local function deferredPickup(episode,item)
+    for _,loan in ipairs(episode.loans)do
+        if loan.deferred and matches(item,loan.item)then return true end
+    end
+end
+
+-- Native Equip and Wear reject redundant work. A menu can see an existing
+-- grip or a manual equip still in flight. Decide at the original queue slot,
+-- after earlier native effects, independently of later restoration settings.
+function Preparation.deferEquipment(episode,inventory,action,saved,native,command)
+    local actor=episode.actor
+    if action.item:getContainer()~=inventory and not deferredPickup(episode,action.item)then return end
+    local wear=action.Type=='ISWearClothing'
+    local primary,both=action.primary,action.twoHands==true
+    local function satisfied(item)
+        if wear then return actor:getWornItems():contains(item)end
+        return Preparation.hasExactGrip(actor,item,primary,both)
+    end
+    if not satisfied(action.item)and (wear or action.fromHotbar or action.alwaysTurnOn
+        or not Toolkit.ActionQueueTidyIntent.pendingGrip(actor,action.item,primary,both))then return end
+
+    local unchanged=Preparation.bindEquipmentRequest(action)
+    defer(episode,action,command,function()
+        if not native(action,episode) or actor:getInventory()~=inventory
+            or not matches(action.item,saved) or not unchanged(action)then return end
+        local item=inRoot(inventory,saved)
+        return item and satisfied(item)
+    end)
 end
 
 function Preparation.root(target)

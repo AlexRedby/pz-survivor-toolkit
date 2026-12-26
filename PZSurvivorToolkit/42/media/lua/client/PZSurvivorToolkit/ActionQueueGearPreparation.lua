@@ -112,11 +112,7 @@ local function deferEquipment(episode, member, workTool, native)
         or mode == 'refuel' or mode == 'scythe' or mode == 'weaponUpgrade' or mode == 'vehiclePart') then
         return
     end
-    local check = Preparation.equipmentCommand(episode, episode.root, action, saved, native)
-    if not check then return end
-    if wear then episode.seen[check] = true end
-    ISTimedActionQueue.add(check)
-    action.ignoreAction = true
+    Preparation.deferEquipment(episode, episode.root, action, saved, native)
 end
 
 -- Keep the producer's guards private. The actor, kind and settlement service

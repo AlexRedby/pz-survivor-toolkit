@@ -1084,7 +1084,7 @@ local function retainedFixture(waiting)
     local role={source=true,line=98,calls=0}
     local s=preparedFixture(true,function(proof)
         proof.matches=function(path,adler,mod,fresh)
-            check(path=='media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua'and adler==624482530
+            check(path=='media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua'and adler==372178892
                 and mod=='PZSurvivorToolkit'and fresh==true,'explicit getter source role loosened')
             return role.source
         end

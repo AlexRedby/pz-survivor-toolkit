@@ -239,7 +239,12 @@ local function observe(a)
         local handle=settlement.observePickup(a,source,e.inventory,guard,function()
             return live(e)and available(e,item)
         end)
-        if handle then e.loans[#e.loans+1]={handle=handle,item=item,source=source};e.handles[#e.handles+1]=handle end
+        if handle then
+            local loan={handle=handle,item=item,source=source,action=a}
+            e.loans[#e.loans+1]=loan
+            e.handles[#e.handles+1]=handle
+            Preparation.deferPickup(e,e.inventory,loan,native,command)
+        end
     else
         if body then
             if e.body then e.invalid=true;return end
@@ -256,14 +261,7 @@ local function observe(a)
         end})
         if handle then e.handles[#e.handles+1]=handle end
         if kind=='ISEquipWeaponAction'then
-            local check=Preparation.equipmentCommand(e,e.inventory,a,ref(a.item),native,command)
-            if not check then return end
-            if not Toolkit.Settings.actionQueue()then
-                e.current=check
-                if not settlement.beginIndependentRestoration(e,check)then e.invalid=true;return end
-            end
-            ISTimedActionQueue.add(check)
-            a.ignoreAction=true
+            Preparation.deferEquipment(e,e.inventory,a,ref(a.item),native,command)
         end
     end
 end

@@ -67,7 +67,7 @@ local function fixture(client, installing, explicitSource, extraMaterial, compos
     actor.sendObjectChange = function(_, _, result) f.nativeSuccess = result.success end
     local vehicle = {getMechanicalID=function() return 100 end, transmitPartItem=noop, transmitPartCondition=noop}
     local battery = f.tool(2801, 'Base.CarBattery1', f.source)
-    local screwdriver = f.tool(2802, 'Base.Screwdriver', manualPrimary and f.inventory or f.source)
+    local screwdriver = f.tool(2802, 'Base.Screwdriver', manualPrimary == 'root' and f.inventory or f.source)
     local function condition(item)
         item.condition = 80
         item.getCondition = function(self) return self.condition end
@@ -146,6 +146,11 @@ local function fixture(client, installing, explicitSource, extraMaterial, compos
         actor.faceThisObject = noop
         local worn = actor:getWornItems()
         worn.contains = function() return false end
+        if manualPrimary == 'bag' then
+            worn.contains = function(_, item) return item == f.bag end
+            actor.isEquippedClothing = function(_, item) return worn:contains(item) end
+            actor.getClothingItem_Back = function() return f.bag end
+        end
         actor.getWornItems = function() return worn end
         e.getPlayerData = e.getPlayerData or function() end
         actor.getPathFindBehavior2 = function()
@@ -166,7 +171,13 @@ local function fixture(client, installing, explicitSource, extraMaterial, compos
     end
     if manualPrimary then
         e.ISInventoryPaneContextMenu.OnPrimaryWeapon({screwdriver}, 0)
-        f.manualEquip = assert(rows[1])
+        if manualPrimary == 'bag' then
+            f.manualPickup = assert(rows[1])
+            assert(f.manualPickup.Type == 'ISInventoryTransferAction' and f.manualPickup.item == screwdriver
+                and f.manualPickup.srcContainer == f.source and f.manualPickup.destContainer == f.inventory
+                and screwdriver.container == f.source, 'the manual pickup must still be pending in the worn bag')
+        end
+        f.manualEquip = assert(rows[f.manualPickup and 2 or 1])
         assert(f.manualEquip.Type == 'ISEquipWeaponAction' and f.manualEquip.item == screwdriver
             and f.manualEquip.primary and actor.primary == f.initialPrimary,
             'manual primary must still be pending when the stock job selects its tool')
@@ -346,23 +357,45 @@ end
 
 -- The queued manual equip satisfies the stock job's later request for the same
 -- screwdriver. It stays in the player's chosen hand after the installation.
-local function checkLateSatisfiedEquip(client, editor)
-    local f = fixture(client, true, false, false, 'primary', editor, nil, true)
+local function checkLateSatisfiedEquip(client, editor, source, changeGrip)
+    local f = fixture(client, true, false, false, 'primary', editor, nil, source)
     local book = f.book(2812, f.inventory)
     f.env.ISInventoryPaneContextMenu.readItem(book, 0)
     local tail = f.queue.queue[#f.queue.queue]
-    local equips, installs = 0, 0
+    local pickups, equips, installs, changed = 0, 0, 0, false
+    if changeGrip then
+        f.afterEquip(f.screwdriver, function()
+            if changed then return end
+            changed, f.player.primary = true, f.initialPrimary
+        end)
+    end
     local finished = runQueue(f, client, nil, function(action)
-        if action.Type == 'ISEquipWeaponAction' then equips = equips + 1 end
+        if action.item == f.screwdriver then
+            if action.Type == 'ISInventoryTransferAction' and action.destContainer == f.inventory then
+                assert(action == f.manualPickup, 'the stock job allocated a redundant screwdriver pickup')
+                pickups = pickups + 1
+            elseif action.Type == 'ISEquipWeaponAction' then equips = equips + 1 end
+        end
         if action.Type == 'ISInstallVehiclePart' then
             installs = installs + 1
             assert(f.player.primary == f.screwdriver and f.player.secondary == f.initialSecondary)
         end
     end)
-    assert(finished[f.manualEquip] and equips == 1 and installs == 1 and f.part.item == f.battery,
-        'the stock job repeated the manual grip or lost its single installation')
-    assert(f.screwdriver.container == f.inventory and f.player.primary == f.screwdriver
-        and f.player.secondary == f.initialSecondary, 'cleanup changed the manual grip')
+    local moves = 0
+    for _, effect in ipairs(f.effects) do
+        if effect.item == f.screwdriver then
+            assert(effect.destination == f.inventory, 'the stock job returned the manual screwdriver')
+            moves = moves + 1
+        end
+    end
+    local expectedPickups = f.manualPickup and 1 or 0
+    assert(pickups == expectedPickups and moves == expectedPickups and (not f.manualPickup or finished[f.manualPickup]),
+        'the manual screwdriver pickup did not move the exact item once')
+    assert(finished[f.manualEquip] and equips == (changeGrip and 2 or 1) and installs == 1 and f.part.item == f.battery,
+        'the stock job lost its single installation or used the wrong number of equips')
+    local expected = changeGrip and f.initialPrimary or f.screwdriver
+    assert(f.screwdriver.container == f.inventory and f.player.primary == expected
+        and f.player.secondary == f.initialSecondary, 'cleanup changed the grip from before installation')
     assert(finished[tail] and f.player.readItem == book and f.player.readCount == 1,
         'the redundant gear request interrupted the independent reader, client=' .. tostring(client)
             .. ' finished=' .. tostring(finished[tail]) .. ' count=' .. tostring(f.player.readCount))
@@ -530,8 +563,11 @@ local function checkReuse(client, editor, grip, variant)
 end
 
 for _, mode in ipairs({'sp', 'host'}) do
-    checkLateSatisfiedEquip(mode == 'host', true)
-    checkLateSatisfiedEquip(mode == 'host', false)
+    for _, editor in ipairs({true, false}) do
+        checkLateSatisfiedEquip(mode == 'host', editor, 'root')
+        checkLateSatisfiedEquip(mode == 'host', editor, 'bag')
+        checkLateSatisfiedEquip(mode == 'host', editor, 'bag', true)
+    end
     checkReuse(mode == 'host', true, 'primary')
     checkReuse(mode == 'host', false, 'secondary')
     checkReuse(mode == 'host', true, 'primary', 'queued-tool')

@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.239
+
+- Fishing and vehicle part jobs no longer interrupt the queue by fetching a tool you just equipped from a bag. If you put it back before the job starts, the character still fetches it and returns it afterwards.
+
 ### 0.2.238
 
 - Fishing and tool jobs now check the actual grip after a queued manual equip. They skip a duplicate equip that could interrupt later actions on Host, and still equip the requested tool if your hands changed. Cancelling the queue no longer hides a new equip request made immediately afterwards.

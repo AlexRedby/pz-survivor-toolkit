@@ -543,17 +543,18 @@ test('a fresh menu grip survives a reset before the first receipt poll',function
     local h=fixture(true)
     local first,second=h.item(),h.item()
     ISInventoryPaneContextMenu.OnPrimaryWeapon({first},0)
-    assert(h.intent.pendingGrip(h.player,first,true,false))
+    assert(h.intent.pendingGrip(h.player,first,true,false)and h.intent.pendingGrip(h.player,first))
     -- cancelQueue advances the generation but reuses the native queue object.
     h.queue.toolkitOperationGeneration=1
     h.queue.queue={}
-    assert(not h.intent.pendingGrip(h.player,first,true,false))
+    assert(not h.intent.pendingGrip(h.player,first,true,false)and not h.intent.pendingGrip(h.player,first))
     ISInventoryPaneContextMenu.OnPrimaryWeapon({second},0)
     assert(h.intent.pendingGrip(h.player,second,true,false),'new request inherited a cancelled generation')
     assert(h.intent.pollOwn(h.player)and h.intent.pendingGrip(h.player,second,true,false))
     assert(not h.intent.pendingGrip(h.player,second,false,false)and not h.intent.pendingGrip(h.player,second,true,true))
     h.queue.queue={}
-    assert(not h.intent.pendingGrip(h.player,second,true,false),'a removed action still selected a tool')
+    assert(not h.intent.pendingGrip(h.player,second,true,false)and not h.intent.pendingGrip(h.player,second),
+        'a removed action still selected a tool')
 end)
 
 test('own idle pruning never inspects unfinished queue membership',function()
