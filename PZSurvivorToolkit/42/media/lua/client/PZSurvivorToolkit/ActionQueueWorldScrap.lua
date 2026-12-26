@@ -376,11 +376,8 @@ local function observe(action)
         -- the original exact native preparation once rather than clearing its
         -- repair behind an already-satisfied second wear.
         if kind=='ISInventoryTransferAction' then
-            for _,loan in ipairs(episode.loans) do
-                if same(action.item,loan.item) and action.srcContainer==loan.source
-                    and action.destContainer==episode.root and policy.isOrdinaryTransfer(action) then
-                    action.ignoreAction=true;return
-                end
+            if Preparation.repeatsPickup(action,episode.loans,episode.root,policy) then
+                action.ignoreAction=true;return
             end
         elseif kind=='ISWearClothing' then
             for _,member in ipairs(episode.equipment) do

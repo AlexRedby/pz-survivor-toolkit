@@ -93,9 +93,7 @@ function Fuel.preparation(action, episode, policy)
     else
         local first = episode.loans[1]
         if first and first.action ~= action and first.action.item == item
-            and first.source == action.srcContainer and action.destContainer == episode.root
-            and first.action.toolkitQueueOperation == action.toolkitQueueOperation
-            and episode.queue:indexOf(first.action) > 0 and policy.isOrdinaryTransfer(action) then return 'duplicate' end
+            and Preparation.repeatsQueuedPickup(action, episode, first, policy) then return 'duplicate' end
     end
     return 'gear'
 end

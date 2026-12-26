@@ -216,12 +216,8 @@ local function observe(a)
     local body=kind==e.binding.body
     if not body and not same(a.item,e.rod)and not same(a.item,e.item)
         and not (e.method=='removeLure'and kind=='ISUnequipAction'and a.item==e.actor:getSecondaryHandItem())then e.invalid=true;return end
-    if kind=='ISInventoryTransferAction'then
-        -- transferIfNeeded and equipWeapon request the same pickup before it runs.
-        for _,loan in ipairs(e.loans)do
-            if same(a.item,loan.item)and a.srcContainer==loan.source and a.destContainer==e.inventory
-                and Toolkit.ActionQueuePolicy.isOrdinaryTransfer(a)then a.ignoreAction=true;return end
-        end
+    if kind=='ISInventoryTransferAction' and Preparation.repeatsPickup(a,e.loans,e.inventory,Toolkit.ActionQueuePolicy) then
+        a.ignoreAction=true;return
     end
     e.current=a
     local settlement=Toolkit.ActionQueueSettlement

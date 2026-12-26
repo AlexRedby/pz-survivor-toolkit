@@ -62,9 +62,9 @@ function Cleaning.preparation(action, episode, policy)
     elseif kind == 'ISInventoryTransferAction' then
         -- equipWeapon may repeat a still-queued pickup for either item.
         for _, loan in ipairs(episode.loans) do
-            if same(item, loan.item) and loan.source == action.srcContainer and action.destContainer == episode.root
-                and loan.action.toolkitQueueOperation == action.toolkitQueueOperation
-                and episode.queue:indexOf(loan.action) > 0 and policy.isOrdinaryTransfer(action) then return 'duplicate' end
+            if same(item, loan.item) and Preparation.repeatsQueuedPickup(action, episode, loan, policy) then
+                return 'duplicate'
+            end
         end
     end
     return 'gear'

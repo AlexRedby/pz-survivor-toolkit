@@ -106,6 +106,9 @@ local function carried(name, module, kind, twoHands, effect)
             'unrelated item claimed the pump pickup')
     end
     assert(classify(move, target) == 'gear', 'approach captured a different item')
+    move.destContainer = {}
+    assert(not classify(move, target), 'pickup into another inventory accepted')
+    move.destContainer = inventory
     move.srcContainer = {}
     assert(not classify(move, target), 'foreign pickup accepted')
     move.srcContainer, move.custom = bag, true
@@ -138,6 +141,92 @@ carried('Tire', 'TireRestoration', 'Base.TirePump', false)
 local follow = classifier('Care', 'AnimalCareRestoration')
 local moving = {}
 assert(follow({Type='ISWalkToTimedActionF'}, moving) == 'ignore' and not moving.input)
+
+-- Vehicle fuel is tied to the first queued can object. Cleaning can
+-- repeat either selected input, including a new proxy for the same item.
+do
+    local fuel = setfenv(assert(loadfile(root..'ActionQueueVehicleFuel.lua')), env)()
+    local cleaning = setfenv(assert(loadfile(root..'ActionQueueCleaning.lua')), env)()
+    local policy = env.PZSurvivorToolkit.ActionQueuePolicy
+    local bag, inventory, token = {}, {}, {}
+    local function pickup(value)
+        return {Type='ISInventoryTransferAction', item=value, srcContainer=bag,
+            destContainer=inventory, toolkitQueueOperation=token}
+    end
+    local function check(prepare, kind, isFuel)
+        local function candidate()
+            local value = item(11, kind, bag)
+            value.getFluidContainer = function() return {} end
+            value.hasTag = function() return true end
+            value.isBroken = function() return false end
+            return value
+        end
+        local selected = candidate()
+        local first, repeatRow = pickup(selected), pickup(selected)
+        local loan = {action=first, source=bag, item=tools.reference(selected)}
+        local queued = true
+        local episode = {root=inventory, target={binding={}}, loans={loan},
+            queue={indexOf=function(_, row) return queued and row==first and 1 or -1 end}}
+        local function duplicate()
+            return prepare(repeatRow, episode, policy)=='duplicate'
+        end
+        assert(duplicate())
+        for _,field in ipairs({'srcContainer','destContainer','toolkitQueueOperation','custom'}) do
+            local prior = repeatRow[field]
+            repeatRow[field] = {}
+            assert(not duplicate(), 'suppressed a different pickup: '..field)
+            repeatRow[field] = prior
+        end
+        local ordinary = policy.isOrdinaryTransfer
+        policy.isOrdinaryTransfer = function(row) row.destContainer = {}; return true end
+        assert(not duplicate(), 'suppressed a pickup redirected during inspection')
+        repeatRow.destContainer, policy.isOrdinaryTransfer = inventory, ordinary
+        queued = false
+        assert(not duplicate(), 'a retired pickup suppressed a live transfer')
+        queued = true
+        if isFuel then first.item = candidate() else repeatRow.item = candidate() end
+        assert(duplicate() == (not isFuel), 'incorrect pickup identity rule')
+        first.item, repeatRow.item = selected, selected
+        local other = item(12, kind, bag)
+        table.insert(episode.loans, 1, {action=pickup(other), source=bag, item=tools.reference(other)})
+        assert(duplicate() == (not isFuel), 'incorrect pickup scope')
+    end
+    env.ItemTag = {CLEAN_STAINS={}}
+    check(fuel.preparation, 'Base.PetrolCan', true)
+    check(cleaning.preparation, 'Base.Mop', false)
+end
+
+-- Policy hooks may reenter while classifying a pickup. The result belongs
+-- to the route that was checked, even if the new route also looks valid.
+do
+    local policy = env.PZSurvivorToolkit.ActionQueuePolicy
+    local bag, inventory = {}, {}
+    local tool = item(21, 'Base.Shovel', bag)
+    local target = {actor={bag=bag}, inventory=inventory, input=tools.reference(tool)}
+    local row = {Type='ISInventoryTransferAction', item=tool, srcContainer=bag, destContainer=inventory}
+    local carried = policy.isCarriedContainer
+    for _,field in ipairs({'item','srcContainer','destContainer'}) do
+        local prior = row[field]
+        policy.isCarriedContainer = function(source, actor)
+            row[field] = {}
+            return carried(source, actor)
+        end
+        assert(not tools.classifyFixed(row, target), 'pickup changed during inspection: '..field)
+        row[field] = prior
+    end
+    policy.isCarriedContainer = carried
+
+    -- Fishing records the selection without keeping the first action.
+    local loans = {{item=target.input, source=bag}}
+    assert(tools.repeatsPickup(row, loans, inventory, policy))
+    row.item = item(22, 'Base.Shovel', bag)
+    assert(not tools.repeatsPickup(row, loans, inventory, policy))
+    row.item = tool
+    local ordinary = policy.isOrdinaryTransfer
+    policy.isOrdinaryTransfer = function(a) a.item = item(22, 'Base.Shovel', bag); return true end
+    assert(not tools.repeatsPickup(row, loans, inventory, policy), 'substituted pickup was ignored')
+    policy.isOrdinaryTransfer = ordinary
+end
 
 -- Even after the menu recognizes a stock transfer, only a matching
 -- batch pickup can replace it with a capacity-checked return.

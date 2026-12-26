@@ -145,10 +145,41 @@ function Preparation.isCarried(actor, item, inventory)
     return source==inventory or source and Toolkit.ActionQueuePolicy.isCarriedContainer(source,actor)
 end
 
+-- Policy hooks can reenter. Only accept the item and endpoints we inspected.
+local function samePickup(action,item,source,inventory)
+    return action.item==item and action.srcContainer==source and action.destContainer==inventory
+end
+
+local function isCarriedPickup(action,target,policy)
+    local item,source,inventory=action.item,action.srcContainer,target.inventory
+    return action.destContainer==inventory and policy.isOrdinaryTransfer(action)
+        and policy.isCarriedContainer(source,target.actor) and samePickup(action,item,source,inventory)
+end
 function Preparation.isCarriedPickup(action,target)
-    local policy=Toolkit.ActionQueuePolicy
-    return policy.isOrdinaryTransfer(action) and action.destContainer==target.inventory
-        and policy.isCarriedContainer(action.srcContainer,target.actor)
+    return isCarriedPickup(action,target,Toolkit.ActionQueuePolicy)
+end
+
+local function repeatsTransfer(action,source,inventory,policy)
+    local item=action.item
+    return action.srcContainer==source and action.destContainer==inventory
+        and policy.isOrdinaryTransfer(action) and samePickup(action,item,source,inventory)
+end
+
+-- A native menu can request the same pickup directly and again via equipWeapon.
+-- Fishing and paid tool menus record the selected item and its original source.
+function Preparation.repeatsPickup(action,loans,inventory,policy)
+    for _,loan in ipairs(loans) do
+        if sameSelection(action.item,loan.item) and repeatsTransfer(action,loan.source,inventory,policy) then return true end
+    end
+    return false
+end
+
+-- Cleaning and vehicle fuel also require the original row in this operation.
+-- Each menu decides which loan and item identity can qualify.
+function Preparation.repeatsQueuedPickup(action,episode,loan,policy)
+    return repeatsTransfer(action,loan.source,episode.root,policy)
+        and loan.action.toolkitQueueOperation==action.toolkitQueueOperation
+        and episode.queue:indexOf(loan.action)>0
 end
 
 -- A menu, pickup, equip or body can reveal the tool first. Check eligibility
@@ -240,9 +271,7 @@ local function classifyFixed(action,target,grip,choose)
     local accept=choose or selected
     if not accept(target,action.item) then return end
     if kind=='ISInventoryTransferAction' then
-        local policy=PZSurvivorToolkit.ActionQueuePolicy
-        if action.destContainer~=target.inventory or not policy.isOrdinaryTransfer(action)
-            or not policy.isCarriedContainer(action.srcContainer,target.actor) then return end
+        if not isCarriedPickup(action,target,PZSurvivorToolkit.ActionQueuePolicy) then return end
     else
         local validGrip=grip or oneHand
         if action.fromHotbar or action.alwaysTurnOn or not validGrip(action,target) then return end
