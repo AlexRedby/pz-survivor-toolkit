@@ -100,6 +100,35 @@ do
  parent.toolkitCancelled=true
  assert(not s.policy.editUnchanged(s.q,decision.snapshot),'inherited token state change escaped snapshot recheck')
 end
+-- A table can appear first as a plain token and later supply another
+-- token's __index. Check the dispatch chain on that second visit, even
+-- when the first token was a leaf or its class had already been checked.
+for _,fallback in ipairs({false,true})do
+ for _,withParent in ipairs({false,true})do
+  local s=setup(fallback)
+  local token=s.a.toolkitQueueOperation
+  if withParent then
+   local parent={__index={}}
+   setmetatable(s.head.toolkitQueueOperation,parent)
+   setmetatable(token,parent)
+  end
+  token.__index={toolkitStarted=false}
+  setmetatable(s.b.toolkitQueueOperation,token)
+  local d=s.policy.evaluateMove(s.q,s.b,s.a)
+  assert(d.allowed and s.policy.editUnchanged(s.q,d.snapshot),'safe token dispatch was rejected')
+  token.__index={toolkitStarted=false}
+  assert(not s.policy.editUnchanged(s.q,d.snapshot),'late token dispatch was missing from the snapshot')
+  assert(s.policy.evaluateMove(s.q,s.b,s.a).allowed,'fresh table dispatch was not rechecked')
+
+  local calls,before=0,s.inspections()
+  token.__index=function()calls=calls+1;error('unexpected dispatch')end
+  assert(s.policy.evaluateCancel(s.q,s.b,true).reason=='unavailable','functional token lookup reached cancellation')
+  -- The parent has a dispatch record but is still being traversed.
+  token.__index=setmetatable({},token)
+  assert(s.policy.evaluateMove(s.q,s.b,s.a).reason=='unavailable','an active parent hid its dispatch cycle')
+  assert(calls==0 and s.inspections()==before,'unsafe token lookup reached callbacks')
+ end
+end
 -- Optional Java absence preserves legacy reported-chain decisions. It cannot
 -- authenticate a class or enable any new source-bound edit capability.
 do

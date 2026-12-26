@@ -3276,6 +3276,13 @@ function spatialEdits.lookupUnchecked(queue, action, target)
             if parent~=nil and kind(parent)~="table"
                 or editNativeMeta and not editNativeMeta(owner,parent)then return false end
             parents[owner]=parent;owners[#owners+1]=owner
+            -- Ordinary members usually reuse an already checked class and
+            -- operation tokens often have no parent. Neither needs a stack
+            -- frame until the same table is itself used for dispatch.
+            if not isDispatch and (parent==nil or seen[parent]==true and dispatch[parent]~=nil)then
+                seen[owner]=true
+                return true
+            end
         end
         seen[owner]=false
         local position=#pending+1

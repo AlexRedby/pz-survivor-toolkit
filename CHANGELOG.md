@@ -55,6 +55,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.248
+
+- Reduced the cost of moving and canceling pending actions in long queues. Each decision still checks every action and operation token, but skips redundant walks through already verified classes.
+
 ### 0.2.247
 
 - Ordinary VRO repairs now respect an earlier command to take or equip the selected work gear, including a welding mask or the primary blowtorch. Both the mechanics menu and detached-part repairs still require the original material costs and the actual repair result before returning borrowed tools.
@@ -2786,6 +2790,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.65
+
+- Updated the exact Toolkit 0.2.248 queue policy check so the existing compiled checks remain active.
 
 ### 0.2.64
 
