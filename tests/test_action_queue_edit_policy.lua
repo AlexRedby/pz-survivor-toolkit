@@ -6,15 +6,7 @@ getGameFilesInput=function(path)
     local file=assert(io.open(NativeActionRoot..'/'..path:gsub('^media/lua/','')))
     return {readLine=function()local line=file:read('*l');return line and line:gsub('\r$','')end,close=function()file:close()end}
 end
-local previousRequire=require
-local modules={}
-require=function(name)
-    if name=='PZSurvivorToolkit/ActionQueueEditModel' or name=='PZSurvivorToolkit/ActionQueueEditAdapters' then
-        if not modules[name] then modules[name]=f.project(name:match('/([^/]+)$')) end
-        return modules[name]
-    end
-    return previousRequire(name)
-end
+f.useEditAdapters()
 isClient=function()return false end
 f.project('ActionQueueOperations');f.project('ActionQueueDefinitions')
 local policy=f.project('ActionQueuePolicy')

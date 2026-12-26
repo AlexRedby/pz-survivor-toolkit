@@ -131,17 +131,23 @@ local function same(a,b,members)
 end
 local function quantile(sorted,p)return sorted[math.max(1,math.ceil(#sorted*p))]end
 local measurements=0
-local function measure(label,callback,stress)
+local function measure(label,callback,stress,prepare,verify)
     local samples=stress and math.min(BenchmarkSamples,3) or BenchmarkSamples
     local warmup=stress and math.min(BenchmarkWarmup,1) or BenchmarkWarmup
-    for _=1,warmup do callback()end
+    for _=1,warmup do
+        if prepare then prepare()end
+        callback()
+        if verify then verify()end
+    end
     local times,bytes={},{}
     for i=1,samples do
+        if prepare then prepare()end
         local memoryBefore=BenchmarkAllocatedBytes()
         local before=BenchmarkNanoTime()
         callback()
         local after=BenchmarkNanoTime()
         local memoryAfter=BenchmarkAllocatedBytes()
+        if verify then verify()end
         times[i]=(after-before)/1000000
         if memoryBefore and memoryAfter then bytes[i]=memoryAfter-memoryBefore end
     end
@@ -159,7 +165,7 @@ for section in (BenchmarkSections or 'component,edit,model,weights'):gmatch('[^,
 local maxSteps=BenchmarkMaxSteps or 1000
 BenchmarkEmit('scope','Native Kahlua CPU fixtures; no live UI, gameplay, MP, network or weaker-client performance qualification')
 BenchmarkEmit('candidate','Test-only adaptive hybrid: retain the production first sweep for independent/star resources, use a worklist for unresolved growth; production inspector/validation/EditModel. The weight bank separately compares stateless and batch snapshot paths.')
-BenchmarkEmit('budgets','Proposed end-to-end targets: advisory p95<=1ms p99<=2ms; authoritative edit p95<=2ms p99<=4ms. This CPU bank does not time an end-to-end Queue.move commit.')
+BenchmarkEmit('budgets','Proposed end-to-end targets: advisory p95<=1ms p99<=2ms; authoritative edit p95<=2ms p99<=4ms. edit/ times policy evaluation. commit/ includes the public command, rechecks and queue mutation.')
 BenchmarkEmit('counter_scope','legacy_target_callbacks counts only world/generator hooks, not all pair probes. Worklist counters exclude footprint extraction and the retained first sweep; no whole-candidate linearity claim.')
 BenchmarkEmit('parity_scope','Only reviewed ordinary fixture footprints are compared; complex/custom production footprints remain unsupported in this test-only candidate.')
 if sections.component then
@@ -452,6 +458,65 @@ for _,count in ipairs({100,1000,10000})do
         end
     end
 end
+end
+-- Reread the production policy so neither instrumented variant can answer
+-- these commands. Model items have distinct IDs. No native action executes.
+if sections.edit then
+    local fixture=assert(loadfile(ProjectRoot..'/tests/support/action_queue_native.lua'))()
+    fixture.native('shared/TimedActions/ISTransferAction.lua')
+    fixture.native('shared/RadioCom/ISRadioAction.lua')
+    isClient=function()return false end
+    isServer=function()return false end
+    fixture.useEditAdapters()
+    fixture.project('ActionQueueOperations')
+    fixture.project('ActionQueueDefinitions')
+    fixture.project('ActionQueuePolicy')
+    fixture.project('ActionQueueLabels')
+    local Queue=fixture.project('ActionQueue')
+    BenchmarkEmit('commit_scope','Public move across one neighbor and cancellation. n pending book actions, w actions per edited group. Fresh setup and result checks excluded.')
+    local function book(kind)
+        return fixture.action(ISReadABook,{item=fixture.item(kind)})
+    end
+    local function command(name,count,width)
+        local queue,list,head,token,expected,first,nextRow,ok,reason
+        local function prepare()
+            head=book('Base.BookCarpentry1')
+            queue=fixture.queue(head)
+            list,token,expected=queue.queue,{},{head}
+            for i=1,count do
+                local row=book('Base.BookFirstAid1')
+                list[i+1]=row
+                if i<=width then row.toolkitQueueOperation=token end
+            end
+            first,nextRow=list[2],list[width+2]
+            expected[2]=nextRow
+            if name=='move' then
+                for i=2,width+1 do expected[#expected+1]=list[i]end
+            end
+            for i=width+3,#list do expected[#expected+1]=list[i]end
+        end
+        local function run()
+            if name=='move' then ok,reason=Queue.move(queue,first,nextRow,true)
+            else ok,reason=Queue.cancelOperation(queue,first)end
+        end
+        local function verify()
+            assert(ok,'pending '..name..' was rejected: '..tostring(reason))
+            assert(queue.queue==list and queue.current==head and #list==#expected,'changed queue or active head')
+            assert((token.toolkitCancelled==true)==(name=='cancel'),'wrong cancellation state')
+            for i,member in ipairs(expected)do
+                assert(list[i]==member and not member.toolkitQueueOperation.toolkitCancelled,'wrong surviving action')
+            end
+        end
+        measure('commit/'..name..'/n'..count..'/w'..width,run,false,prepare,verify)
+    end
+    for _,count in ipairs({10,50,200})do
+        if count<=maxSteps then
+            for _,width in ipairs({1,6})do
+                command('move',count,width)
+                command('cancel',count,width)
+            end
+        end
+    end
 end
 assert(measurements>0,'no benchmark cases selected')
 BenchmarkEmit('measurements',measurements)

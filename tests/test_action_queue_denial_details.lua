@@ -20,15 +20,7 @@ isClient=function()return false end
 f.native('shared/RadioCom/ISRadioAction.lua')
 f.native('shared/TimedActions/ISEquipWeaponAction.lua')
 f.player.class='IsoPlayer'
-local originalRequire=require
-local modules={}
-require=function(name)
- if name=='PZSurvivorToolkit/ActionQueueEditModel'or name=='PZSurvivorToolkit/ActionQueueEditAdapters'then
-  if not modules[name]then modules[name]=f.project(name:match('/([^/]+)$'))end
-  return modules[name]
- end
- return originalRequire(name)
-end
+f.useEditAdapters()
 f.project('ActionQueueOperations');f.project('ActionQueueDefinitions')
 local policy=f.project('ActionQueuePolicy')
 local function book(kind)return f.action(ISReadABook,{item=f.item(kind or 'Base.BookCarpentry1')})end

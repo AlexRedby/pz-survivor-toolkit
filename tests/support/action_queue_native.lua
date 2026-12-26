@@ -2,7 +2,7 @@ toolkitLuaMetatableMatches=assert(loadfile((ProjectRoot or '.')..'/tests/support
 -- Shared setup for new native-source policy fixtures; native execution/Java state remains explicit per test.
 local native,project
 local itemAdapters,capacityAdapters,weights,clothing
-local toolPreparation,sharedTool
+local toolPreparation,sharedTool,editModules
 local function itemInspector()
     if not itemAdapters then
         if not ISTransferAction then native('shared/TimedActions/ISTransferAction.lua') end
@@ -21,7 +21,16 @@ local function itemInspector()
     end
     return capacityAdapters
 end
+-- Keep the optional edit adapters private to a fixture. The policy and
+-- the command under test must use the same instances.
+local function useEditAdapters()
+    editModules=editModules or {}
+end
 require = function(module)
+    if editModules and (module=='PZSurvivorToolkit/ActionQueueEditModel' or module=='PZSurvivorToolkit/ActionQueueEditAdapters')then
+        editModules[module]=editModules[module] or project(module:match('/([^/]+)$'))
+        return editModules[module]
+    end
     for _,name in ipairs({'ActionQueueLifecycle','ActionQueueAcknowledgements','ActionQueueOperations','ActionQueueTransfers',
         'ActionQueueRestoration','ActionQueueNativeStops','ActionQueueFishingRestoration','ActionQueueRadialAlarm'}) do
         if module=='PZSurvivorToolkit/'..name then return PZSurvivorToolkit[name] or project(name) end
@@ -167,4 +176,4 @@ local function queue(...)
     ISTimedActionQueue.queues[player]=q;return q
 end
 return {native=native,project=project,player=player,item=item,action=action,queue=queue,
-    containsTransferID=containsTransferID}
+    containsTransferID=containsTransferID,useEditAdapters=useEditAdapters}
