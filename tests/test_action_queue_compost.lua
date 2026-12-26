@@ -41,8 +41,8 @@ local collect
 env.require=function(name)
     if name=='PZSurvivorToolkit/SourceProof' then return proof end
     if name=='PZSurvivorToolkit/CompostCollection' then return collect end
-    if name=='PZSurvivorToolkit/ActionQueueRowLink' then
-        return setfenv(assert(loadfile(clientRoot..'ActionQueueRowLink.lua')),env)()
+    if name=='PZSurvivorToolkit/ActionQueueRowLink' or name=='PZSurvivorToolkit/ActionQueueToolPreparation' then
+        return setfenv(assert(loadfile(clientRoot..name:match('[^/]+$')..'.lua')),env)()
     end
 end
 setfenv(assert(loadfile(NativeActionRoot..'/shared/TimedActions/ISGetCompost.lua')),env)()
@@ -115,9 +115,10 @@ do
     env.ISEquipWeaponAction={new=function(self,player,i,_,primary,twoHands)
         return setmetatable({character=player,item=i,primary=primary,twoHands=twoHands},self)
     end}
+    local anyHand=1
     local toolkit={Settings={automaticRestoration=function(player)
         return player:getModData().P4TidyUpMeister.doNotReequip~=true
-    end},ActionQueueTidyIntent={handRequestRevision=function()return 1 end},
+    end},ActionQueueTidyIntent={handRequestRevision=function(_,both)return both and anyHand or 1 end},
         ActionQueuePolicy={isCarriedContainer=function(container)return container==bagSource end,
             matchesNative=function(action)return getmetatable(action)==env.ISInventoryTransferAction end}}
     env.PZSurvivorToolkit=toolkit
@@ -143,7 +144,9 @@ do
         local input,decoy=item(inputType),item(outputType)
         bagSource:AddItem(input)
         root:AddItem(decoy)
-        actor.primary=nil
+        local previous=item('Base.Hammer')
+        root:AddItem(previous)
+        actor.primary=previous
         pile.amount=35
         personal.P4TidyUpMeister.doNotReequip=false
         onGetCompost(pile,input,actor)
@@ -175,21 +178,26 @@ do
             q.queue={command}
             q.current=command
             personal.P4TidyUpMeister.doNotReequip=retirement=='opted out'
+            -- A new off-hand request can precede the physical hand change.
+            if retirement=='secondary request' then anyHand=anyHand+1 end
+            -- A recursive inventory lookup can still see an item in a bag.
+            if retirement=='nested output' then output.container=bagSource end
             assert(command.ready())
             command.run()
-            local transfer=q.queue[2]
             if retirement=='finished' then
+                local restore,transfer=q.queue[2],q.queue[3]
+                assert(restore and restore.item==previous and restore.primary and not restore.twoHands)
                 assert(transfer and transfer.item==output and transfer.destContainer==bagSource,
                     'paid exact compost output lost its eligible origin return')
             else
-                assert(not transfer,'late personal opt-out still returned the new compost output')
+                assert(#q.queue==1,'unexpected compost hand or bag return after '..retirement)
             end
         end
         q.queue={}
         q.current=nil
     end
     server=false
-    for _,retirement in ipairs({'finished','opted out','reset'}) do
+    for _,retirement in ipairs({'finished','opted out','secondary request','nested output','reset'}) do
         local weak=setmetatable({},{__mode='v'})
         run(retirement,weak)
         collectgarbage('collect')

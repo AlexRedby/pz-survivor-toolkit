@@ -1,6 +1,7 @@
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local Collect = require 'PZSurvivorToolkit/CompostCollection'
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local RowLink = require 'PZSurvivorToolkit/ActionQueueRowLink'
 local links = RowLink.new()
 
@@ -14,8 +15,7 @@ local function byId(container, id)
 end
 
 local function canonical(ticket)
-    local result = ticket.output and byId(ticket.root, ticket.output)
-    if result and result:getFullType() == 'Base.CompostBag' and result:getContainer() == ticket.root then return result end
+    return Preparation.createdInRoot(ticket.root, ticket.output, 'Base.CompostBag')
 end
 
 local function collected(actor, args)
@@ -49,8 +49,7 @@ local function restore(t)
     t.used = true
     local actor, output = t.actor, canonical(t)
     if not output or not t.paid or byId(t.root, t.input) or output:isFavorite() then return end
-    local intent = Toolkit.ActionQueueTidyIntent
-    if t.revision == nil or intent.handRequestRevision(actor, true) ~= t.revision then return end
+    if t.revision == nil or Preparation.handRevision(actor, true, true) ~= t.revision then return end
     local primary, secondary = actor:getPrimaryHandItem(), actor:getSecondaryHandItem()
     if primary and primary ~= output and primary:getID() ~= t.input then return end
     -- Equipping the empty sack may clear the other hand of a two-handed item.
@@ -82,7 +81,8 @@ local function install()
         if t and action == t.equip then
             t.previous, t.secondary = t.actor:getPrimaryHandItem(), t.actor:getSecondaryHandItem()
             t.both = t.previous ~= nil and t.previous == t.secondary
-            t.revision = Toolkit.ActionQueueTidyIntent.handRequestRevision(t.actor, true)
+            -- A new choice in either hand supersedes the whole sack return.
+            t.revision = Preparation.handRevision(t.actor, true, true)
         end
     end
     local function begin(action, phase)

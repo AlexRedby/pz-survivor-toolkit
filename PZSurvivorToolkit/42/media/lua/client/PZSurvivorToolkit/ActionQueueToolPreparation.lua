@@ -8,6 +8,11 @@ function Preparation.hand(actor,primary)
     return actor:getSecondaryHandItem()
 end
 
+-- A queued equip can be skipped only if the other hand also matches.
+function Preparation.hasExactGrip(actor,item,primary,bothHands)
+    return Preparation.hand(actor,primary)==item and (Preparation.hand(actor,not primary)==item)==bothHands
+end
+
 -- Use the observed slots, never an item's ability to use two hands.
 function Preparation.sharedGrip(hands)
     return hands.primary and hands.secondary and hands.primary.item == hands.secondary.item or false
@@ -154,6 +159,13 @@ function Preparation.choose(target,item,eligible)
     if eligible and not eligible(target,item) then return false end
     target.input=reference(item)
     return true
+end
+
+-- A native result receipt names a new item, with no prior object to match.
+-- getItemById can see inside bags, so also check direct membership.
+function Preparation.createdInRoot(inventory,id,kind)
+    local item=id and inventory:getItemById(id)
+    if item and item:getContainer()==inventory and item:getFullType()==kind and item:getID()==id then return item end
 end
 
 local function inRoot(inventory,saved)

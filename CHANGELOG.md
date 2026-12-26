@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.228
+
+- Fishing now uses the same bag pickup and grip checks as other tools. Fishing and compost collection share the check that a newly created lure or filled sack is the exact item reported by the game and is in the main inventory.
+
 ### 0.2.227
 
 - Shaving and haircuts now share the checks for taking tools from carried bags and respecting later hand choices. The game still selects the razor or scissors.

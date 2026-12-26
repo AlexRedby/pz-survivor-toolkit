@@ -116,7 +116,7 @@ local function deferSatisfied(episode, member, actor, workTool, native)
     end
     local function satisfied(item)
         if wear then return actor:getWornItems():contains(item) end
-        return hand(actor, member.primary) == item and (hand(actor, not member.primary) == item) == member.twoHands
+        return Preparation.hasExactGrip(actor, item, member.primary, member.twoHands)
     end
     if not satisfied(action.item) or action.item:getContainer() ~= episode.root then return end
     local check = Toolkit.ActionQueueOperations.command(actor, function()

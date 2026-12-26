@@ -79,7 +79,7 @@ local function fixture(editor,method,options)
         secondary=primary
     end
     if options.untrusted then e.ISInventoryPaneContextMenu.unequipItem=function()end end
-    local rod=f.tool(2103,'Base.FishingRod',f.source)
+    local rod=f.tool(2103,'Base.FishingRod',options.held and f.inventory or f.source)
     local kind=method=='changeLine'and(options.lineType or'Base.FishingLine')or method=='changeHook'and'Base.FishingHook'
         or options.food and'Base.Cheese'or'Base.Worm'
     local item=method~='removeLure'and f.tool(2104,kind,f.source)or nil
@@ -102,6 +102,7 @@ local function fixture(editor,method,options)
     p.primary,p.secondary=options.empty and nil or primary,options.empty and nil or secondary
     -- Lua's and/or cannot preserve nil; set empty baseline explicitly.
     if options.empty then p.primary,p.secondary=nil,nil end
+    if options.held then p.primary=rod end
     p.isEquipped=function(self,value)return self.primary==value or self.secondary==value end
     p.getWornItems=function()return {size=function()return 0 end,contains=function()return false end,getItem=function()end}end
     p.getEmitter=function()return {isPlaying=function()return false end,playSound=function()return 1 end,stopSound=function()end}end
@@ -174,6 +175,28 @@ for _,options in ipairs({{}, {empty=true}, {later=true}, {food=true}, {deplete=t
 end
 end
 end
+-- Native equipWeapon requests just the primary hand for the rod. Even if
+-- that was true at the menu, a two-handed grip at execution needs an equip.
+for _,both in ipairs({false,true})do
+    local f=fixture(true,'changeLine',{held=true})
+    local check,body
+    for i,row in ipairs(f.queue.queue)do
+        if row.Type=='ISChangeFishingRodEquip'then check,body=f.queue.queue[i-1],row end
+    end
+    assert(check and check.Type=='ISQueueActionsAction')
+    drive(f,check)
+    assert(f.queue.current==check and f.player.primary==f.rod and f.player.secondary==f.item)
+    if both then f.player.secondary=f.rod end
+    advance(f,check)
+    local nextRow=f.queue.current
+    if both then
+        assert(nextRow.Type=='ISEquipWeaponAction' and nextRow.item==f.rod and nextRow.primary and not nextRow.twoHands,
+            'lost the native single-hand request after the rod grip changed')
+    else
+        assert(nextRow==body,'already satisfied rod equip was repeated')
+    end
+end
+
 -- Only Host can replace a displaced hand item with a fresh inventory proxy.
 for _,editor in ipairs({true,false})do
     local f=fixture(editor,'addLure',{})

@@ -105,8 +105,8 @@ local function paid(e)
         -- In Host this command may equip the newly created artificial lure.
         -- Wait for the exact packet and item, never infer a replacement ID.
         if isClient()and e.command.lureId and e.command.lureId~=-1 then
-            local output=e.inventory:getItemById(e.command.lureId)
-            if not output or output:getContainer()~=e.inventory or output:getFullType()~=s.lure then return false end
+            local output=Preparation.createdInRoot(e.inventory,e.command.lureId,s.lure)
+            if not output then return false end
             e.output=ref(output)
         end
         return true
@@ -224,12 +224,11 @@ local function observe(a)
         end
     end
     e.current=a
-    local settlement,policy=Toolkit.ActionQueueSettlement,Toolkit.ActionQueuePolicy
+    local settlement=Toolkit.ActionQueueSettlement
     if not Toolkit.Settings.actionQueue()and not settlement.beginIndependentRestoration(e,a)then e.invalid=true;return end
     local guard=function(row)return row==a and live(e)and native(e,row)end
     if kind=='ISInventoryTransferAction'then
-        if a.destContainer~=e.inventory or not policy.isCarriedContainer(a.srcContainer,e.actor)
-            or not policy.isOrdinaryTransfer(a)or a.item:getContainer()~=a.srcContainer then return end
+        if not Preparation.isCarriedPickup(a,e) or a.item:getContainer()~=a.srcContainer then return end
         local source,item=a.srcContainer,ref(a.item)
         -- Resolving the destination can change the next menu selection.
         local handle=settlement.observePickup(a,source,e.inventory,guard,function()
@@ -252,15 +251,14 @@ local function observe(a)
         end})
         if handle then e.handles[#e.handles+1]=handle end
         if kind=='ISEquipWeaponAction'and a.item:getContainer()==e.inventory
-            and hand(e.actor,a.primary)==a.item and (hand(e.actor,not a.primary)==a.item)==(a.twoHands==true)then
+            and Preparation.hasExactGrip(e.actor,a.item,a.primary,a.twoHands==true)then
             -- Stock equipWeapon always queues an equip, even for the already
             -- held rod. Decide that no-op at its actual slot, as WorldScrap
             -- does, so an earlier body or explicit grip can still change it.
             local check=command(e,function()
                 a.ignoreAction=false
                 local item=root(e,ref(a.item))
-                if not item or hand(e.actor,a.primary)~=item
-                    or (hand(e.actor,not a.primary)==item)~=(a.twoHands==true)or not native(e,a)then
+                if not item or not Preparation.hasExactGrip(e.actor,item,a.primary,a.twoHands==true) or not native(e,a)then
                     ISTimedActionQueue.add(a)
                 end
             end)
