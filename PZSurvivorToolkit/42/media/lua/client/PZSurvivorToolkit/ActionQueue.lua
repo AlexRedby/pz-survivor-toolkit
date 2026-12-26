@@ -83,8 +83,6 @@ ISBaseTimedAction.begin = function(action)
     if targets then targets.admitting(action) end
     local media = Toolkit.ActionQueueMedia
     if media then media.start(action) end
-    local intent=Toolkit.ActionQueueTidyIntent
-    if intent and isClient() then intent.start(action) end
     -- A generated return must not fall through to native execution when its
     -- private plan loses qualification. Existing native returns keep their path.
     local handled, allowed

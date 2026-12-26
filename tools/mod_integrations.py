@@ -452,7 +452,13 @@ REVIEWED_INPUTS = (
       for source in ('ActionQueueHandEventRecipes', 'ActionQueueHandEvents')),
     _toolkit_input('equipment-intent', 'ActionQueueTidyIntent', 'ActionQueueRestoration',
                    ('test_action_queue_tidy_intent.lua', 'test_action_queue_restoration_composition.lua'),
-                   matcher='sourceMatches'),
+                   matcher='sourceMatches', callbacks=(
+                       CallbackLine('Intent.install', r'firstLine\(install\)\s*~=\s*(\d+)',
+                                    r'function Intent\.install\(valid,approvedWrapper,deferEquip\)\s*\n'
+                                    r'([ \t]*if installed then return end)'),
+                       CallbackLine('Intent.pollOwn', r'firstLine\(poll\)\s*~=\s*(\d+)',
+                                    r'function Intent\.pollOwn\(player\)\s*\n([ \t]*local bucket=ownPending\[player\])'),
+                   )),
     _toolkit_input('equipment-intent', 'ActionQueueTidyIntent', 'ActionQueueSettlement',
                    ('test_action_queue_tidy_intent.lua', 'test_action_queue_settlement.lua'),
                    matcher='api.call', constant='explicitEquipmentRole.adler',

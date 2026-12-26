@@ -103,9 +103,7 @@ local function observedGrip(member, actor, item)
     return true
 end
 
--- Native complete rejects a redundant Equip or Wear. An earlier queued action
--- may still change the outfit or grip, so decide again at this action's turn.
-local function deferSatisfied(episode, member, actor, workTool, native)
+local function deferEquipment(episode, member, workTool, native)
     local action, saved, mode = member.action, member.item, episode.mode
     local wear = member.kind == 'ISWearClothing'
     if wear then
@@ -114,19 +112,8 @@ local function deferSatisfied(episode, member, actor, workTool, native)
         or mode == 'refuel' or mode == 'scythe' or mode == 'weaponUpgrade' or mode == 'vehiclePart') then
         return
     end
-    local function satisfied(item)
-        if wear then return actor:getWornItems():contains(item) end
-        return Preparation.hasExactGrip(actor, item, member.primary, member.twoHands)
-    end
-    if not satisfied(action.item) or action.item:getContainer() ~= episode.root then return end
-    local check = Toolkit.ActionQueueOperations.command(actor, function()
-        action.ignoreAction = false
-        local canonical = inRoot(episode.root, saved)
-        if not canonical or not satisfied(canonical) or not native(action, episode) then
-            ISTimedActionQueue.add(action)
-        end
-    end, {})
-    Toolkit.ActionQueueOperations.adopt(check, action.toolkitQueueOperation)
+    local check = Preparation.equipmentCommand(episode, episode.root, action, saved, native)
+    if not check then return end
     if wear then episode.seen[check] = true end
     ISTimedActionQueue.add(check)
     action.ignoreAction = true
@@ -163,7 +150,7 @@ function Gear.new(checks)
         settlement.rememberPreparation(action, Toolkit.ActionQueueDefinitions.inspect)
         local handle = settlement.observePreparation(action, {guard=guard, capture=capture, observed=observed})
         register(episode, member, handle)
-        deferSatisfied(episode, member, actor, workTool, native)
+        deferEquipment(episode, member, workTool, native)
     end
 
     -- Grooming removes existing headwear. Only an observed transition out

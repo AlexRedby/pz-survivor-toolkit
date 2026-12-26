@@ -463,6 +463,45 @@ for _,boundary in ipairs({'source','helper','callback','no-effect','failure'})do
     end)
 end
 
+test('a later change to the requested hand cannot confirm the original menu choice',function()
+    local h=fixture(true)
+    local item=h.item()
+    local retained=0
+    h.settlement.retainExplicitEquipment=function()retained=retained+1;return true end
+    ISInventoryPaneContextMenu.OnPrimaryWeapon({item},0)
+    local action=h.queue.queue[1]
+    h.startReceipt(action)
+    h.complete(action,true)
+    action.primary=false
+    h.player.secondary=item
+    h.receipt(action,'completed')
+    h.tick()
+    assert(retained==0 and not h.intent.pendingGrip(h.player,item,false,false),
+        'a rewritten request published the wrong equipment intent')
+end)
+
+test('Host primary intent waits for the selected hand even with a receipt',function()
+    local h=fixture(true)
+    local item=h.item()
+    local retained=0
+    h.settlement.retainExplicitEquipment=function()retained=retained+1;return true end
+    ISInventoryPaneContextMenu.OnPrimaryWeapon({item},0)
+    local action=h.queue.queue[1]
+    h.startReceipt(action)
+    h.player.secondary=item
+    h.receipt(action,'completed')
+    h.complete(action,true)
+    h.tick()
+    assert(retained==0,'secondary hand confirmed an empty primary hand')
+    assert(h.intent.pendingGrip(h.player,item,true,false),'Host lost an accepted request awaiting replication')
+    h.player.primary=item
+    h.tick()
+    assert(retained==0,'a two-hand grip confirmed a single-hand request')
+    h.player.secondary=nil
+    h.tick()
+    assert(retained==1 and not h.intent.pendingGrip(h.player,item,true,false))
+end)
+
 for _,order in ipairs({'receipt-first','effect-first'})do
     test('own Host equipment waits for receipt and real hand effect '..order,function()
         local h=fixture(true);local item=h.item();local retained=0
@@ -499,6 +538,23 @@ for _,boundary in ipairs({'canceled','rejected','helper','native','generation','
         assert(retained==0,'late completion revived retired own equipment intent')
     end)
 end
+
+test('a fresh menu grip survives a reset before the first receipt poll',function()
+    local h=fixture(true)
+    local first,second=h.item(),h.item()
+    ISInventoryPaneContextMenu.OnPrimaryWeapon({first},0)
+    assert(h.intent.pendingGrip(h.player,first,true,false))
+    -- cancelQueue advances the generation but reuses the native queue object.
+    h.queue.toolkitOperationGeneration=1
+    h.queue.queue={}
+    assert(not h.intent.pendingGrip(h.player,first,true,false))
+    ISInventoryPaneContextMenu.OnPrimaryWeapon({second},0)
+    assert(h.intent.pendingGrip(h.player,second,true,false),'new request inherited a cancelled generation')
+    assert(h.intent.pollOwn(h.player)and h.intent.pendingGrip(h.player,second,true,false))
+    assert(not h.intent.pendingGrip(h.player,second,false,false)and not h.intent.pendingGrip(h.player,second,true,true))
+    h.queue.queue={}
+    assert(not h.intent.pendingGrip(h.player,second,true,false),'a removed action still selected a tool')
+end)
 
 test('own idle pruning never inspects unfinished queue membership',function()
     local h=fixture();local item=h.item()

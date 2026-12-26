@@ -130,6 +130,10 @@ function Preparation.otherHandConflict(actor,primary,saved,item)
     return main:getSwingAnim()=='Handgun'
 end
 
+-- A deferred gear command still consumes the original tool. Let the
+-- producer see this dependency for returns, never as an earned equip.
+local deferredGear = {}
+
 -- Check the current selection even if the same row is still queued. A
 -- callback that changes the queue during inspection invalidates this pass.
 -- Each producer decides which fields and item identities count as a use.
@@ -139,7 +143,9 @@ function Preparation.pendingInput(episode,uses,saved,context)
     local owner,count=list[1],#list
     for index=2,count do
         local pending=list[index]
-        if not pending or uses(episode,pending,saved,context) or list[index]~=pending then return true end
+        if not pending or uses(episode,pending,saved,context) then return true end
+        local request=type(pending)=='table' and rawget(pending,deferredGear)
+        if request and uses(episode,request,saved,context) or list[index]~=pending then return true end
     end
     return queue.queue~=list or list[1]~=owner or #list~=count
 end
@@ -250,6 +256,48 @@ local function inRoot(inventory,saved)
     if matches(item,saved) and item:getContainer()==inventory then return item end
 end
 Preparation.inRoot=inRoot
+
+-- Native Equip and Wear reject redundant work. A menu can see an existing
+-- grip or a manual equip still in flight. Decide at the original queue slot,
+-- after earlier native effects, independently of later restoration settings.
+function Preparation.equipmentCommand(episode,inventory,action,saved,native,command)
+    local actor,queue=episode.actor,episode.queue
+    if action.item:getContainer()~=inventory then return end
+    local wear=action.Type=='ISWearClothing'
+    local primary,both=action.primary,action.twoHands==true
+    local function satisfied(item)
+        if wear then return actor:getWornItems():contains(item)end
+        return Preparation.hasExactGrip(actor,item,primary,both)
+    end
+    if not satisfied(action.item)and (wear or action.fromHotbar or action.alwaysTurnOn
+        or not Toolkit.ActionQueueTidyIntent.pendingGrip(actor,action.item,primary,both))then return end
+
+    local ops,token=Toolkit.ActionQueueOperations,action.toolkitQueueOperation
+    local unchanged=Preparation.bindEquipmentRequest(action)
+    local check
+    local function resolve()
+        local list,generation=queue.queue,queue.toolkitOperationGeneration
+        local function current()
+            return ISTimedActionQueue.queues[actor]==queue and queue.character==actor
+                and queue.queue==list and queue.current==check and list[1]==check
+                and queue.toolkitOperationGeneration==generation and check.toolkitQueueOperation==token
+                and check._isAddingActions and ops.isCommand(check)
+        end
+        if not current()then return end
+        local item=inRoot(inventory,saved)
+        if item and native(action,episode)and actor:getInventory()==inventory and matches(action.item,saved)
+            and unchanged(action)and satisfied(item)then return end
+        -- A lookup can reset the queue. Never reopen it with the old equip.
+        if current()then
+            action.ignoreAction=false
+            ISTimedActionQueue.add(action)
+        end
+    end
+    check=command and command(episode,resolve)or ops.command(actor,resolve,{})
+    check[deferredGear]=action
+    ops.adopt(check,token)
+    return check
+end
 
 function Preparation.root(target)
     return inRoot(target.inventory,target.input)

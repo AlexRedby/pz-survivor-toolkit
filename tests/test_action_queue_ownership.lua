@@ -43,6 +43,7 @@ local cases={
     OwnershipRazorRestoration="test_action_queue_razor_restoration.lua",
     OwnershipCleanupFailure="test_action_queue_cleanup_failure.lua",
     OwnershipEquip="test_action_queue_equip.lua",
+    OwnershipTidyIntent="test_action_queue_tidy_intent.lua",
     OwnershipHandEffects="test_action_queue_hand_effects.lua",
     OwnershipPreparationCancel="test_action_queue_preparation_cancel.lua",
     OwnershipProjectionCases="test_action_queue_edit_model.lua",

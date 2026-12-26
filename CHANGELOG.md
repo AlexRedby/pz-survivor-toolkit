@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.238
+
+- Fishing and tool jobs now check the actual grip after a queued manual equip. They skip a duplicate equip that could interrupt later actions on Host, and still equip the requested tool if your hands changed. Cancelling the queue no longer hides a new equip request made immediately afterwards.
+
 ### 0.2.237
 
 - After tool work or fishing, restoring a free hand no longer puts away a newly held pistol, two-handed weapon or heavy item. Compatible pairs still return normally.
@@ -2744,6 +2748,10 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.64
+
+- Updated the exact Toolkit 0.2.238 source check to keep compiled queue checks active after the equipment change.
 
 ### 0.2.63
 

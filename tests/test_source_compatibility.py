@@ -259,15 +259,20 @@ class SourceCompatibility(unittest.TestCase):
         self.assertEqual({'ISBaseTimedAction.lua': 'matched', 'ISMilkAnimal.lua': 'changed'},
                          {Path(row['input']).name: row['status'] for row in report['inputs']})
 
-    def test_clothing_observer_requires_the_first_statement_even_after_checksum_review(self):
-        for module, method in (('Lifecycle', 'begin'), ('Acknowledgements', 'capture')):
-            with self.subTest(module=module):
+    def test_observers_require_the_first_statement_even_after_checksum_review(self):
+        for module, consumer, name in (
+            ('Lifecycle', 'Clothing', 'Lifecycle.begin'),
+            ('Acknowledgements', 'Clothing', 'Acknowledgements.capture'),
+            ('TidyIntent', 'Restoration', 'Intent.install'),
+            ('TidyIntent', 'Restoration', 'Intent.pollOwn'),
+            ('TidyIntent', 'Settlement', 'Intent.confirmedEquipmentIntent'),
+        ):
+            with self.subTest(callback=name):
                 spec = next(row for row in REVIEWED_INPUTS if row.path.endswith(f'/ActionQueue{module}.lua')
-                            and row.consumer.endswith('/ActionQueueClothing.lua'))
+                            and row.consumer.endswith(f'/ActionQueue{consumer}.lua'))
                 relative = 'PZSurvivorToolkit/42/' + spec.path
                 source = (PROJECT / relative).read_text()
                 # Move the first instruction without moving the function declaration.
-                name = f'{module}.{method}'
                 start = source.index('\n', source.index(f'function {name}(')) + 1
                 shifted = source[:start] + '    -- intervening note\n' + source[start:]
                 self.write(relative, shifted)

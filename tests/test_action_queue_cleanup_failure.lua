@@ -388,7 +388,8 @@ local function batchDebts(f)
             and item:getContainer()==f.inventory,'failed shared cleanup moved or rebound an unpaid item')
         wanted[notice.itemId]=nil
     end
-    assert(next(wanted)==nil and f.returnCalls==nil and not f.returnedRows
+    for id in pairs(wanted)do error('missing cleanup debt for item '..tostring(id))end
+    assert(f.returnCalls==nil and not f.returnedRows
         and allocations(f,f.continuation)==0 and #f.effects==f.initialEffects+#f.loans,
         'failed shared cleanup issued its dependent continuation or native returns')
     batchStates(f,'active')

@@ -46,7 +46,7 @@ local function loadVehicleSources(e, native, nativeFunction)
     end
 end
 
-local function fixture(client, installing, explicitSource, extraMaterial, composedGrip, editor, shelf)
+local function fixture(client, installing, explicitSource, extraMaterial, composedGrip, editor, shelf, manualPrimary)
     local f = create(client, {p4=false, carried=not shelf, anchored=shelf, queue=editor ~= false,
         cleanUISelectorSource=CleanUIInventoryPaneSource, cleanUIContextSource=CleanUIInventoryContextMenuSource,
         beforeQueueLoad=loadVehicleSources})
@@ -67,7 +67,7 @@ local function fixture(client, installing, explicitSource, extraMaterial, compos
     actor.sendObjectChange = function(_, _, result) f.nativeSuccess = result.success end
     local vehicle = {getMechanicalID=function() return 100 end, transmitPartItem=noop, transmitPartCondition=noop}
     local battery = f.tool(2801, 'Base.CarBattery1', f.source)
-    local screwdriver = f.tool(2802, 'Base.Screwdriver', f.source)
+    local screwdriver = f.tool(2802, 'Base.Screwdriver', manualPrimary and f.inventory or f.source)
     local function condition(item)
         item.condition = 80
         item.getCondition = function(self) return self.condition end
@@ -135,6 +135,12 @@ local function fixture(client, installing, explicitSource, extraMaterial, compos
     else
         f.initialPrimary = f.tool(2810, 'Base.Pen', f.inventory)
         f.initialSecondary = f.tool(2811, 'Base.Pencil', f.inventory)
+        if manualPrimary then
+            condition(f.bag)
+            condition(f.initialPrimary)
+            condition(f.initialSecondary)
+            e.VehicleUtils.getContainers = function() return {f.inventory, f.source} end
+        end
         actor.primary, actor.secondary = f.initialPrimary, f.initialSecondary
         actor.isEquipped = function(self, item) return self.primary == item or self.secondary == item end
         actor.faceThisObject = noop
@@ -157,6 +163,13 @@ local function fixture(client, installing, explicitSource, extraMaterial, compos
     if explicitSource then
         local native = e.ISUninstallVehiclePart.new
         e.ISUninstallVehiclePart.new = function(...) return native(...) end
+    end
+    if manualPrimary then
+        e.ISInventoryPaneContextMenu.OnPrimaryWeapon({screwdriver}, 0)
+        f.manualEquip = assert(rows[1])
+        assert(f.manualEquip.Type == 'ISEquipWeaponAction' and f.manualEquip.item == screwdriver
+            and f.manualEquip.primary and actor.primary == f.initialPrimary,
+            'manual primary must still be pending when the stock job selects its tool')
     end
     selected(actor, part, installing and battery or nil)
     f.rows, f.part, f.battery, f.screwdriver = rows, part, battery, screwdriver
@@ -296,7 +309,7 @@ local function runQueue(f, client, shelf, started)
             action.action.setAllowedWhileDraggingCorpses = function() end
         end
         if action.Type == 'ISEquipWeaponAction' then
-            assert(not action:isAlreadyEquipped(), 'temporary secondary grip would reject explicit native equip')
+            assert(not action:isAlreadyEquipped(), 'a redundant equip reached its native queue slot')
         end
         if action.Type == 'ISInstallVehiclePart' then
             f.player.square = f.adjacent
@@ -313,6 +326,9 @@ local function runQueue(f, client, shelf, started)
             elseif action.Type == 'ISEquipWeaponAction' then
                 assert(action:complete())
                 f.acknowledge(action, 'completed')
+            elseif action.Type == 'ISReadABook' then
+                -- Host perform is client-side. Reading happens in the server callback.
+                assert(action:complete())
             elseif action.Type == 'ISInstallVehiclePart' or action.Type == 'ISUninstallVehiclePart' or action.Type == 'ISUnequipAction' then
                 action.toolkitNativeTransaction, action.toolkitNativeKind = 60 + index, action.Type
                 f.acknowledge(action, 'started')
@@ -326,6 +342,30 @@ local function runQueue(f, client, shelf, started)
     assert(f.part.item == f.battery and f.battery.container ~= f.inventory,
         'secondary-tool restoration replayed or returned the installed part')
     return finished
+end
+
+-- The queued manual equip satisfies the stock job's later request for the same
+-- screwdriver. It stays in the player's chosen hand after the installation.
+local function checkLateSatisfiedEquip(client, editor)
+    local f = fixture(client, true, false, false, 'primary', editor, nil, true)
+    local book = f.book(2812, f.inventory)
+    f.env.ISInventoryPaneContextMenu.readItem(book, 0)
+    local tail = f.queue.queue[#f.queue.queue]
+    local equips, installs = 0, 0
+    local finished = runQueue(f, client, nil, function(action)
+        if action.Type == 'ISEquipWeaponAction' then equips = equips + 1 end
+        if action.Type == 'ISInstallVehiclePart' then
+            installs = installs + 1
+            assert(f.player.primary == f.screwdriver and f.player.secondary == f.initialSecondary)
+        end
+    end)
+    assert(finished[f.manualEquip] and equips == 1 and installs == 1 and f.part.item == f.battery,
+        'the stock job repeated the manual grip or lost its single installation')
+    assert(f.screwdriver.container == f.inventory and f.player.primary == f.screwdriver
+        and f.player.secondary == f.initialSecondary, 'cleanup changed the manual grip')
+    assert(finished[tail] and f.player.readItem == book and f.player.readCount == 1,
+        'the redundant gear request interrupted the independent reader, client=' .. tostring(client)
+            .. ' finished=' .. tostring(finished[tail]) .. ' count=' .. tostring(f.player.readCount))
 end
 
 -- A stock secondary-tool operation and a later explicit same-tool selection
@@ -362,12 +402,15 @@ local function checkReuse(client, editor, grip, variant)
     local e, rows = f.env, f.queue.queue
     local nextPart, output, approach, body, tail, selected
     local installing = variant == 'install'
+    local early = variant == 'queued-tool'
     local keepGrip = variant == 'stopped' or variant == 'override'
     local reset = keepGrip or variant == 'unselected' or variant == 'stale'
         or variant == 'area' or variant == 'changed-override'
     local finished = runQueue(f, client, 'available', function(action)
-        if action.Type == 'ISInstallVehiclePart' and action.part == f.part then
-            assert(f.player[grip] == f.screwdriver and f.screwdriver.container == f.inventory)
+        local preparing = action.Type == 'ISEquipWeaponAction' and action.item == f.screwdriver
+        local installingFirst = action.Type == 'ISInstallVehiclePart' and action.part == f.part
+        if not nextPart and (early and preparing or not early and installingFirst) then
+            assert((f.player[grip] == f.screwdriver) ~= early and f.screwdriver.container == f.inventory)
             local vehicle = f.part:getVehicle()
             output = f.tool(2820, 'Base.CarBattery2')
             output.getCondition, output.setItemCapacity = f.battery.getCondition, f.battery.setItemCapacity
@@ -400,6 +443,12 @@ local function checkReuse(client, editor, grip, variant)
                     return getTable(self, key)
                 end
             end
+            if early then
+                -- The first pickup put the tool in inventory, but its equip
+                -- has not finished. Only the later stock job will still need it.
+                e.ISInventoryPaneContextMenu.OnPrimaryWeapon({selected}, 0)
+                assert(rows[#rows].Type == 'ISEquipWeaponAction' and rows[#rows].item == selected)
+            end
             local first = #rows + 1
             if installing then e.ISVehiclePartMenu.onInstallPart(f.player, nextPart, output)
             else e.ISVehiclePartMenu.onUninstallPart(f.player, nextPart) end
@@ -415,7 +464,10 @@ local function checkReuse(client, editor, grip, variant)
                 if rows[index].part == nextPart then body = rows[index] end
             end
             assert(approach.Type == 'ISPathFindAction' and body.Type == (installing and 'ISInstallVehiclePart' or 'ISUninstallVehiclePart'))
-            if variant == 'other' then
+            if early then
+                assert(rows[first+1].Type == 'ISQueueActionsAction' and rows[first+2] == body)
+                table.remove(rows, first-1) -- Withdraw just the pending manual grip.
+            elseif variant == 'other' then
                 assert(rows[first+1].Type == 'ISEquipWeaponAction' and rows[first+1].item == selected)
             else
                 assert(rows[first+1] == body, 'native equip should have been a no-op')
@@ -439,6 +491,8 @@ local function checkReuse(client, editor, grip, variant)
             action:update()
             f.stop(action, true)
             return 'stopped'
+        elseif action == approach and early then
+            assert(selected.container == f.inventory, 'the first job returned a tool still needed by a deferred equip')
         elseif action == approach and variant and not installing then
             assert(f.screwdriver.container == f.source, 'an unrelated or removed consumer withheld a return')
         elseif action == body then
@@ -455,7 +509,12 @@ local function checkReuse(client, editor, grip, variant)
         end
         return
     end
-    assert(finished[tail] and f.screwdriver.container == f.source, 'lost the final return or independent reading')
+    local finalContainer = early and f.inventory or f.source
+    assert(finished[tail] and f.screwdriver.container == finalContainer, 'lost the final tool destination or independent reading')
+    if early then
+        assert(not f.player.primary and f.player.secondary == f.initialSecondary and f.player.readCount == 1,
+            'the withdrawn request changed the final hands or replayed the independent reader')
+    end
     if installing then
         assert(finished[body] and nextPart.item == output and not output.container, 'lost the second installed part')
     elseif variant == 'removed' or variant == 'late-removed' then
@@ -471,8 +530,11 @@ local function checkReuse(client, editor, grip, variant)
 end
 
 for _, mode in ipairs({'sp', 'host'}) do
+    checkLateSatisfiedEquip(mode == 'host', true)
+    checkLateSatisfiedEquip(mode == 'host', false)
     checkReuse(mode == 'host', true, 'primary')
     checkReuse(mode == 'host', false, 'secondary')
+    checkReuse(mode == 'host', true, 'primary', 'queued-tool')
     checkReuse(mode == 'host', true, 'primary', 'removed')
     checkReuse(mode == 'host', true, 'primary', 'other')
     checkReuse(mode == 'host', false, 'primary', 'install')

@@ -29,7 +29,7 @@ local function live(e)
         and p:getOnlineID()==e.online and not p:isDead()and not p:isAsleep()and p:getInventory()==e.inventory
         and ISTimedActionQueue.queues[p]==e.queue
 end
-local function native(e,a)
+local function native(a,e)
     if a.character~=e.actor or a.onStartFunc or a.onCompleteFunc or a.onCancelFunc then return false end
     if a.Type==e.binding.body then
         if getmetatable(a)~=e.binding.class or not same(a.rod,e.rod)
@@ -86,7 +86,7 @@ local function lineSnapshot(item)
     return {input=item,uses=uses,useDelta=delta,expectedUses=expectedUses}
 end
 local function paid(e)
-    if not live(e)or not e.completed or not e.snapshot or not e.body or not native(e,e.body)then return false end
+    if not live(e)or not e.completed or not e.snapshot or not e.body or not native(e.body,e)then return false end
     if isClient()then
         if not e.receipt or Toolkit.ActionQueueAcknowledgements.observe(e.body,e.receipt)~='completed'then return false end
         if (e.method=='addLure'or e.method=='removeLure')and not e.command then return false end
@@ -188,7 +188,7 @@ local function restore(e,parent)
                 or current and ISUnequipAction:new(p,current,50)
             if a then
                 local function guard(row)
-                    return row==a and paid(e)and native(e,row)and revision(p,isPrimary,e.shared)==chosenRevision
+                    return row==a and paid(e)and native(row,e)and revision(p,isPrimary,e.shared)==chosenRevision
                         and hand(p,isPrimary)==current
                         and (not saved or root(e,saved)==previous)and gripAvailable()
                 end
@@ -196,7 +196,7 @@ local function restore(e,parent)
                 if settlement.inheritCleanup(a,owner)then
                     local selected=ref(a.item)
                     local sameRequest=Preparation.bindEquipmentRequest(a)
-                    local function bound(row)return sameRequest(row)and live(e)and native(e,row)and same(row.item,selected)end
+                    local function bound(row)return sameRequest(row)and live(e)and native(row,e)and same(row.item,selected)end
                     local effect=settlement.observeCleanupEffect(a,{guard=bound,sourceGuard=bound,admit=guard,
                         capture=function()return {item=ref(current)}end,
                         observed=function()return (hand(p,isPrimary))==previous
@@ -217,7 +217,7 @@ local function observe(a)
     if not e or e.invalid or e.finalizing or e.seen[a]or a.ignoreAction then return end
     if a.Type=='ISQueueActionsAction'then return end -- Existing transfer/approach commands retain their own owner.
     e.seen[a]=true
-    if not live(e)or not native(e,a)then e.invalid=true;return end
+    if not live(e)or not native(a,e)then e.invalid=true;return end
     local kind=a.Type
     if kind~='ISInventoryTransferAction'and kind~='ISEquipWeaponAction'and kind~='ISUnequipAction'and kind~=e.binding.body then
         e.invalid=true;return
@@ -231,7 +231,7 @@ local function observe(a)
     e.current=a
     local settlement=Toolkit.ActionQueueSettlement
     if not Toolkit.Settings.actionQueue()and not settlement.beginIndependentRestoration(e,a)then e.invalid=true;return end
-    local guard=function(row)return row==a and live(e)and native(e,row)end
+    local guard=function(row)return row==a and live(e)and native(row,e)end
     if kind=='ISInventoryTransferAction'then
         if not Preparation.isCarriedPickup(a,e) or a.item:getContainer()~=a.srcContainer then return end
         local source,item=a.srcContainer,ref(a.item)
@@ -255,19 +255,9 @@ local function observe(a)
             return (hand(e.actor,a.primary))==a.item
         end})
         if handle then e.handles[#e.handles+1]=handle end
-        if kind=='ISEquipWeaponAction'and a.item:getContainer()==e.inventory
-            and Preparation.hasExactGrip(e.actor,a.item,a.primary,a.twoHands==true)then
-            -- Stock equipWeapon always queues an equip, even for the already
-            -- held rod. Decide that no-op at its actual slot, as WorldScrap
-            -- does, so an earlier body or explicit grip can still change it.
-            local check=command(e,function()
-                a.ignoreAction=false
-                local item=root(e,ref(a.item))
-                if not item or not Preparation.hasExactGrip(e.actor,item,a.primary,a.twoHands==true) or not native(e,a)then
-                    ISTimedActionQueue.add(a)
-                end
-            end)
-            Toolkit.ActionQueueOperations.adopt(check,a.toolkitQueueOperation)
+        if kind=='ISEquipWeaponAction'then
+            local check=Preparation.equipmentCommand(e,e.inventory,a,ref(a.item),native,command)
+            if not check then return end
             if not Toolkit.Settings.actionQueue()then
                 e.current=check
                 if not settlement.beginIndependentRestoration(e,check)then e.invalid=true;return end
