@@ -49,6 +49,14 @@ local function keepItem(pending, target, saved)
     return pending.fixer:getFixerName() == kind or global and global:getFixerName() == kind
 end
 
+-- A waiting repair may consume a simple drainable. Kept empties, attached
+-- items and replacements have additional effects outside the waiting row.
+local function finalDose(item, dose)
+    return item and item:getCurrentUses() == dose and item:isDisappearOnUse()
+        and not item:isKeepOnDeplete() and not item:getReplaceOnDeplete()
+        and not item:getEquipParent() and item:getAttachedSlot() < 0
+end
+
 local function bindingFor(callback, current, class, target, fixedStorage)
     local selected = target.selected
     local binding = {callback=callback,current=current,class=class,body='ISFixAction',methods=methods,keepItem=keepItem}
@@ -87,6 +95,8 @@ local function bindingFor(callback, current, class, target, fixedStorage)
         local root = action.character:getInventory()
         local item = inRoot(root,selected)
         if not item or not binding.matchesBody(action) then return end
+        local supply = target.finalSupply
+        if supply and not finalDose(inRoot(root,supply), target.costs[supply.kind]) then return end
         local amounts = totals(root,target)
         for kind, amount in pairs(target.costs) do if amounts[kind] < amount then return end end
         return {root=root,condition=item:getCondition(),repairs=item:getHaveBeenRepaired(),amounts=amounts}
@@ -99,6 +109,9 @@ local function bindingFor(callback, current, class, target, fixedStorage)
         local succeeded = condition > snapshot.condition and repairs == snapshot.repairs + 1
         local failed = repairs == snapshot.repairs and condition == math.max(0,snapshot.condition - 1)
         if not succeeded and not failed then return false end
+        -- A zero-use replica or a move back to the bag can look like the
+        -- required debit. Wait for removal of the selected ID as well.
+        if target.finalSupply and snapshot.root:getItemById(target.finalSupply.id) then return false end
         local amounts = totals(snapshot.root,target)
         for kind, amount in pairs(target.costs) do
             if amounts[kind] ~= snapshot.amounts[kind] - amount then return false end
@@ -120,12 +133,17 @@ local function deferRepair(actor, target, binding, scrap, helper, player)
     local kind=supply.kind
     local dose=target.costs[kind]
     if not dose then return false end
+    -- A later change in the balance must not switch a waiting repair
+    -- between returning a remainder and consuming the whole supply.
+    local depletes=donor:getCurrentUses()==dose
     local function eligible()
-        return binding.current() and Toolkit.ActionQueuePolicy==policy
-            and item:getCondition()<item:getConditionMax() and donor:getCurrentUses()>dose
-            and not actor:isEquipped(item) and not actor:isEquipped(donor)
-            and Preparation.atCarriedSource(actor,root,selected,policy)
-            and Preparation.atCarriedSource(actor,root,supply,policy)
+        if not binding.current() or Toolkit.ActionQueuePolicy~=policy
+            or not Preparation.atCarriedSource(actor,root,selected,policy)
+            or not Preparation.atCarriedSource(actor,root,supply,policy)
+            or item:getCondition()>=item:getConditionMax()
+            or actor:isEquipped(item) or actor:isEquipped(donor) then return false end
+        if depletes then return finalDose(donor,dose) end
+        return donor:getCurrentUses()>dose
     end
     local function resources()
         -- FixingManager chooses the root donor by full type at completion.
@@ -142,6 +160,7 @@ local function deferRepair(actor, target, binding, scrap, helper, player)
         return required and required:size()==1 and required:get(0)==donor
     end
     local function run()
+        if depletes then target.finalSupply=supply end
         scrap.inventoryRepair(binding.callback,actor,target,binding,item,player,target.fixingNum,target.fixerNum,nil)
     end
     return Pending.enqueue(queue,{toolkitWorldOperation='inventoryRepair',item=item},eligible,resources,run,recipeMatches)

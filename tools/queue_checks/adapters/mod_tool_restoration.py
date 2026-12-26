@@ -20,7 +20,8 @@ CASES += ['animal-hook-hide', 'animal-hook-head', 'animal-hook-meat', 'animal-ho
 CASES += ['animal-trough', 'animal-trough-stop', 'animal-hutch', 'animal-hutch-stop', 'animal-hutch-water-short', 'animal-hutch-cleaner-short']
 CASES += ['animal-lure', 'animal-lure-stop']
 CASES += ['animal-slaughter', 'animal-slaughter-stop', 'animal-slaughter-unarmed']
-CASES += ['repair-complete', 'repair-deplete', 'repair-stop', 'repair-explicit', 'repair-world-complete', 'repair-world-removed', 'repair-floor-complete', 'repair-floor-full', 'repair-vro-world']
+REPAIR_DEPLETION_PENDING = 'repair-deplete-pending'
+CASES += ['repair-complete', 'repair-deplete', REPAIR_DEPLETION_PENDING, 'repair-stop', 'repair-explicit', 'repair-world-complete', 'repair-world-removed', 'repair-floor-complete', 'repair-floor-full', 'repair-vro-world']
 
 CASES += ['cart-repair', 'cart-flashlight', 'cart-repair-stop']
 
@@ -56,6 +57,8 @@ def definitions():
 
 def validate(selection):
     cases, options = selection.get('cases'), selection.get('options', {})
+    if isinstance(cases, list) and REPAIR_DEPLETION_PENDING in cases and options.get('queue_editor_enabled') is False:
+        raise ValueError('Pending repair depletion requires the queue editor')
     peers = cases == [PEER_CASE]
     persistence = cases in ([SEED], [RELOAD])
     ordered = CASES if selection.get('kind') != 'mp' else [*CASES, *REFUSAL_CASES]

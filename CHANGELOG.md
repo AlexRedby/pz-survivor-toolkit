@@ -55,6 +55,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.245
+
+- Move or cancel a waiting CleanUI repair even when it uses up the selected roll of tape or bottle of glue. Toolkit rechecks the material before pickup and waits for the repair and removal of the spent item before returning the repaired part.
+
 ### 0.2.244
 
 - Single-can vehicle refuelling and siphoning now reuse a queued can or hose. Siphoning keeps the hand you selected, including when Host replaces the can during pickup, and still respects an explicit Unequip.

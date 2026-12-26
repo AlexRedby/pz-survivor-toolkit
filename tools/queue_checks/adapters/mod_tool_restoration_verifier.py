@@ -2,13 +2,14 @@
 from pathlib import Path
 import math
 from .. import receipts
-from .mod_tool_restoration import CARRIED_MILK_LEFT
+from .mod_tool_restoration import CARRIED_MILK_LEFT, REPAIR_DEPLETION_PENDING
 
 PREFIX = '[MOD_TOOL_RESTORATION] '
 MILK_FLOAT_TOLERANCE = 1e-7
 PRODUCERS = {'medical-disinfect': 'MiniHealthTreatment.doBodyPartContextMenu/HDisinfect',
              'medical-stitch': 'MiniHealthTreatment.doBodyPartContextMenu/HStitch'}
 BODY = {'medical-disinfect': 'ISDisinfect', 'medical-stitch': 'ISStitch'}
+REPAIR_DEPLETION_CASES = ('repair-deplete', REPAIR_DEPLETION_PENDING)
 
 def field(case):
     return case.startswith('towel-') or case == 'ground-fill'
@@ -85,17 +86,19 @@ def animal_verifier(case):
 
 
 def repair_seed_errors(ids):
-    base = ids['baseline']
-    vro = ids['case'] == 'repair-vro-world'
-    world = vro or ids['case'].startswith('repair-world-')
-    floor = ids['case'].startswith('repair-floor-')
+    case, base = ids['case'], ids['baseline']
+    vro = case == 'repair-vro-world'
+    world = vro or case.startswith('repair-world-')
+    floor = case.startswith('repair-floor-')
     ordinary = world and not vro or floor
+    if case == REPAIR_DEPLETION_PENDING and 'readers' not in ids:
+        return ['Pending repair depletion requires independent native readers']
     if 'readers' in ids:
         spare = ids['spareId']
-        if (ids['case'] != 'repair-complete' or type(spare) is not int or spare <= 0
+        if (case not in ('repair-complete', REPAIR_DEPLETION_PENDING) or type(spare) is not int or spare <= 0
                 or spare in (ids['inputId'], ids['tapeId'], ids['bagId'], ids['otherBagId'], ids['tailId'])
                 or base.get('spare') != dict(id=spare, kind='Base.DuctTape', uses=4, container='other')):
-            return ['Pending repair requires two full rolls of tape in the same bag']
+            return ['Pending repair requires an exact untouched spare roll in the donor bag']
     if vro and (base.get('decoy') != dict(id=ids.get('decoyId'), kind='Base.GloveBox1', condition=20,
                                          repairs=0, container='root')
                 or ids['decoyId'] in (ids['inputId'], ids['tapeId'], ids['bagId'], ids['otherBagId'], ids['tailId'])):
@@ -117,7 +120,7 @@ def repair_seed_errors(ids):
             or base['target']['condition'] <= 0 or base['target']['repairs'] != 0
             or base['target']['container'] != ('world' if world else 'floor' if floor else 'bag')
             or base['tape'] != dict(id=ids['tapeId'], kind='Base.ShotgunSawnoff' if ordinary else 'Base.DuctTape',
-                                    container='other', uses=1 if ordinary else 2 if ids['case']=='repair-deplete' else 4)
+                                    container='other', uses=1 if ordinary else 2 if case in REPAIR_DEPLETION_CASES else 4)
             or not close(base['water'], 1) or not base['bagWorn'] or not base['otherWorn']
             or base['primary'] is not False or base['secondary'] is not False):
         return ['CleanUI repair seed or exact sources differ']
@@ -152,10 +155,10 @@ def repair_result_errors(ids, result, authority):
         return ['Pending repair moved or consumed the spare roll']
     if vro and result.get('decoy') != before['decoy']:
         return ['VRO modified the same-type control instead of the selected target']
-    consumed = case == 'repair-deplete' or not vro and (ids.get('world') or ids.get('floor'))
-    expected = (False if consumed else dict(before['tape'], uses=4 if stopped else 2,
-                                                           container='root' if stopped else 'other'))
-    return [] if tape == expected else ['CleanUI native fixer payment or exact remainder endpoint differs']
+    consumed = case in REPAIR_DEPLETION_CASES or not vro and (ids.get('world') or ids.get('floor'))
+    expected = dict(before['tape'], uses=4 if stopped else 2, container='root' if stopped else 'other')
+    balanced = tape is False if consumed else tape == expected
+    return [] if balanced else ['CleanUI native fixer payment or exact remainder endpoint differs']
 
 
 def pending_read_edit(ids, editor, row):
@@ -175,6 +178,31 @@ def pending_read_edit(ids, editor, row):
                 readerAtBody=[first['pages'], second['pages'] - int(editor)])
 
 
+def pending_depletion_errors(ids, row, selection):
+    base = ids['baseline']
+    first, second = ids['readers']
+    actions = [(action['type'], action.get('itemId')) for action in row['actions']]
+    anchors = [('ISReadABook', first['id']), ('ISQueueActionsAction', ids['inputId']), ('ISReadABook', second['id'])]
+    if actions[:3] != anchors or any(kind in ('ISFixAction', 'ISInventoryTransferAction') for kind, _ in actions):
+        return ['Native repair or pickup entered the queue before the deferred command ran']
+    start = dict(base, target=dict(base['target'], container='root'), tape=dict(base['tape'], container='root'))
+    if row.get('atBody') != start:
+        return ['Native repair did not start with the exact two unpaid uses and damaged target in inventory']
+    if row.get('beforeTail') != dict(row['after'], water=base['water']):
+        return ['Exact repaired target or paid tape had not settled before the independent action']
+    if selection['kind'] == 'mp' and row.get('outcomeAtTail') != 'completed':
+        return ['Host did not acknowledge the native repair before the independent action']
+    transfers = row['diagnostics']['transfers']
+    target = [move for move in transfers if move['itemId'] == ids['inputId']]
+    tape = [move for move in transfers if move['itemId'] == ids['tapeId']]
+    if (len(target) != 2 or len(tape) != 1
+            or any(move.get('performed') is not True or not transfer_seen(move) for move in target + tape)
+            or tape[0]['destination'] != target[0]['destination']
+            or tape[0]['source'] == tape[0]['destination']):
+        return ['Depletion needs the exact native target pickup and return and only one native tape pickup']
+    return []
+
+
 def repair_evidence_errors(ids, row, selection):
     case = ids['case']
     stopped = case == 'repair-stop'
@@ -190,14 +218,21 @@ def repair_evidence_errors(ids, row, selection):
             or row['dose'] != (2 if vro or not ordinary else 1) or row['bodyProgress'] is not True or row['tailProgress'] is not True
             or row['editor'] is not expected_editor):
         return ['CleanUI real menu, native body or editor witness differs']
-    if case == 'repair-complete' and selection.get('options', {}).get('repair_pending_edits', False):
+    if case == REPAIR_DEPLETION_PENDING or case == 'repair-complete' and selection.get('options', {}).get('repair_pending_edits', False):
         expected = pending_read_edit(ids, expected_editor, row)
         expected.update(target=ids['inputId'], donor=ids['tapeId'])
+        if case == REPAIR_DEPLETION_PENDING:
+            expected['afterCancel'] = ids['baseline']
         if row.get('pendingEdit') != expected:
             return ['Pending repair move/cancel or native read order differs']
-        errors = loan_transfer_errors(row, ids, [ids['inputId'], ids['tapeId']])
+        loans = [ids['inputId']] if case == REPAIR_DEPLETION_PENDING else [ids['inputId'], ids['tapeId']]
+        errors = loan_transfer_errors(row, ids, loans)
         if errors:
             return errors
+        if case == REPAIR_DEPLETION_PENDING:
+            errors = pending_depletion_errors(ids, row, selection)
+            if errors:
+                return errors
     elif 'pendingEdit' in row or 'readers' in ids:
         return ['Unexpected pending repair evidence']
     if vro:
@@ -234,7 +269,7 @@ def repair_evidence_errors(ids, row, selection):
         if row.get('floorPlacement') != expected_placement:
             return ['CleanUI exact native floor placement witness differs']
     expected_counts = {
-        'repair-stop': (1, 1), 'repair-deplete': (2, 1),
+        'repair-stop': (1, 1), 'repair-deplete': (2, 1), REPAIR_DEPLETION_PENDING: (2, 1),
         'repair-world-complete': (2, 1), 'repair-world-removed': (1, 1),
         'repair-floor-complete': (1, 1), 'repair-floor-full': (1, 1),
     }.get(case, (2, 2))

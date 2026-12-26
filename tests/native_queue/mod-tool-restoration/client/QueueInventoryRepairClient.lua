@@ -2,6 +2,8 @@ local F={}
 local Toolkit=PZSurvivorToolkit
 local Native=require 'QueueInventoryRepairFixture'
 local Pending=require 'QueuePendingEditFixture'
+local Common=require 'QueueRestorationInventory'
+local pendingDepletion='repair-deplete-pending'
 local function drink(s)
  local player=s.player
  player:getStats():set(CharacterStat.THIRST,.8)
@@ -74,9 +76,20 @@ function F.produce(s,evidence)
     end
     if s.ids.readers then
      local operations=Toolkit.ActionQueueOperations
+     local afterMovedCancel
+     if s.ids.case==pendingDepletion then
+      assert(evidence.editor,'pending depletion requires the queue editor')
+      local required=assert(fixing:getRequiredItems(player,fixer,item))
+      assert(required:size()==1 and required:get(0):getID()==s.ids.tapeId,'native recipe selected the wrong depletion donor')
+      afterMovedCancel=function()
+       local before=assert(Native.snapshot(s))
+       assert(Common.same(before,s.ids.baseline),'canceled repair changed the target, donor or unrelated inventory')
+       return before
+      end
+     end
      evidence.pendingEdit=Pending.edit(player,s.ids.readers,evidence.editor,'inventoryRepair',function()
       operations.runWith({},selectAction)
-     end,s.ids.tapeId,s.ids.spareId)
+     end,s.ids.tapeId,s.ids.spareId,afterMovedCancel)
      local before=Native.snapshot(s)
      assert(before.target.container=='bag'and before.target.condition==s.ids.baseline.target.condition
       and before.tape.container=='other'and before.tape.uses==s.ids.baseline.tape.uses,'pending repair paid a native effect')
@@ -91,6 +104,7 @@ function F.produce(s,evidence)
 end
 function F.tick(s,e,q)
  local action=q.current
+ local depletion=s.ids.case==pendingDepletion
  if s.ids.case=='repair-vro-world'and action then
   if action.Type=='VRO_DoFixAction' and action.action and action:isStarted()and action:getJobDelta()>0 then
    e.vroFixer=action.fixer.item
@@ -101,6 +115,10 @@ function F.tick(s,e,q)
  if action and action.Type=='PZSurvivorToolkitReturnFloorRepair' and action.action
   and action:isStarted() and action:getJobDelta()>0 then e.floorPlacement=action.item:getID() end
  if action and action.Type=='ISFixAction'and action.action and action:isStarted()and action:getJobDelta()>0 then
+  if depletion then
+   assert(not s.action or s.action==action,'pending depletion launched more than one native repair')
+   e.atBody=e.atBody or assert(Native.snapshot(s))
+  end
   s.action=action
   e.nativeDuration=action:getDuration()
   if s.ids.readers and not e.pendingEdit.readerAtBody then e.pendingEdit.readerAtBody=Pending.pages(s.player,s.ids.readers)end
@@ -129,6 +147,10 @@ function F.tick(s,e,q)
   end
  end
  if s.receipt then e.nativeOutcome=Toolkit.ActionQueueAcknowledgements.observe(s.action,s.receipt)end
+ if depletion and action and action.Type=='ISDrinkFluidAction'and action.item:getID()==s.ids.tailId and not e.beforeTail then
+  e.beforeTail=assert(Native.snapshot(s))
+  e.outcomeAtTail=e.nativeOutcome
+ end
  if e.interrupted and not s.fresh and #q.queue==0 and not s.player:hasTimedActions()then
   s.fresh=true;drink(s)
  end

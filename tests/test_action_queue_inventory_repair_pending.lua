@@ -6,7 +6,8 @@ if not (NativeActionRoot and CleanUIRepairContextSource and CleanUIRepairActionS
  return
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
-local function fixture(client)
+local function fixture(client,options)
+ options=options or {}
  local sources={
   ['TimedActions/ISFixAction']={mod='CleanUI',path='media/lua/shared/TimedActions/ISFixAction.lua',source=CleanUIRepairActionSource},
   ['CleanUI/CleanUI_FixingHelper']={mod='CleanUI',path='media/lua/shared/CleanUI/CleanUI_FixingHelper.lua',source=CleanUIRepairHelperSource},
@@ -29,9 +30,18 @@ local function fixture(client)
  local target=f.garment(4101,f.source)
  target.condition=10;target.getCondition=function(self)return self.condition end
  target.getConditionMax=function()return 100 end;target.getHaveBeenRepaired=function(self)return self.repairs or 0 end
- local glue=f.tool(4102,'Base.Glue',f.source);glue.class='DrainableComboItem';glue.uses=5
+ local dose=options.last and 2 or 1
+ local initial=options.last and dose or 5
+ local glue=f.tool(4102,'Base.Glue',f.source);glue.class='DrainableComboItem';glue.uses=initial
  glue.getCurrentUses=function(self)return self.uses end
- local fixer={getFixerName=function()return 'Base.Glue'end,getNumberOfUse=function()return 1 end}
+ glue.getReplaceOnDeplete=function()return options.replacement end
+ glue.isKeepOnDeplete=function()return options.keep==true end
+ glue.isDisappearOnUse=function()return options.remains~=true end
+ local fixer={getFixerName=function()return 'Base.Glue'end,getNumberOfUse=function()return dose end}
+ -- InventoryItem lookup includes the worn bag. Direct membership checks
+ -- in the fixture still use getItemWithID.
+ local direct=f.inventory.getItemWithID
+ f.inventory.getItemById=function(self,id)return direct(self,id) or direct(f.source,id)end
  local fixing={getFixers=function()return f.list({fixer})end,getGlobalItem=function()end,
   getRequiredItem=function()return f.list({'Base.Shirt_Denim'})end,
   getRequiredItems=function()return f.list({glue})end,countUses=function()return glue.uses end}
@@ -55,30 +65,45 @@ local function fixture(client)
  t.ActionQueueOperations.runWith({},function()e.ISTimedActionQueue.add(head)end)
  t.ActionQueueOperations.runWith({},function()e.ISTimedActionQueue.add(tail)end)
  t.ActionQueueOperations.runWith({},function()e.ISInventoryPaneContextMenu.onFix(target,0,0,0,nil)end)
+ if options.native then
+  local body
+  for _,row in ipairs(q.queue)do
+   if row.Type=='ISFixAction' then assert(not body);body=row end
+  end
+  assert(body and body.item==target and q.queue[1]==head and q.queue[2]==tail,
+   'unsupported depletion must retain the immediate native producer')
+  return
+ end
  local pending=q.queue[#q.queue]
  assert(#q.queue==3 and pending.Type=='ISQueueActionsAction'and pending.toolkitWorldOperation=='inventoryRepair',
   'producer eagerly expanded repair instead of its deferred row')
  local contract=t.ActionQueuePolicy.inspect(pending)
  assert(contract and contract.deferred and contract.knownInputs and contract.cancelWaiting and contract.waitingOrder)
  assert(contract.containerOwners[f.source:getContainingItem():getID()],'missing repair bag dependency')
- assert(contract.dynamicInputs['Base.Glue']==1 and contract.items[target:getID()]and contract.items[glue:getID()])
- assert(target:getContainer()==f.source and glue:getContainer()==f.source and target.condition==10 and glue.uses==5,
+ assert(contract.dynamicInputs['Base.Glue']==dose and contract.items[target:getID()]and contract.items[glue:getID()])
+ assert(target:getContainer()==f.source and glue:getContainer()==f.source and target.condition==10 and glue.uses==initial,
   'pending inspection transferred or consumed its repair inputs')
  return f,pending,head,tail,target,glue,fixing,recipes
 end
-local f,pending,head,tail,target,glue=fixture()
-local t,q=f.env.PZSurvivorToolkit,f.queue
-local moving=t.ActionQueuePolicy.evaluateMove(q,pending,tail)
-assert(moving.allowed,'independent book move refused: '..tostring(moving.reason)..'/'..tostring(moving.resource))
-assert(t.ActionQueue.move(q,pending,tail),'independent book could not cross deferred repair')
-assert(q.queue[1]==head and q.queue[2]==pending and q.queue[3]==tail)
-assert(t.ActionQueue.cancelOperation(q,pending),'waiting deferred repair could not be canceled')
-assert(#q.queue==2 and q.queue[1]==head and q.queue[2]==tail,'cancel removed independent book work')
-assert(target:getContainer()==f.source and glue.uses==5,'waiting cancel created a native repair effect')
+for _,last in ipairs({false,true})do
+ local f,pending,head,tail,target,glue=fixture(false,{last=last})
+ local t,q=f.env.PZSurvivorToolkit,f.queue
+ local moving=t.ActionQueuePolicy.evaluateMove(q,pending,tail)
+ assert(moving.allowed,'independent book move refused: '..tostring(moving.reason)..'/'..tostring(moving.resource))
+ assert(t.ActionQueue.move(q,pending,tail),'independent book could not cross deferred repair')
+ assert(q.queue[1]==head and q.queue[2]==pending and q.queue[3]==tail)
+ assert(t.ActionQueue.cancelOperation(q,pending),'waiting deferred repair could not be canceled')
+ assert(#q.queue==2 and q.queue[1]==head and q.queue[2]==tail,'cancel removed independent book work')
+ assert(target:getContainer()==f.source and glue:getContainer()==f.source and glue.uses==(last and 2 or 5),
+  'waiting cancel created a native repair effect')
+end
+fixture(false,{native=true,last=true,replacement='Base.EmptyBottle'})
+fixture(false,{native=true,last=true,keep=true})
+fixture(true,{native=true,last=true,remains=true})
 -- The exact donor and a second matching material are different dependencies.
 -- The latter can still be selected by FixingManager when the repair completes.
-for _,kind in ipairs({'selected','Base.Glue','Base.DuctTape'})do
- local f,row,head,tail,target,glue=fixture()
+local function checkDependency(kind,last)
+ local f,row,head,tail,target,glue=fixture(last,{last=last})
  local e,q=f.env,f.queue
  local item=kind=='selected' and glue or f.tool(4194,kind,f.source)
  item.getFluidContainer=function()end
@@ -87,7 +112,7 @@ for _,kind in ipairs({'selected','Base.Glue','Base.DuctTape'})do
  local policy=e.PZSurvivorToolkit.ActionQueuePolicy
  local decision=policy.evaluateCancel(q,row,true)
  assert(q.current==head and q.queue[2]==tail and q.queue[3]==row and q.queue[4]==transfer
-  and target.condition==10 and glue.uses==5,'dependency inspection changed the pending work')
+  and target.condition==10 and glue.uses==(last and 2 or 5),'dependency inspection changed the pending work')
  if kind=='Base.DuctTape' then
   assert(decision.allowed,'unrelated supply blocked waiting repair cancellation: '..tostring(decision.reason))
  else
@@ -95,6 +120,11 @@ for _,kind in ipairs({'selected','Base.Glue','Base.DuctTape'})do
   assert(not decision.allowed and decision.blocker==transfer and decision.resource==dependency,
    'wrong repair dependency: '..kind..' / '..tostring(decision.reason)..' / '..tostring(decision.resource))
  end
+end
+
+for _,kind in ipairs({'selected','Base.Glue','Base.DuctTape'})do
+ checkDependency(kind,false)
+ checkDependency(kind,true)
 end
 
 -- The Java queue completion boundary is explicit: the completed reader's
@@ -134,8 +164,9 @@ end
 
 -- A valid expansion invokes the actual CleanUI producer exactly at the head,
 -- ahead of the independent reader, without performing its native repair.
-local function repairAndReturn(client,nextMaterial)
- local f,pending,head,tail,target,glue,fixing,recipes=fixture(client)
+local function repairAndReturn(client,nextMaterial,last)
+ local f,pending,head,tail,target,glue,fixing,recipes=fixture(client,{last=last})
+ local initial,remaining=glue.uses,glue.uses-fixing:getFixers():get(0):getNumberOfUse()
  local e,t,q,root=f.env,f.env.PZSurvivorToolkit,f.queue,f.inventory
  reachCommand(f,pending,head,tail)
  local targetPickup,donorPickup,body
@@ -146,7 +177,7 @@ local function repairAndReturn(client,nextMaterial)
  end
  assert(targetPickup and donorPickup and body and body.item==target and q.queue[#q.queue]==tail,
   'head expansion lost or duplicated native preparation/body or the independent tail')
- assert(target:getContainer()==f.source and glue:getContainer()==f.source and target.condition==10 and glue.uses==5,
+ assert(target:getContainer()==f.source and glue:getContainer()==f.source and target.condition==10 and glue.uses==initial,
   'command expansion predicted or paid a native effect')
  assert(t.ActionQueuePolicy.inspect(pending)==nil,'a consumed pending entry retained its waiting edit permission')
  local count=#q.queue
@@ -181,13 +212,21 @@ local function repairAndReturn(client,nextMaterial)
   'native repair did not advance to its restoration before the independent reader')
  assert(cleanup:waitToStart(),'restoration omitted its initial wait')
  if client then
-  glue.uses=4
+  if last then root:DoRemoveItem(glue) else glue.uses=remaining end
   assert(cleanup:waitToStart(),'a visible Host repair released restoration before the terminal receipt')
-  glue.uses=5
+  if last then root:AddItem(glue) else glue.uses=initial end
   f.acknowledge(body,'completed')
  end
  assert(cleanup:waitToStart(),'an improved target without a glue debit released restoration')
- target.condition,target.repairs,glue.uses=10,0,4
+ glue.uses=remaining
+ if last then
+  assert(cleanup:waitToStart(),'an empty but still present donor counted as removed')
+  root:DoRemoveItem(glue)
+  f.source:AddItem(glue)
+  assert(cleanup:waitToStart(),'a donor moved back to its bag counted as consumed')
+  f.source:DoRemoveItem(glue)
+ end
+ target.condition,target.repairs=10,0
  assert(cleanup:waitToStart(),'a glue debit without a repair result released restoration')
 
  root:DoRemoveItem(target)
@@ -220,13 +259,16 @@ local function repairAndReturn(client,nextMaterial)
  f.dispatch(cleanup,'perform')
  transferInputs(f,client,f.source)
  local repaired=client and replica or target
+ local expected=nextMaterial=='Base.Glue' and root or f.source
+ if last then expected=nil end
  assert(q.current==tail and f.source:getItemById(target:getID())==repaired
-  and glue:getContainer()==(nextMaterial=='Base.Glue' and root or f.source) and glue.uses==4,
+  and glue:getContainer()==expected and glue.uses==remaining,
   'repair returned the wrong inputs before the reader: '..tostring(nextMaterial))
  assert(not later or q.queue[2]==later,'return removed the following repair')
 end
 for _,client in ipairs({false,true})do
  repairAndReturn(client)
+ repairAndReturn(client,nil,true)
  repairAndReturn(client,'Base.Glue')
  repairAndReturn(client,'Base.DuctTape')
 end
@@ -302,6 +344,31 @@ for _,change in ipairs({'donor-depleted','target-repaired','recipe-replaced','do
  f.dispatch(pending,'perform')
  assert(q.current==tail and q.queue[1]==tail and #q.queue==1,'empty command completion lost independent work: '..change)
  assert(target:getContainer()==f.source and glue:getContainer()==f.source,'invalid command transferred repair inputs')
+end
+
+-- A waiting full debit must not quietly acquire a different return or
+-- output when the live item or recipe changes.
+for _,change in ipairs({'spent','refilled','attached','replacement-at-admission'})do
+ local options={last=true}
+ local f,pending,head,tail,target,glue,fixing=fixture(true,options)
+ local q,t=f.queue,f.env.PZSurvivorToolkit
+ assert(t.ActionQueue.move(q,pending,tail))
+ if change=='spent' then glue.uses=1
+ elseif change=='refilled' then glue.uses=4
+ elseif change=='attached' then glue.getAttachedSlot=function()return 0 end
+ else
+  fixing.getRequiredItems=function()
+   options.replacement='Base.EmptyBottle'
+   return f.list({glue})
+  end
+ end
+ if change~='replacement-at-admission' then
+  assert(not t.ActionQueuePolicy.inspect(pending),'stale final dose kept edit permissions: '..change)
+ end
+ f.remove(head);q:onCompleted(head);f.start(pending)
+ f.dispatch(pending,'perform')
+ assert(#q.queue==1 and q.current==tail and target:getContainer()==f.source and glue:getContainer()==f.source,
+  'changed final dose expanded a pickup or lost the independent reader: '..change)
 end
 
 -- Copied public labels plus an authentic command factory still cannot mint a

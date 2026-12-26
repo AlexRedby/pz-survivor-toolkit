@@ -42,7 +42,7 @@ function F.pages(actor,readers)
  end
  return result
 end
-function F.edit(actor,readers,editor,kind,selectAction,selected,spare)
+function F.edit(actor,readers,editor,kind,selectAction,selected,spare,afterMovedCancel)
  local toolkit=PZSurvivorToolkit;local queue=ISTimedActionQueue.getTimedActionQueue(actor)
  local operations=toolkit.ActionQueueOperations
  local anchors={}
@@ -56,6 +56,7 @@ function F.edit(actor,readers,editor,kind,selectAction,selected,spare)
  assert(queue.current==anchors[1]and queue.queue[2]==anchors[2],'native pending anchors differ')
  selectAction()
  local pending=queue.queue[3]
+ local afterCancel
  if editor then
   local function checkSelection(action)
    local contract=assert(toolkit.ActionQueuePolicy.inspect(action))
@@ -63,13 +64,20 @@ function F.edit(actor,readers,editor,kind,selectAction,selected,spare)
   end
   assert(#queue.queue==3 and pending.toolkitWorldOperation==kind,'waiting command added native steps early')
   checkSelection(pending)
-  assert(toolkit.ActionQueue.cancel(queue,pending)and #queue.queue==2 and queue.queue[2]==anchors[2],'waiting command did not cancel atomically')
+  local function moveBeforeReader(command)
+   assert(toolkit.ActionQueue.move(queue,command,anchors[2]),'waiting command did not move before the second reader')
+   assert(queue.current==anchors[1]and queue.queue[2]==command and queue.queue[3]==anchors[2],'moving command changed the active reader')
+   checkSelection(command)
+  end
+  if afterMovedCancel then moveBeforeReader(pending)end
+  assert(toolkit.ActionQueue.cancel(queue,pending)and #queue.queue==2 and queue.current==anchors[1]
+   and queue.queue[2]==anchors[2],'waiting command did not cancel atomically')
+  if afterMovedCancel then afterCancel=afterMovedCancel()end
   selectAction();local moved=queue.queue[3]
-  assert(#queue.queue==3 and moved~=pending and moved.toolkitWorldOperation==kind
-   and toolkit.ActionQueue.move(queue,moved,anchors[2]),'waiting command did not move before the second reader')
-  assert(queue.current==anchors[1]and queue.queue[2]==moved and queue.queue[3]==anchors[2],'moving command changed the active reader')
-  checkSelection(moved)
+  assert(#queue.queue==3 and moved~=pending and moved.toolkitWorldOperation==kind,'waiting command was not queued again')
+  moveBeforeReader(moved)
  else assert(#queue.queue>3 and pending.toolkitWorldOperation~=kind,'queue-off action was deferred')end
- return {queueOn=editor,canceled=editor,moved=editor,activeReader=readers[1].id,waitingReader=readers[2].id,spareId=spare}
+ return {queueOn=editor,canceled=editor,moved=editor,activeReader=readers[1].id,waitingReader=readers[2].id,spareId=spare,
+  afterCancel=afterCancel}
 end
 return F

@@ -71,7 +71,81 @@ class ModToolRestorationChecks(unittest.TestCase):
                        lambda s:s['cases'].reverse()):
             s=selection();mutate(s)
             with self.assertRaises(ValueError):a.validate(s)
-        s=selection();s['options']['queue_editor_enabled']=False;a.validate(s)
+        s=selection();s['cases'].remove(a.REPAIR_DEPLETION_PENDING)
+        s['options']['queue_editor_enabled']=False;a.validate(s)
+
+    def test_pending_repair_depletion_requires_editor_after_native_control(self):
+        pending = a.REPAIR_DEPLETION_PENDING
+        chosen = dict(selection(), cases=['repair-deplete', pending])
+        a.validate(chosen)
+        a.validate(dict(chosen, cases=[pending], kind='sp', options={}))
+        a.validate(dict(chosen, cases=['repair-deplete'], options=dict(mp_host=True, queue_editor_enabled=False)))
+        with self.assertRaisesRegex(ValueError, 'requires the queue editor'):
+            a.validate(dict(chosen, options=dict(mp_host=True, queue_editor_enabled=False)))
+        with self.assertRaises(ValueError):
+            a.validate(dict(chosen, cases=[pending, 'repair-deplete']))
+
+    def test_pending_repair_depletion_requires_no_cancel_effect_and_exact_paid_return_before_tail(self):
+        case = a.REPAIR_DEPLETION_PENDING
+        target = dict(id=1, kind='Base.GloveBox1', condition=10, repairs=0, container='bag')
+        tape = dict(id=2, kind='Base.DuctTape', uses=2, container='other')
+        base = dict(case=case, target=target, tape=tape, spare=dict(tape, id=6, uses=4), water=1,
+                    worldPresent=False, bagWorn=True, otherWorn=True, primary=False, secondary=False)
+        readers = [dict(id=7, type='Base.BookCarpentry1', pages=220), dict(id=8, type='Base.BookFirstAid1', pages=220)]
+        ids = dict(case=case, inputId=1, tapeId=2, tailId=3, bagId=4, otherBagId=5, spareId=6, readers=readers,
+                   baseline=base)
+        after = dict(base, target=dict(target, condition=20, repairs=1), tape=False, water=0)
+        authority = dict(after, authority=True)
+
+        def move(item, source, destination):
+            return dict(itemId=item, source=source, destination=destination, performed=True, nativeRef='native',
+                        startedSourceCount=1, startedDestinationCount=0, finishSourceCount=0, finishDestinationCount=1)
+
+        actions = [dict(type=kind, itemId=item) for kind, item in
+                   [('ISReadABook', 7), ('ISQueueActionsAction', 1), ('ISReadABook', 8), ('ISDrinkFluidAction', 3)]]
+        evidence = dict(case=case, producer='CleanUI.addFixerSubOption/onFix', bodyType='ISFixAction', bodyItemId=1,
+                        dose=2, before=base, after=after, authority=authority, editor=True, nativeDuration=60,
+                        bodyDuration=60, bodyProgress=True, tailProgress=True, nativeOutcome='completed',
+                        outcomeAtTail='completed', beforeTail=dict(after, water=1), actions=actions,
+                        atBody=dict(base, target=dict(target, container='root'), tape=dict(tape, container='root')),
+                        diagnostics=dict(blocked=[], transfers=[move(1, 'bag', 'root'), move(2, 'other', 'root'),
+                                                                move(1, 'root', 'bag')]),
+                        pendingEdit=dict(target=1, donor=2, spareId=6, queueOn=True, canceled=True, moved=True,
+                                         activeReader=7, waitingReader=8, readerPages=[220, 220],
+                                         readerAtBody=[220, 219], afterCancel=copy.deepcopy(base)))
+        chosen = dict(selection(), cases=[case])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def verify(row, result=authority, seed=ids):
+                (root / 'server-launch.log').write_text(''.join(
+                    v.PREFIX + key + ' ' + json.dumps(value) + '\n' for key, value in
+                    [('PREPARED', seed), ('AUTHORITY', result)]))
+                (root / 'client1-launch.log').write_text(''.join(
+                    v.PREFIX + key + ' ' + json.dumps(value) + '\n' for key, value in
+                    [('EVIDENCE', row), ('COMPLETE', dict(cases=[case]))]))
+                return v.verify(root, chosen, {})['issues']
+
+            self.assertEqual([], verify(evidence))
+            unpaid = dict(after, tape=tape)
+            unpaid_authority = dict(unpaid, authority=True)
+            self.assertTrue(verify(dict(evidence, after=unpaid, authority=unpaid_authority, beforeTail=dict(unpaid, water=1)),
+                                   unpaid_authority))
+            self.assertTrue(verify(evidence, seed=dict(ids, baseline=dict(base, tape=dict(tape, uses=4)))))
+            for change in (
+                lambda row: row['pendingEdit']['afterCancel']['target'].update(condition=11),
+                lambda row: row['pendingEdit'].update(readerAtBody=[220, 220]),
+                lambda row: row['actions'].reverse(),
+                lambda row: row['atBody']['tape'].update(id=6),
+                lambda row: row['beforeTail'].update(target=dict(target, container='root')),
+                lambda row: row['beforeTail'].update(water=0),
+                lambda row: row['diagnostics']['transfers'].append(dict(itemId=2, progress=False)),
+                lambda row: row['diagnostics']['transfers'][2].update(performed=False),
+                lambda row: row.update(outcomeAtTail='started'),
+            ):
+                row = copy.deepcopy(evidence)
+                change(row)
+                self.assertTrue(verify(row))
 
     def test_carried_reload_is_a_separate_host_only_template_run(self):
         seed = dict(selection(), cases=[a.SEED])

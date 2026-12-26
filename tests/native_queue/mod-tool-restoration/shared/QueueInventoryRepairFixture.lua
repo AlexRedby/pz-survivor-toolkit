@@ -2,6 +2,7 @@ local F={}
 local Common=require 'QueueRestorationInventory'
 local Placement=require 'QueueEnergyPlacement'
 local Pending=require 'QueuePendingEditFixture'
+local pendingDepletion='repair-deplete-pending'
 local function endpoint(item,root,bag,other)
  if not item then return false end
  local source=item:getContainer()
@@ -133,15 +134,16 @@ function F.prepare(player,case,target,proof)
  end
  local tape=assert(other:getItemContainer():AddItem(ordinary and 'Base.ShotgunSawnoff' or 'Base.DuctTape'))
  if not ordinary then
-  tape:setUsedDelta(case=='repair-deplete' and .5 or 1)
-  assert(tape:getCurrentUses()==(case=='repair-deplete'and 2 or 4),'repair tape dose differs')
+  local depletes=case=='repair-deplete' or case==pendingDepletion
+  tape:setUsedDelta(depletes and .5 or 1)
+  assert(tape:getCurrentUses()==(depletes and 2 or 4),'repair tape dose differs')
  end
  local decoy=vro and assert(root:AddItem(kind))
  if decoy then decoy:setCondition(20);decoy:setHaveBeenRepaired(0)end
  local tail=assert(root:AddItem('Base.WaterBottle'))
  tail:getFluidContainer():Empty();tail:getFluidContainer():addFluid(Fluid.Water,1)
  local ids={case=case,bagId=bag:getID(),otherBagId=other:getID(),inputId=damage:getID(),tapeId=tape:getID(),tailId=tail:getID(),world=world,floor=floor,decoyId=decoy and decoy:getID() or nil}
- if case=='repair-complete'and require('QueueTestSelection').options.repair_pending_edits==true then
+ if case==pendingDepletion or case=='repair-complete'and require('QueueTestSelection').options.repair_pending_edits==true then
   local spare=assert(other:getItemContainer():AddItem('Base.DuctTape'))
   spare:setUsedDelta(1);ids.spareId=spare:getID()
   ids.readers=Pending.seed(player)
@@ -167,6 +169,11 @@ function F.verify(s)
  local value=F.snapshot(s)
  if not value or math.abs(value.water)>.0001
   or s.ids.case=='repair-world-removed' and value.worldPresent then return end
+ if s.ids.case==pendingDepletion then
+  local base=s.ids.baseline
+  if value.target.container~='bag' or value.target.condition<=base.target.condition
+   or value.target.repairs~=base.target.repairs+1 or value.tape~=false or not Common.same(value.spare,base.spare) then return end
+ end
  s.verified=true
  value.authority=not isClient()
  return value
