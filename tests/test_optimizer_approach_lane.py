@@ -21,7 +21,8 @@ class ApproachLaneTests(unittest.TestCase):
         before = self.original.split('local function spawnSquare(player)')[1].split('local function initialize(vehicle)')[0]
         expected = before.replace('{{0,1,"N",180},{1,0,"E",90}}', '{{0,1,"N",180}}')
         self.assertIn('local function originalSpawnSquare(player)' + expected, staged)
-        self.assertIn('options.approach_tiles or 40', staged)
+        self.assertIn('local approach = lane.distances(options)', staged)
+        self.assertIn('lane.choose(player, originalSpawnSquare, street, approach)', staged)
         self.assertIn('START_X=10594, START_Y=10650', staged)
         after = self.original.split('local function initialize(vehicle)')[1].replace('Base.CarNormal', 'Base.SportsCar')
         self.assertEqual(staged.split('local function initialize(vehicle)')[1], after)

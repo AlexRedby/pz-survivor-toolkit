@@ -215,7 +215,9 @@ end
             replacement = """local function spawnSquare(player)
     local config = require "QueueTestSelection"
     local options = config.options and config.options.driving_perf or {}
-    return require("DrivingApproachLane").choose(player, originalSpawnSquare, street, options.approach_tiles or 40)
+    local lane = require("DrivingApproachLane")
+    local approach = lane.distances(options)
+    return lane.choose(player, originalSpawnSquare, street, approach)
 end
 
 """ + boundary

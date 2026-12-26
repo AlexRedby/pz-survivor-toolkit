@@ -1,5 +1,15 @@
 -- Disposable Muldraugh fixture only. Does not create/load chunks or alter traffic.
 local M = {}
+
+-- Full throttle from rest can still leave the sports car below 80 km/h at tile 40.
+-- Keep the default finish at tile 340. Explicit run-ups keep their old measured distance.
+function M.distances(options)
+    if options.approach_tiles then
+        return options.approach_tiles, options.measured_tiles or 300
+    end
+    return 120, options.measured_tiles or 220
+end
+
 local function finite(value)
     return type(value)=="number" and value==value and value~=math.huge and value~=-math.huge
 end

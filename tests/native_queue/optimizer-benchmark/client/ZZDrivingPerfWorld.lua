@@ -175,8 +175,9 @@ preflight.onTick(Events,function()
         assert(math.abs(PZDrivingBenchClient.vehicle:getCurrentSpeedKmHour())<.5,'Seed car moved')
         if urban then assert(total==(nativePopulation and 0 or 1600) and PZDrivingBenchClient.vehicle:getScriptName()=='Base.SportsCar','Wrong urban seed');checkUrbanPreset() end
         if muldraugh then
-            local choice=require("DrivingApproachLane").seal(PZDrivingApproachLaneChoice,
-                PZDrivingBenchClient.vehicle,perf.approach_tiles or 40)
+            local lane=require("DrivingApproachLane")
+            local approach=lane.distances(perf)
+            local choice=lane.seal(PZDrivingApproachLaneChoice, PZDrivingBenchClient.vehicle, approach)
             ModData.getOrCreate('PZDrivingPerfWorld').approach_lane=choice
         end
         save(true)
