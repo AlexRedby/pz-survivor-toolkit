@@ -83,9 +83,9 @@ Action queue and native Wishlist menu checks use `--game`. Add `--wishlist-works
 
 `uv run --locked python tools/package_mod.py --check` validates the Toolkit mod structure without creating an archive. To create a developer-only archive, run `uv run --locked python tools/package_mod.py --output dist/PZSurvivorToolkit.zip`; Wishlist Lua sources are included automatically.
 
-Use `tools/prepare_install.py` to prepare only the two owned mods, `PZSurvivorToolkit` and `PZToolkitJavaPatches`; it creates no archive and requires no third-party source directories. All third-party mods, including CleanUI, NewMusic and that DAMN Library, come from Workshop. Their downloaded files are not copied, patched or repackaged by preparation.
+Use `tools/prepare_install.py` to prepare only the two owned mods, `PZSurvivorToolkit` and `PZToolkitJavaPatches`; it creates no archive and requires no third-party source directories. All third-party mods, including CleanUI and that DAMN Library, come from Workshop. Their downloaded files are not copied, patched or repackaged by preparation.
 
-Toolkit owns the runtime NewMusic compatibility that disables vanilla CD/player conversion and its associated inventory observer, while preserving normal music loot. Run `uv run --locked python -m unittest discover -s tests -t . -p 'test_prepare_install.py'` for the two-folder preparation contract and `PZ_NEWMUSIC_SOURCE="/path/to/mods/NewMusic" uv run --locked python -m unittest tests.test_newmusic_runtime` for the source-backed Lua compatibility checks with Lupa installed. These checks do not establish live multiplayer performance.
+Run `uv run --locked python -m unittest discover -s tests -t . -p 'test_prepare_install.py'` to verify that preparation publishes only the two owned mods.
 
 Java Patches corrects the reviewed CleanUI collapsed-food-age helper in memory before Lua compilation. It verifies the native loader/compiler and exact CleanUI source; unknown versions retain their original code. It also excludes the reviewed DAMN Library Plastic Welding Gun duplicate battery recipes during native script registration, retaining standard recipes and charge transfer. Workshop files and unknown sources are unchanged. The earlier dependency-copy preparation tools have been removed.
 

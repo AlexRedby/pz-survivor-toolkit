@@ -91,19 +91,6 @@ INTEGRATIONS = {
             Source('MiniHealthSandboxSource', 'media/lua/shared/MHP_Sandbox.lua'))},
         'game_inputs': {'test_action_queue_minihealth_restoration.lua': ('native_action_root',)},
     },
-    'NewMusic': {
-        'owners': ['client/PZSurvivorToolkit/ActionQueueToolIntegrations.lua',
-                   'client/PZSurvivorToolkit/ActionQueueWorldScrap.lua'],
-        'option': 'newmusic_source', 'root': '.',
-        'path_inputs': ('NewMusicBootstrapSource', 'NewMusicContextHelpersSource',
-                        'NewMusicDisassemblySource', 'NewMusicDisassemblyActionSource'),
-        'tests': {'test_action_queue_newmusic_restoration.lua': (
-            Source('NewMusicBootstrapSource', 'media/lua/client/ui/shared/NMContextMenusBootstrap.lua'),
-            Source('NewMusicContextHelpersSource', 'media/lua/client/ui/shared/NMContextMenusHelpers.lua'),
-            Source('NewMusicDisassemblySource', 'media/lua/shared/slot/NMDeviceDisassembly.lua'),
-            Source('NewMusicDisassemblyActionSource', 'media/lua/client/timedactions/NMDisassembleDeviceAction.lua'))},
-        'game_inputs': {'test_action_queue_newmusic_restoration.lua': ('native_action_root',)},
-    },
     'Project_Cook': {
         'owners': ['client/PZSurvivorToolkit/ActionQueueCompat.lua'],
         'option': 'project_cook_source', 'root': 'media/lua',
@@ -204,7 +191,6 @@ INTEGRATIONS = {
             'test_action_queue_wring.lua': (CLEAN_CONTEXT,),
             'test_action_queue_world_scrap_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_vehicle_fuel_restoration.lua': CLEAN_RESTORATION_SOURCES,
-            'test_action_queue_newmusic_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_minihealth_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_clean_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_ground_restoration.lua': CLEAN_RESTORATION_SOURCES,
@@ -615,7 +601,7 @@ def configure(args, project, requested):
     version = game_version(args.game)
     if native_composition or checks.intersection({
                             'test_action_queue_smart_radial_alarm.lua', 'test_action_queue_restoration_composition.lua',
-                            'test_action_queue_newmusic_restoration.lua', 'test_action_queue_minihealth_restoration.lua',
+                            'test_action_queue_minihealth_restoration.lua',
                             'test_action_queue_dye_restoration.lua',
                             'test_action_queue_generator_fuel_restoration.lua',
                             'test_action_queue_vro_special.lua', 'test_action_queue_vro_materials.lua',

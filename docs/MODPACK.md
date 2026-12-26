@@ -15,11 +15,11 @@ This is the project’s selected set, not a general recommendation list. The INI
 
 **Vehicles, carts and archery:** [Realistic Dashboard & Gauges](#35-realistic-dashboard--gauges), [Navigator](#36-navigator), [SaucedCarts, SaucedWheelbarrow and Wheelbarrow Craft](#40-saucedcarts-saucedwheelbarrow-and-wheelbarrow-craft), [Nepenthe's High Beams](#44-nepenthes-high-beams), [Reverse Drive Lights](#45-reverse-drive-lights), [Vanilla Vehicles Animated](#46-vanilla-vehicles-animated), [Animated Vehicle Parts Fix](#47-animated-vehicle-parts-fix), [Archery Nexus + Wilderness Progression](#48-archery-nexus--wilderness-progression), [Vehicle Aim Roof Fix](#52-vehicle-aim-roof-fix), [Vehicle Repair Overhaul](#53-vehicle-repair-overhaul), ['92 Jeep YJ Wrangler + that DAMN Library](#59-92-jeep-yj-wrangler--that-damn-library).
 
-**Toolkit and media:** [TV & Radio ReInvented](#30-tv--radio-reinvented), [New Music](#56-new-music), [Toolkit Action Queues and Context Menus](#37-toolkit-action-queues-and-context-menus), [Survivor Wishlist](#38-survivor-wishlist), [Toolkit Java Patches](#39-toolkit-java-patches).
+**Toolkit and media:** [TV & Radio ReInvented](#30-tv--radio-reinvented), [Toolkit Action Queues and Context Menus](#37-toolkit-action-queues-and-context-menus), [Survivor Wishlist](#38-survivor-wishlist), [Toolkit Java Patches](#39-toolkit-java-patches).
 
 **Physical progression:** [Standardized Experience + MVXIVY utils](#61-standardized-experience--mvxivy-utils).
 
-**Deferred / disabled:** [Nick's Turn Off Fridges](#51-nicks-turn-off-fridges), [Custom Light Switch](#deferred--disabled-mods), [Climb Ladders: replaced by native climbing](#55-climb-ladders).
+**Deferred / disabled:** [New Music](#56-new-music), [Nick's Turn Off Fridges](#51-nicks-turn-off-fridges), [Custom Light Switch](#deferred--disabled-mods), [Climb Ladders: replaced by native climbing](#55-climb-ladders).
 
 
 ## 1 Show VHS Skills in Tooltip
@@ -387,18 +387,7 @@ Remove `SubirEscaleras` and Workshop `3774776279` from existing Host selections 
 
 ## 56 New Music
 
-[Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3739256725) · Workshop `3739256725` · Mod `NewMusic`
-
-Plays audible cassette, CD and vinyl recordings through portable and world devices, with headphones, covers and multiplayer playback tracking. The base mod includes a Zomboid OST media item; no additional song packs are selected. The author links B42-compatible packs from the Workshop page; older True Music packs can require conversion and are not automatic dependencies.
-
-The author declares Build 42, single-player and hosted multiplayer support, and permits adding the mod mid-save. No required framework or Java loader is listed. Install the Workshop item on Host and every client and enable `NewMusic` as supplied in the INI. Keep existing sandbox settings; the INI supplies neither media-spawn settings nor player volume preferences. The author describes a separate playback system rather than vanilla radio internals; coexistence with TV & Radio ReInvented still requires a full-pack check.
-
-Toolkit 0.1.315 disables NewMusic's conversion of vanilla CDs and CD players through runtime compatibility, even if the saved conversion setting is enabled. It also unregisters the associated inventory-refresh and periodic container scans. Normal media/device loot and playback remain in the unchanged Workshop mod; distribute only Toolkit and Java Patches, with matching Toolkit versions on Host and clients.
-
-Full-pack macOS B42.21 SP/Host audio output, device/battery controls, ground-to-hand continuity, save/reload and second-player synchronization remain unverified. Recent Workshop reports mention performance costs with large music collections and inventory/loot-panel problems on controllers; these reports do not establish a cause or resolution in this set. Check audible playback and responsiveness in a disposable profile before using a gameplay world. Do not remove a content mod from an existing save without checking its removal instructions and preserving backups.
-
-The unavailable ABBA Gold, Queen and Fleetwood Mac packs are no longer selected. Keep the base `NewMusic` enabled; see [update instructions](../MOD_INSTALL.md#third-party-setup-and-troubleshooting) for the three Mod ID/Workshop ID pairs to remove from existing profiles. Back up saves before changing the selection; media supplied by the removed packs will no longer be available.
-
+**Removed from the selected pack.** Back up saves before disabling the mod. Follow the [update instructions](../MOD_INSTALL.md#third-party-setup-and-troubleshooting) for existing Host profiles and single-player saves.
 
 ## 57 Immersive Snow
 

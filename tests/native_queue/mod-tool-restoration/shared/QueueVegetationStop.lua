@@ -1,5 +1,5 @@
 local J = require 'QueueHealthEvents'
-local Common = require 'QueueMedicalMusicRestoration'
+local Common = require 'QueueRestorationInventory'
 local Placement = require 'QueueEnergyPlacement'
 local F = {}
 local observed

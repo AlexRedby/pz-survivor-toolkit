@@ -285,7 +285,7 @@ function C.tick(s,evidence,queue)
  UnloadWeight.tick(s,action)
  if action and action.Type=='ISDrinkFluidAction'and action.item and action.item:getID()==s.ids.tailId and action.action and action:isStarted()and not evidence.tailGate then
   local gun=assert(s.player:getInventory():getItemWithIDRecursiv(s.ids.gunId))
-  local origin=s.ids.case=='firearm-radial-insert'and s.player:getInventory()or assert(require('QueueMedicalMusicRestoration').find(s.player,s.ids.bagId)):getItemContainer()
+  local origin=s.ids.case=='firearm-radial-insert'and s.player:getInventory()or assert(require('QueueRestorationInventory').find(s.player,s.ids.bagId)):getItemContainer()
   local childExpected=F.insert(s.ids.case)or F.chamber(s.ids.case)
   evidence.tailGate={at=getTimestampMs(),hands=hands(s.player),gunReturned=gun:getContainer()==origin,childCompleted=not childExpected or evidence.childNative and evidence.childNative.completed==true}
   local returned=not F.equip(s.ids.case)and not F.refused(s.ids.case)

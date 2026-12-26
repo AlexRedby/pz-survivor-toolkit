@@ -14,12 +14,13 @@ local function phaseStart(name)
  print('[VEHICLE_INVENTORY] STATE '..name..' vehicle='..vehicle:getId()..' contents='..state)
  for _,p in pairs(peers)do send(p,'check',{phase=name,id=vehicle:getId(),contents=state,item=item:getID(),held=name=='native-take',old=oldVehicle and oldVehicle:getId() or -1})end
 end
-local function music(v)
- local r=assert(NMLootPlaceholderResolver);local c=assert(v:getPartById('GloveBox'):getItemContainer())
- local placeholder=assert(c:AddItem(assert(r.getMediaPlaceholderFullType('cassettes','standard'))))
- assert(r.replacePlaceholdersInContainer(c,{routeClass='vehicle_glovebox',containerType=c:getType(),shape='vehicle'})>=1)
- assert(not c:getItemWithID(placeholder:getID()))
- print('[VEHICLE_INVENTORY] MUSIC vehicle='..v:getId()..' placeholder='..placeholder:getID())
+local function seedEarlyGloveBox()
+ local c=assert(vehicle:getPartById('GloveBox'):getItemContainer())
+ -- Exercise add and remove traffic before either client has its first full snapshot.
+ local transient=assert(c:AddItem('Base.Pen'));sendAddItemToContainer(c,transient)
+ c:Remove(transient);sendRemoveItemFromContainer(c,transient)
+ assert(not c:getItemWithID(transient:getID()),'Early removed item survived')
+ item=assert(c:AddItem('Base.Wrench'));sendAddItemToContainer(c,item)
 end
 local function act(name)
  vehicleInventoryTracePhase('native-'..name);stage='act-'..name;deadline=now()+45000;send(peers.client1,'act',{action=name,id=vehicle:getId(),item=item:getID()})
@@ -78,8 +79,7 @@ Events.OnTick.Add(function()
   if deadline then assert(now()<deadline,'Server timeout '..stage..'/'..tostring(phase))end
   if stage=='waiting' and all() then
    vehicleInventoryTracePhase('initial');F.prepare(peers.client1);vehicle=F.vehicle
-   music(vehicle)
-   local c=vehicle:getPartById('GloveBox'):getItemContainer();item=assert(c:AddItem('Base.Wrench'));sendAddItemToContainer(c,item)
+   seedEarlyGloveBox()
    local bed=assert(vehicle:getPartById('TruckBed'):getItemContainer())
    local bag=assert(bed:AddItem('Base.Tote_Bags'));sendAddItemToContainer(bed,bag)
    nested=assert(bag:getItemContainer());local child=assert(nested:AddItem('Base.Pen'));vehicleInventorySendBag(vehicle,nested,child,true)
@@ -90,8 +90,8 @@ Events.OnTick.Add(function()
   elseif stage=='settle-return' and not peers.client1:getInventory():getItemWithID(item:getID()) and vehicle:getPartById('GloveBox'):getItemContainer():getItemWithID(item:getID())then phaseStart('native-return')
   elseif stage=='settle-leave' and not peers.client1:getVehicle()then
    oldVehicle=vehicle;oldVehicle:permanentlyRemove();vehicleInventoryTracePhase('replacement')
-   F.prepare(peers.client1);vehicle=F.vehicle;music(vehicle)
-   item=assert(vehicle:getPartById('GloveBox'):getItemContainer():AddItem('Base.Wrench'));sendAddItemToContainer(vehicle:getPartById('GloveBox'):getItemContainer(),item)
+   F.prepare(peers.client1);vehicle=F.vehicle
+   seedEarlyGloveBox()
    print('[VEHICLE_INVENTORY] REPLACEMENT old='..oldVehicle:getId()..' new='..vehicle:getId());phaseStart('replacement')
   end
  end)

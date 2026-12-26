@@ -156,19 +156,6 @@ class ModToolRestorationChecks(unittest.TestCase):
                        lambda r:r['items'][1].update(amount=.35),lambda r:r.update(alcohol=False)):
             value=copy.deepcopy(result);mutate(value);self.assertTrue(v.result_errors(ids,value,authority=True))
 
-    def test_music_rejects_wrong_tool_return_and_unpaid_or_foreign_output(self):
-        ids,_=medical('medical-disinfect');ids.update(case='music-disassemble',deviceId=5)
-        before=ids['baseline'];before['case']=ids['case'];before['items'][0]=dict(id=1,type='Base.Screwdriver',container='bag',favorite=True,condition=10)
-        before['items'][1]=dict(id=2,type='Base.Screwdriver',container='other',favorite=True,condition=10)
-        before['items'].append(dict(id=5,type='NewMusic.WalkmanBlue',container='root',favorite=True,condition=10))
-        result=copy.deepcopy(before);result['authority']=True;result['items'][2]['amount']=0
-        result['items'].pop();result['items'].append(dict(id=6,type='Base.ElectronicsScrap',container='root',favorite=False,condition=10))
-        self.assertEqual([],v.seed_errors(ids));self.assertEqual([],v.result_errors(ids,result,authority=True))
-        for mutate in (lambda r:r['items'][0].update(container='root'),lambda r:r['items'][-1].update(type='Base.Pen'),
-                       lambda r:r['items'][-1].update(container='bag'),lambda r:r['items'].append(copy.deepcopy(before['items'][-1])),
-                       lambda r:r['items'].pop()):
-            value=copy.deepcopy(result);mutate(value);self.assertTrue(v.result_errors(ids,value,authority=True))
-
     def test_short_native_return_uses_lifecycle_or_exact_paired_physical_effect(self):
         ids,result=medical();after={key:value for key,value in result.items() if key!='authority'}
         def move(source,destination,progress):return dict(itemId=1,source=source,destination=destination,progress=progress)

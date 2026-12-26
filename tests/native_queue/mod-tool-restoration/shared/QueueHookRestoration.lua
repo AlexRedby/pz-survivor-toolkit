@@ -2,7 +2,7 @@
 require 'Definitions/animal/AnimalPartsDefinitions'
 require 'Definitions/animal/ButcheringUtil'
 local Loadout=require 'QueueRestorationLoadout'
-local Inventory=require 'QueueMedicalMusicRestoration'
+local Inventory=require 'QueueRestorationInventory'
 local F={}
 local products={['Base.CowLeather_Holstein_Full']=true,['Base.Cow_Head_Holstein']=true,
     ['Base.Steak']=true,['Base.Beef']=true,['Base.AnimalSinew']=true}

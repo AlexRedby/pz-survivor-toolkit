@@ -1,5 +1,5 @@
 -- Native rod metadata and exact paid inventory receipts, observed on both processes.
-local Base=require 'QueueMedicalMusicRestoration'
+local Base=require 'QueueRestorationInventory'
 local F={}
 local function cancel(case)return case=='fishing-cancel'or case=='fishing-force-reequip'end
 local types={['Base.FishingRod']=true,['Base.DogfoodOpen']=true,['Base.MinnowLure']=true,['Base.FishingHook']=true,

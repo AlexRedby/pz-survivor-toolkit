@@ -1,6 +1,6 @@
 -- Disposable real IsoHutch and native supplies; no cleaning effects are mocked.
 local Loadout=require 'QueueRestorationLoadout'
-local Inventory=require 'QueueMedicalMusicRestoration'
+local Inventory=require 'QueueRestorationInventory'
 local Setup=require 'QueueAnimalFixSetup'
 local F={}
 local cases={['animal-hutch']=true,['animal-hutch-stop']=true,['animal-hutch-water-short']=true,['animal-hutch-cleaner-short']=true}

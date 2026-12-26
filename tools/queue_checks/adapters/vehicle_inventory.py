@@ -14,16 +14,16 @@ PHASES=['initial','late-add','late-remove','nested-add','nested-remove','native-
 
 
 def definitions():
-    return {SUITE: {'status':'ready','clients':2,'default_mods':['ZombieBuddy','PZToolkitJavaPatches','PZSurvivorToolkit','NewMusic'],
+    return {SUITE: {'status':'ready','clients':2,'default_mods':['ZombieBuddy','PZToolkitJavaPatches','PZSurvivorToolkit'],
         'cases':[{'id':'sync','producer':'fixture','capability':'effect','kinds':['mp'],'languages':['EN','RU'],'modes':['toolkit']}]}}
 
 
 def validate(s):
     if (s.get('cases')!=['sync'] or s.get('kind')!='mp' or s.get('mode')!='toolkit' or s.get('clients')!=2
         or s.get('languages')!=['EN','RU'] or s.get('options',{}).get('mp_host') is not True
-        or not {'ZombieBuddy','PZToolkitJavaPatches','PZSurvivorToolkit','NewMusic'}<=set(s.get('mods',[]))
+        or not {'ZombieBuddy','PZToolkitJavaPatches','PZSurvivorToolkit'}<=set(s.get('mods',[]))
         or any(s.get('options',{}).get(k) for k in ('world_template','seed_run','startup_connection'))):
-        raise ValueError('Vehicle inventory requires two EN/RU fresh menu-Host clients, Toolkit Java Patches and NewMusic')
+        raise ValueError('Vehicle inventory requires two EN/RU fresh menu-Host clients, Toolkit and Java Patches')
 
 
 def sources(project,s):
@@ -92,7 +92,6 @@ def analyze(logs):
         rows=[r for r in wire if r['phase']==phase and r['vehicle']==states.get(phase) and r['kind']==kind]
         if {r['guid'] for r in rows if r['channel']==0}!=expected or any(r['channel']!=0 for r in rows):issues.append('Missing ordered native vehicle delta sends: '+phase)
     if MARKER+'NATIVE_EXIT client2' not in logs['client2'] or MARKER+'NATIVE_RECONNECT client2' not in logs['client2']:issues.append('Missing native menu reconnect')
-    if len(re.findall(re.escape(MARKER)+r'MUSIC vehicle=',server))!=2:issues.append('Missing both early NewMusic replacement cases')
     return issues,{'phases':PHASES,'wire':wire,'peers':peers,'rejoined':rejoined,'states':states}
 
 

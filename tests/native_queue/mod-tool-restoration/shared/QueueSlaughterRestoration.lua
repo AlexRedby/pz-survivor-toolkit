@@ -3,7 +3,7 @@
 require 'Definitions/animal/AnimalPartsDefinitions'
 require 'Definitions/animal/ButcheringUtil'
 local Loadout=require 'QueueRestorationLoadout'
-local Inventory=require 'QueueMedicalMusicRestoration'
+local Inventory=require 'QueueRestorationInventory'
 local F={}
 local J=require 'QueueHealthEvents'
 local resolveAttempt

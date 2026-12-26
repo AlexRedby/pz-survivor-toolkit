@@ -1,5 +1,5 @@
 -- Exact native attachment identity and borrowed gear, shared by client and authority.
-local Base=require 'QueueMedicalMusicRestoration'
+local Base=require 'QueueRestorationInventory'
 local P=require 'QueueEnergyPlacement'
 local Pending=require 'QueuePendingEditFixture'
 local F={}

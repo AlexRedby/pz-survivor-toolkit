@@ -1,6 +1,6 @@
 -- Observe real attachment commands, their paid prefixes and native forceStop.
 local F=require 'QueueWeaponUpgradeRestoration'
-local Base=require 'QueueMedicalMusicRestoration'
+local Base=require 'QueueRestorationInventory'
 local C={}
 local current
 local function queue(s)return ISTimedActionQueue.getTimedActionQueue(s.player)end

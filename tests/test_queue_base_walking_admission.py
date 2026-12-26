@@ -50,13 +50,20 @@ class WalkingAdmissionTests(unittest.TestCase):
             self.assertEqual(selection, before)
             self.assertIs(admission.budget(selection)['exclusive'], True)
 
+    def test_retired_newmusic_diagnostics_are_rejected(self):
+        for key in ('disable_newmusic_inventory_probe', 'verify_toolkit_newmusic_control'):
+            with self.subTest(key=key):
+                options = dict(self.selection['options'], base_walking={key: True})
+                with self.assertRaisesRegex(ValueError, key):
+                    profile.validate_selection(dict(self.selection, options=options))
+
     def test_prepare_cli_requires_flag_and_preserves_explicit_exclusivity(self):
         config = self.root / 'options.json'
         config.write_text(json.dumps(self.selection['options']))
         command = ['prepare', str(self.root / 'run'), '--suite', 'base-walking-profile',
                    '--game', '/game', '--jdk', '/jdk', '--config', str(config),
                    '--mods', ','.join(self.selection['mods'])]
-        def prepare(project, output, game, jdk, selection, workshop, *, resource_wait=300):
+        def prepare(project, output, game, jdk, selection, workshop, *, resource_wait=300, retry=None):
             profile.validate(selection)
         with patch.object(cli.native, 'prepare', side_effect=prepare) as prepared, \
                 patch.object(cli.runner, 'run') as launched, \

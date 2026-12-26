@@ -1,7 +1,7 @@
 require 'PZSurvivorToolkit/ActionQueuePanel'
 require 'ISUI/ISInventoryPaneContextMenu'
 local F=require 'QueueModToolRestoration'
-local Medical=require 'QueueMedicalMusicRestorationClient'
+local Medical=require 'QueueMedicalRestorationClient'
 local Compost=require 'QueueCompostAcceptanceClient'
 local Field=require 'QueueFieldRestorationClient'
 local Fishing=require 'QueueFishingRestorationClient'
@@ -88,11 +88,6 @@ local function transferWitness(action,boundary,succeeded)
  elseif boundary=='finish-perform'then
   row.performed=succeeded==true and action.action~=nil and row.nativeRef==tostring(action.action)
   row.finishSourceCount=directCount(action.srcContainer,row.itemId);row.finishDestinationCount=directCount(action.destContainer,row.itemId)
-  if ids and ids.case=='music-manual-transfer'and row.itemId==ids.deviceId and row.performed
-   and row.startedSourceCount==1 and row.startedDestinationCount==0 and row.finishSourceCount==0 and row.finishDestinationCount==1 then
-   bodyAction=action;evidence.bodyProgress=true;evidence.bodyDuration=action.maxTime;evidence.bodyItemId=row.itemId
-   evidence.bodyProgressSource='exact-native-transfer-perform'
-  end
  end
 end
 assert(T.ActionQueueLifecycle.registerObserver('fixture-mod-tool-transfers',{

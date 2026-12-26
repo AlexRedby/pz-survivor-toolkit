@@ -3,6 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from queue_checks.adapters import vehicle_pose
 from queue_checks.vehicle_pose_samples import analyze, FULL
 
 
@@ -21,6 +22,15 @@ def capture(static=False):
 
 
 class VehiclePoseSamples(unittest.TestCase):
+    def test_retired_newmusic_diagnostic_is_rejected(self):
+        mods = vehicle_pose.definitions()['vehicle-pose']['default_mods']
+        selection = dict(cases=['transitions'], kind='mp', mode='toolkit', clients=1,
+                         languages=['EN'], mods=mods, options={'mp_host': True})
+        vehicle_pose.validate_selection(selection)
+        selection['options']['vehicle_pose_new_music_probe'] = True
+        with self.assertRaisesRegex(ValueError, 'vehicle_pose_new_music_probe'):
+            vehicle_pose.validate_selection(selection)
+
     def test_requires_real_pose_change_and_rendered_transfer(self):
         self.assertEqual(analyze(capture())[0], [])
         self.assertTrue(analyze(capture(static=True))[0])

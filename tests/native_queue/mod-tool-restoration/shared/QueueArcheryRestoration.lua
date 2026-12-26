@@ -1,4 +1,4 @@
-local Common = require 'QueueMedicalMusicRestoration'
+local Common = require 'QueueRestorationInventory'
 local Placement = require 'QueueEnergyPlacement'
 local State = require 'WPANC_LoadedArrowState'
 local Material = require 'WPANC_ArrowMaterial'

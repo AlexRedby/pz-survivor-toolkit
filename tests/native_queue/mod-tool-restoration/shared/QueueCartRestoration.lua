@@ -1,6 +1,6 @@
 require 'SaucedCarts/Core'
 require 'SaucedCarts/Upgrades'
-local Common = require 'QueueMedicalMusicRestoration'
+local Common = require 'QueueRestorationInventory'
 local Placement = require 'QueueEnergyPlacement'
 local F = {}
 

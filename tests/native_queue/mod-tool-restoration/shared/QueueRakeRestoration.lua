@@ -1,6 +1,6 @@
 -- Disposable setup only; the stock rake action owns pickup and all outputs.
 local Loadout=require 'QueueRestorationLoadout'
-local Inventory=require 'QueueMedicalMusicRestoration'
+local Inventory=require 'QueueRestorationInventory'
 local F={}
 local watched={['Base.Dung_Cow']=true,['Base.Dung_Chicken']=true,['Base.Stone2']=true}
 local function id(item)return item and item:getID()or false end

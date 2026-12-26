@@ -2,7 +2,7 @@ from pathlib import Path
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from queue_checks.adapters.vehicle_inventory import analyze,PHASES,MARKER
+from queue_checks.adapters.vehicle_inventory import analyze,definitions,PHASES,MARKER,validate
 
 
 def evidence():
@@ -17,13 +17,18 @@ def evidence():
         kind='full' if phase in ('initial','replacement') else 'add' if phase in ('late-add','nested-add','post-rejoin-add') else 'remove' if phase in ('late-remove','nested-remove','post-rejoin-remove') else None
         if kind:
             for guid in recipients:logs['server'].append(MARKER+f'WIRE phase={phase} kind={kind} vehicle={vehicle} channel=0 guid={guid}')
-    logs['server'] += [MARKER+'MUSIC vehicle=1',MARKER+'MUSIC vehicle=2']
     logs['client2'] += [MARKER+'NATIVE_EXIT client2',MARKER+'NATIVE_RECONNECT client2']
     for role in logs:logs[role].append(MARKER+'COMPLETE '+role)
     return {role:'\n'.join(rows) for role,rows in logs.items()}
 
 
 class VehicleInventoryEvidence(unittest.TestCase):
+    def test_selected_defaults_admit_host_without_newmusic(self):
+        mods = definitions()['vehicle-inventory']['default_mods']
+        self.assertNotIn('NewMusic', mods)
+        validate(dict(cases=['sync'], kind='mp', mode='toolkit', clients=2,
+                      languages=['EN', 'RU'], mods=mods, options={'mp_host': True}))
+
     def test_complete_two_recipient_traffic_and_replica_checks(self):self.assertEqual(analyze(evidence())[0],[])
     def test_late_delta_on_old_channel_is_rejected(self):
         logs=evidence();logs['server']=logs['server'].replace('kind=add vehicle=1 channel=0','kind=add vehicle=1 channel=1');self.assertTrue(analyze(logs)[0])

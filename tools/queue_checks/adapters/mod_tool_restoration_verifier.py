@@ -7,13 +7,8 @@ from .mod_tool_restoration import CARRIED_MILK_LEFT
 PREFIX = '[MOD_TOOL_RESTORATION] '
 MILK_FLOAT_TOLERANCE = 1e-7
 PRODUCERS = {'medical-disinfect': 'MiniHealthTreatment.doBodyPartContextMenu/HDisinfect',
-             'medical-stitch': 'MiniHealthTreatment.doBodyPartContextMenu/HStitch',
-             'music-disassemble': 'NMContextMenusEnv.queueDeviceDisassembleAction',
-             'music-explicit-equip': 'ISInventoryPaneContextMenu.OnPrimaryWeapon',
-             'music-manual-transfer': 'ISInventoryTransferUtil.newInventoryTransferAction'}
-BODY = {'medical-disinfect': 'ISDisinfect', 'medical-stitch': 'ISStitch',
-        'music-disassemble': 'NMDisassembleDeviceAction',
-        'music-explicit-equip': 'ISEquipWeaponAction', 'music-manual-transfer': 'ISInventoryTransferAction'}
+             'medical-stitch': 'MiniHealthTreatment.doBodyPartContextMenu/HStitch'}
+BODY = {'medical-disinfect': 'ISDisinfect', 'medical-stitch': 'ISStitch'}
 
 def field(case):
     return case.startswith('towel-') or case == 'ground-fill'
@@ -357,19 +352,17 @@ def seed_errors(ids):
         case = ids['case']; before = ids['baseline']; rows = row_map(before)
         names = ['bagId', 'otherBagId', 'inputId', 'decoyId', 'tailId']
         if case == 'medical-stitch': names.append('threadId')
-        if case.startswith('music-'): names.append('deviceId')
         values = [ids[name] for name in names]
         if (case not in PRODUCERS or len(set(values)) != len(values)
                 or any(type(v) is not int or v <= 0 for v in values)
                 or before['case'] != case or before['bagId'] != ids['bagId']
                 or before['otherBagId'] != ids['otherBagId'] or before['worn'] is not True or before['otherWorn'] is not True
                 or before['primary'] is not False or before['secondary'] is not False):
-            return ['Medical/music exact seed identity or bag ownership differs']
-        kinds = {'medical-disinfect': 'Base.Disinfectant', 'medical-stitch': 'Base.Needle', 'music-disassemble': 'Base.Screwdriver',
-                 'music-explicit-equip': 'Base.Screwdriver', 'music-manual-transfer': 'Base.Screwdriver'}
+            return ['Medical exact seed identity or bag ownership differs']
+        kinds = {'medical-disinfect': 'Base.Disinfectant', 'medical-stitch': 'Base.Needle'}
         input = rows[ids['inputId']]
         if input['type'] != kinds[case] or input['container'] != 'bag' or input['favorite'] is not True:
-            return ['Exact medical/music input seed differs']
+            return ['Exact medical input seed differs']
         tail = rows[ids['tailId']]
         if tail['type'] != 'Base.WaterBottle' or tail['container'] != 'root' or not close(tail['amount'], 1):
             return ['Independent native tail seed differs']
@@ -384,11 +377,8 @@ def seed_errors(ids):
             return ['Same-type separate-bag decoy seed differs']
         if case == 'medical-disinfect' and (not close(input['amount'], .3) or before['alcohol'] is not False):
             return ['Disinfectant native dose seed differs']
-        if case.startswith('music-') and (rows[ids['deviceId']]['type'] != 'NewMusic.WalkmanBlue'
-                                           or rows[ids['deviceId']]['container'] != ('root' if case == 'music-disassemble' else 'bag')):
-            return ['Exact New Music device seed differs']
         return []
-    except (KeyError, TypeError, ValueError): return ['Invalid medical/music seed schema']
+    except (KeyError, TypeError, ValueError): return ['Invalid medical seed schema']
 
 def result_errors(ids, result, *, authority, native_receipt=None):
     if ids.get('case') == 'compost':
@@ -429,16 +419,17 @@ def result_errors(ids, result, *, authority, native_receipt=None):
         return check(ids, result, authority=authority)
     try:
         case = ids['case']; before = row_map(ids['baseline']); after = row_map(result)
+        if case not in BODY:
+            return ['Unknown restoration case']
         errors = []
         if (result.get('authority') is not authority or result['case'] != case
                 or result['bagId'] != ids['bagId'] or result['otherBagId'] != ids['otherBagId']
                 or result['worn'] is not True or result['otherWorn'] is not True
-                or result['primary'] != (ids['deviceId'] if case == 'music-explicit-equip' else False) or result['secondary'] is not False):
+                or result['primary'] is not False or result['secondary'] is not False):
             errors.append('Final authority, exact bags or restored hands differ')
         changed = {ids['tailId']}
         if case == 'medical-disinfect': changed.add(ids['inputId'])
         if case == 'medical-stitch': changed.add(ids['threadId'])
-        if case.startswith('music-'): changed.add(ids['deviceId'])
         for ident in before.keys() - changed:
             if before[ident] != after.get(ident): errors.append('Unrelated exact item, reusable tool or decoy changed')
         tail = dict(before[ids['tailId']], amount=0)
@@ -453,25 +444,9 @@ def result_errors(ids, result, *, authority, native_receipt=None):
                     or not (0 < item['delta'] < seed['delta']) or result['stitched'] is not True
                     or {k:v for k,v in item.items() if k not in ('uses','delta')} != {k:v for k,v in seed.items() if k not in ('uses','delta')}):
                 errors.append('Native stitch, exact paid thread or separate-bag return differs')
-        elif case in ('music-explicit-equip', 'music-manual-transfer'):
-            expected = dict(before[ids['deviceId']], container='other' if case == 'music-manual-transfer' else 'root')
-            if after.get(ids['deviceId']) != expected:
-                errors.append('Explicit New Music equipment or manual destination was overwritten')
-        elif case == 'music-disassemble':
-            if ids['deviceId'] in after: errors.append('Exact New Music device survived disassembly')
-            outputs = [row for ident,row in after.items() if ident not in before]
-            limits = {'Base.Aluminum': 4, 'Base.Amplifier': 1, 'Base.ElectricWire': 4,
-                      'Base.ElectronicsScrap': 5, 'Base.LightBulb': 1, 'Base.LightBulbBlue': 1}
-            counts = {}
-            for item in outputs:
-                counts[item['type']] = counts.get(item['type'], 0) + 1
-                if item['container'] != 'root' or item['type'] not in limits:
-                    errors.append('New Music output has foreign type or ownership')
-            if not 1 <= counts.get('Base.ElectronicsScrap', 0) <= 5 or any(n > limits.get(k,0) for k,n in counts.items()):
-                errors.append('Native New Music output bounds differ')
-        if case != 'music-disassemble' and after.keys() != before.keys(): errors.append('Medical exact item conservation differs')
+        if after.keys() != before.keys(): errors.append('Medical exact item conservation differs')
         return errors
-    except (KeyError, TypeError, ValueError): return ['Invalid medical/music physical receipt']
+    except (KeyError, TypeError, ValueError): return ['Invalid medical physical receipt']
 
 NATIVE_TRANSFER_FIELDS = {'nativeRef', 'performed', 'startedSourceCount', 'startedDestinationCount', 'finishSourceCount', 'finishDestinationCount'}
 
@@ -546,21 +521,17 @@ def evidence_errors(row, ids, selection):
         return check(row, ids, selection)
     try:
         case = ids['case']; errors = []
-        duration = row['bodyDuration']; expected = ids.get('threadId', ids.get('deviceId', ids['inputId']))
+        duration = row['bodyDuration']; expected = ids['threadId'] if case == 'medical-stitch' else ids['inputId']
         if (row['case'] != case or row['producer'] != PRODUCERS[case] or row['bodyType'] != BODY[case]
                 or row['bodyItemId'] != expected or row['before'] != ids['baseline']
                 or row['bodyProgress'] is not True or row['tailProgress'] is not True
                 or row['editor'] is not selection.get('options', {}).get('queue_editor_enabled', True)
                 or type(row['editorTicks']) is not int or row['editorTicks'] <= 0
                 or type(duration) not in (int,float) or not math.isfinite(duration)
-                or (duration < 0 if case == 'music-manual-transfer' else duration <= 1)
+                or duration <= 1
                 or not row['actions']): errors.append('Native producer, exact started body, tail or editor control differs')
         loans = [ids['inputId']] + ([ids['threadId']] if case == 'medical-stitch' else [])
-        if case in ('music-explicit-equip', 'music-manual-transfer'):
-            from .release_acceptance_verifier import music_evidence_errors
-            errors.extend(music_evidence_errors(row, ids))
-        else:
-            errors.extend(loan_transfer_errors(row, ids, loans))
+        errors.extend(loan_transfer_errors(row, ids, loans))
         if row['diagnostics']['blocked']: errors.append('Native return retained blocked debt')
         if case == 'medical-disinfect' and selection['kind'] == 'mp':
             delay = row['inventoryDelay']; samples = delay['samples']; held = delay['held']; released = delay['released']
@@ -580,7 +551,7 @@ def evidence_errors(row, ids, selection):
                 if sample['tailStarted'] is not False or sample['container'] != 'root' or not close(sample['amount'], .3):
                     errors.append('Medical return, debit or tail advanced before held native stat release')
         return errors
-    except (KeyError, TypeError, ValueError): return ['Invalid medical/music producer evidence']
+    except (KeyError, TypeError, ValueError): return ['Invalid medical producer evidence']
 
 def verify(root, selection, catalog):
     if selection['cases'] == ['animal-care-peers']:

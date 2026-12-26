@@ -78,10 +78,9 @@ def validate_selection(selection):
         raise ValueError('options.base_walking must be an object')
     if options.get('base_walking', {}).get('ground_highlight_bridge') not in (None, 'lua', 'native'):
         raise ValueError('ground_highlight_bridge must be lua or native when supplied')
-    if type(options.get('base_walking', {}).get('disable_newmusic_inventory_probe', False)) is not bool:
-        raise ValueError('NewMusic probe control must be boolean')
-    if type(options.get('base_walking', {}).get('verify_toolkit_newmusic_control', False)) is not bool:
-        raise ValueError('Toolkit NewMusic verification must be boolean')
+    for key in ('disable_newmusic_inventory_probe', 'verify_toolkit_newmusic_control'):
+        if key in options.get('base_walking', {}):
+            raise ValueError(f'NewMusic diagnostics were retired. Remove options.base_walking.{key}')
     if type(options.get('base_walking', {}).get('inventory_discovery_profile', False)) is not bool:
         raise ValueError('Inventory discovery profile must be boolean')
     if type(options.get('base_walking', {}).get('inventory_refresh_checks', False)) is not bool:
@@ -94,9 +93,6 @@ def validate_selection(selection):
     if (options.get('base_walking', {}).get('inventory_button_checks')
             and not options.get('base_walking', {}).get('inventory_discovery_profile')):
         raise ValueError('Inventory button checks require discovery profiling')
-    if (options.get('base_walking', {}).get('verify_toolkit_newmusic_control')
-            and options.get('base_walking', {}).get('disable_newmusic_inventory_probe')):
-        raise ValueError('Toolkit verification must not remove callbacks through the fixture')
     _sandbox_path(selection)
 
 
@@ -109,7 +105,6 @@ def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     fixture = root / 'contributions/base-walking-profile'
     return [*sorted((fixture / 'java').glob('*.java')), *sorted((fixture / 'client').rglob('*.lua')),
-            *sorted((fixture / 'server').rglob('*.lua')),
             *sorted((root / 'startup').rglob('*.lua')), _sandbox(selection)]
 
 
@@ -124,10 +119,6 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     root = project / 'tests/native_queue'
     fixture = root / 'contributions/base-walking-profile'
     java_sources = [fixture / 'java' / name for name in ('Main.java', 'StageProfiler.java')]
-    if selection['options'].get('base_walking', {}).get('disable_newmusic_inventory_probe'):
-        probe = Path(locations['NewMusic']) / '42/media/lua/client/runtime/NMClientVanillaDiscVisibleProbe.lua'
-        if hashlib.sha256(probe.read_bytes()).hexdigest() != '9fe6ba4ff341a16d1f4ef3810835cba4e984a6c6e414574cbba7326406f6006c':
-            raise ValueError('NewMusic probe control requires the reviewed exact source')
     clients = sorted((fixture / 'client').glob('*.lua'))
     if not clients or any(not path.is_file() for path in java_sources):
         raise ValueError('Base walking Java observer/client scenario is missing')
@@ -154,8 +145,6 @@ def stage(project, output, game, jdk, selection, locations, runtime):
                 shutil.copy2(root / 'startup' / side / name, lua / side / name)
             for path in clients:
                 shutil.copy2(path, lua / 'client' / path.name)
-            for path in sorted((fixture / 'server').glob('*.lua')):
-                shutil.copy2(path, lua / 'server' / path.name)
             mod = cache / 'mods' / MOD_ID
             (mod / 'common').mkdir(parents=True)
             version = mod / '42'
@@ -583,28 +572,6 @@ def verify(root, selection, catalog):
                 raise ValueError('Ground-highlight mode or workload was not preserved across phases')
             evidence['ground_highlight_bridge'] = proofs[0]
             evidence['ground_highlight_bridge_phases'] = phase_proofs
-        if selection['options'].get('base_walking', {}).get('disable_newmusic_inventory_probe'):
-            ready = _raw(text, 'READY')
-            if len(ready) != 1 or ready[0].get('newMusicInventoryProbeRemoved') is not True:
-                raise ValueError('NewMusic control removal witness missing')
-            with (root / 'client1/base-walking-lua-callbacks.csv').open() as source:
-                callbacks = list(csv.DictReader(source))
-            if any('NMClientVanillaDiscVisibleProbe.lua' in row['source'] and
-                   row['function'] == 'onRefreshInventoryWindowContainers' for row in callbacks):
-                raise ValueError('Removed NewMusic inventory probe was still invoked')
-            if not any('NMClientVanillaDiscVisibleProbe.lua' in row['source'] and
-                       row['function'] == 'onTick' for row in callbacks):
-                raise ValueError('NewMusic periodic observer unexpectedly disappeared')
-        if selection['options'].get('base_walking', {}).get('verify_toolkit_newmusic_control'):
-            proofs = _raw(text, 'TOOLKIT_NEWMUSIC')
-            if (len(proofs) != 1 or proofs[0].get('clientDisabled') is not True
-                    or proofs[0].get('serverDisabled') is not True
-                    or proofs[0].get('savedSettingEnabled') is not True):
-                raise ValueError('Missing client/server Toolkit NewMusic proof with saved setting enabled')
-            with (root / 'client1/base-walking-lua-callbacks.csv').open() as source:
-                if any('NMClientVanillaDiscVisibleProbe.lua' in row['source'] for row in csv.DictReader(source)):
-                    raise ValueError('Toolkit left a NewMusic conversion scan callback active')
-            evidence['toolkit_newmusic'] = proofs[0]
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         issues.append(str(error))
     evidence['limits'] = ['One rendered macOS menu-Host client in an isolated copy of the imported world; no remote-peer or Windows qualification.',

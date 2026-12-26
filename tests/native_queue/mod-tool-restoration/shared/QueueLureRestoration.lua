@@ -1,6 +1,6 @@
 -- A real, freely moving cow; all approach and food payment remain native.
 local Loadout=require 'QueueRestorationLoadout'
-local Inventory=require 'QueueMedicalMusicRestoration'
+local Inventory=require 'QueueRestorationInventory'
 local F={};local seeded={}
 local function id(item)return item and item:getID()or false end
 function F.target(ids)

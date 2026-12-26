@@ -1,5 +1,5 @@
 -- Real native firearm effects and exact borrowed gear, shared by client and authority.
-local Base=require 'QueueMedicalMusicRestoration'
+local Base=require 'QueueRestorationInventory'
 local P=require 'QueueEnergyPlacement'
 local F={}
 function F.grouped(case)return case=='firearm-rack-eject-rack'end

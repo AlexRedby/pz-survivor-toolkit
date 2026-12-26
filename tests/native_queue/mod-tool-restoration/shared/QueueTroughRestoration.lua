@@ -1,7 +1,7 @@
 -- Disposable trough and root vessel. Native pouring alone changes their fluid.
 require 'FeedingTrough/Definitions/FeedingTroughDefinitions'
 local Loadout=require 'QueueRestorationLoadout'
-local Inventory=require 'QueueMedicalMusicRestoration'
+local Inventory=require 'QueueRestorationInventory'
 local F={}
 local function id(item)return item and item:getID()or false end
 function F.target(ids)

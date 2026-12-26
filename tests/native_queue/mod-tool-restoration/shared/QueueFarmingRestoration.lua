@@ -1,5 +1,5 @@
 -- Test-only native farming seed and authority/client physical observations.
-local Base=require 'QueueMedicalMusicRestoration'
+local Base=require 'QueueRestorationInventory'
 local F={}
 local config=require 'QueueTestSelection'
 local function water(case)return string.sub(case,1,13)=='farming-water'end

@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from queue_checks.adapters import mod_tool_restoration as adapter
 from queue_checks.adapters import mod_tool_restoration_verifier as verifier
 from tests.test_queue_consumable_restoration import compost_receipt
-from tests.test_queue_mod_tool_restoration import medical
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -25,25 +24,6 @@ def move(item, source, destination):
     return dict(itemId=item, source=source, destination=destination, nativeRef='native-' + str(item),
                 performed=True, startedSourceCount=1, startedDestinationCount=0,
                 finishSourceCount=0, finishDestinationCount=1, progress=False)
-
-
-def music_receipt(case):
-    ids, _ = medical('medical-disinfect')
-    ids.update(case=case, deviceId=5)
-    before = ids['baseline']; before['case'] = case
-    before['items'][0] = dict(id=1, type='Base.Screwdriver', container='bag', favorite=True, condition=10)
-    before['items'][1] = dict(id=2, type='Base.Screwdriver', container='other', favorite=True, condition=10)
-    before['items'].append(dict(id=5, type='NewMusic.WalkmanBlue', container='bag', favorite=True, condition=10))
-    after = copy.deepcopy(before); after['items'][2]['amount'] = 0
-    after['items'][3]['container'] = 'root' if case == 'music-explicit-equip' else 'other'
-    after['primary'] = 5 if case == 'music-explicit-equip' else False
-    final = dict(after, authority=True)
-    row = dict(case=case, producer=verifier.PRODUCERS[case], bodyType=verifier.BODY[case], bodyItemId=5,
-               explicitDeviceId=5, before=before, after=after, authority=final, editor=True, editorTicks=2,
-               bodyProgress=True, tailProgress=True, bodyDuration=50 if case == 'music-explicit-equip' else 0,
-               bodyProgressSource='exact-native-transfer-perform', actions=[dict(type=verifier.BODY[case])],
-               diagnostics=dict(blocked=[], transfers=[move(5, 'bag', after['items'][3]['container'])]))
-    return ids, final, row
 
 
 def compost_bank_receipt():
@@ -93,27 +73,11 @@ class ReleaseAcceptanceChecks(unittest.TestCase):
             self.assertIn('P4TidyUpMeister|ForceReequip|true', adapter.mode_mod_options(selected))
 
     def test_delay_requires_menu_host_compost_and_boolean_options(self):
-        for mutate in (lambda s: s.update(kind='sp'), lambda s: s.update(cases=['music-disassemble']),
+        for mutate in (lambda s: s.update(kind='sp'), lambda s: s.update(cases=['towel-stop']),
                        lambda s: s['options'].update(compost_confirmation_delay=1),
                        lambda s: s['options'].update(legacy_force_reequip=1)):
             plan = selection('compost', delayed=True); mutate(plan)
             with self.assertRaises(ValueError): adapter.validate(plan)
-
-    def test_explicit_music_requires_exact_native_move_and_preserved_choice(self):
-        for case in ('music-explicit-equip', 'music-manual-transfer'):
-            ids, final, row = music_receipt(case); plan = selection(case)
-            self.assertEqual([], run_receipt(ids, final, row, plan)['issues'])
-            for mutate in (lambda r: r.update(explicitDeviceId=2),
-                           lambda r: r['diagnostics']['transfers'][0].update(itemId=1),
-                           lambda r: r['diagnostics']['transfers'][0].update(performed=False),
-                           lambda r: r['diagnostics']['transfers'].append(move(5, 'root', 'bag')),
-                           lambda r: r['after']['items'][3].update(container='bag'),
-                           lambda r: r['after'].update(primary=False if case.endswith('equip') else 5)):
-                value = copy.deepcopy(row); mutate(value)
-                self.assertTrue(run_receipt(ids, final, value, plan)['issues'], case)
-            if case == 'music-manual-transfer':
-                row.pop('bodyProgressSource')
-                self.assertTrue(run_receipt(ids, final, row, plan)['issues'])
 
     def test_compost_requires_paid_new_output_and_real_delayed_confirmation(self):
         ids, final, row = compost_bank_receipt(); plan = selection('compost', delayed=True)
@@ -139,7 +103,9 @@ class ReleaseAcceptanceChecks(unittest.TestCase):
             self.assertTrue(check(value))
 
     def test_legacy_profile_requires_one_actual_migration_witness(self):
-        ids, final, row = music_receipt('music-explicit-equip'); plan = selection(ids['case'])
+        ids, final, row = compost_bank_receipt()
+        row.pop('compostDelay')
+        plan = selection(ids['case'])
         plan['options']['legacy_force_reequip'] = True
         witness = dict(contextMenu=False, forceOptionRegistered=False)
         self.assertEqual([], run_receipt(ids, final, row, plan, legacy=[witness])['issues'])

@@ -133,7 +133,7 @@ def main() -> int:
         return 1
     print(f"Ready: {output}")
     print("Copy PZSurvivorToolkit and PZToolkitJavaPatches from mods/ into Zomboid/mods on every side.")
-    print("All third-party mods, including CleanUI and NewMusic, come from Workshop and are not bundled.")
+    print("All third-party mods come from Workshop and are not bundled.")
     print("For a new server profile, copy Server/SurvivorQoL-selected.ini into Zomboid/Server.")
     print("For an existing profile, copy only Mods= and WorkshopItems= into its INI; keep its other settings.")
     print("Clients use this same prepared copy and do not need Python, a JDK or a Kotlin compiler.")

@@ -1,10 +1,11 @@
-local Medical=require 'QueueMedicalMusicRestoration'
+local Medical=require 'QueueMedicalRestoration'
+local Inventory=require 'QueueRestorationInventory'
 local Field=require 'QueueFieldRestoration'
 local Fishing=require 'QueueFishingRestoration'
 local Farming=require 'QueueFarmingRestoration'
 local Upgrades=require 'QueueWeaponUpgradeRestoration'
 local Firearms=require 'QueueFirearmRestoration'
-local F={find=Medical.find,same=Medical.same}
+local F={find=Inventory.find,same=Inventory.same}
 function F.module(case)
     if case:match('^animal%-feed%-carried') then return require 'QueueCarriedFeed' end
     if case=='compost'then return require 'QueueConsumableRestoration' end
@@ -18,7 +19,10 @@ function F.module(case)
     if case:match('^animal%-slaughter') then return require 'QueueSlaughterRestoration' end
     if case:match('^animal%-hutch') then return require 'QueueHutchRestoration' end
     if case:match('^animal%-rake') then return require 'QueueRakeRestoration' end
-    if string.sub(case,1,7)=='animal-'then return require 'QueueAnimalRestoration' end;if string.sub(case,1,9)=="worksite-" then return require "QueueWorksiteRestoration" end;if string.sub(case,1,8)=='firearm-'then return Firearms end;if string.sub(case,1,8)=='upgrade-'then return Upgrades end;if string.sub(case,1,8)=='farming-'then return Farming end;if string.sub(case,1,8)=='fishing-'then return Fishing end;if string.sub(case,1,6)=='towel-'or case=='ground-fill'then return Field end;return Medical end
+    if string.sub(case,1,7)=='animal-'then return require 'QueueAnimalRestoration' end;if string.sub(case,1,9)=="worksite-" then return require "QueueWorksiteRestoration" end;if string.sub(case,1,8)=='firearm-'then return Firearms end;if string.sub(case,1,8)=='upgrade-'then return Upgrades end;if string.sub(case,1,8)=='farming-'then return Farming end;if string.sub(case,1,8)=='fishing-'then return Fishing end;if string.sub(case,1,6)=='towel-'or case=='ground-fill'then return Field end
+    if case=='medical-disinfect' or case=='medical-stitch'then return Medical end
+    error('unknown mod tool restoration case '..case)
+end
 -- Wait for both the empty hands and the old gear removals before another
 -- Host seed. Sending the clear and the new equip together can erase the
 -- next grip after the client has already seen the correct baseline.

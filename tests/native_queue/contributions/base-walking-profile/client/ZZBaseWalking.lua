@@ -11,12 +11,8 @@ local lastX, lastY, lastZ, lastTick
 local profilerActive = false
 local discoveryProfile = selection.options.base_walking.inventory_discovery_profile == true
     and require 'InventoryDiscoveryProfile' or nil
-local newMusicRequested, newMusicProof = nil, nil
 local highlightBridge = selection.options.base_walking.ground_highlight_bridge
 local highlightDistance, highlightMatches, highlightDistanceCalls, highlightMatchesCalls
-Events.OnServerCommand.Add(function(module, command, args)
-    if module == 'BaseWalkingProfile' and command == 'newmusic-proof' then newMusicProof = args end
-end)
 local warmupWalking, warmupSettledAt = false, nil
 local function now() return getTimestampMs() end
 local function json(v)
@@ -144,24 +140,6 @@ require('QueuePreflight').onTick(Events,function()
             assert(math.abs(player:getX()-expected[1])<1 and math.abs(player:getY()-expected[2])<1
                 and player:getZ()==expected[3],'Imported character identity or position mismatch')
             assert(idle(),'Imported character unexpectedly has queued actions')
-            if selection.options.base_walking.verify_toolkit_newmusic_control then
-                local compat=assert(PZSurvivorToolkit.NewMusicCompatibility,'Toolkit NewMusic compatibility missing')
-                assert(compat.sharedInstalled and compat.clientInstalled,'Toolkit NewMusic install incomplete')
-                assert(NMRuntimeConfig.getConvertVanillaCDsAndCDPlayersEnabled==compat.disabled
-                    and NMRuntimeConfig.getConvertVanillaCDsAndCDPlayersEnabled()==false,'Client conversion enabled')
-                local probe=assert(NMClientVanillaDiscVisibleProbe)
-                assert(probe.onTick==compat.noop and probe.onRefreshInventoryWindowContainers==compat.noop
-                    and probe.scanVisibleLoot==compat.noop,'Client scan entrypoint remains enabled')
-                if not newMusicRequested then
-                    newMusicRequested=time
-                    sendClientCommand('BaseWalkingProfile','newmusic-proof',{})
-                end
-                assert(time-newMusicRequested<20000,'Server NewMusic proof timeout')
-                if not newMusicProof then return end
-                assert(newMusicProof.serverDisabled==true,newMusicProof.error or 'Server conversion enabled')
-                assert(newMusicProof.savedSettingEnabled==true,'Saved conversion=true was not exercised')
-                log('TOOLKIT_NEWMUSIC',{clientDisabled=true,serverDisabled=true,savedSettingEnabled=true})
-            end
             if highlightBridge then
                 assert(PZSurvivorToolkit.Settings.isEnabled(),'Ground highlight comparison requires normal highlight enabled')
                 highlightDistance=assert(toolkitGroundHighlightDistance,'Native distance helper missing')
@@ -186,20 +164,12 @@ require('QueuePreflight').onTick(Events,function()
             assert(own and loot,'Inventory pages missing')
             own:setVisible(false);loot:setVisible(false)
             local containers=require 'BetterContainers/_Options'
-            local probeRemoved=selection.options.base_walking.disable_newmusic_inventory_probe==true
-            if probeRemoved then
-                local callback=assert(NMClientVanillaDiscVisibleProbe and NMClientVanillaDiscVisibleProbe.onRefreshInventoryWindowContainers)
-                local proof=require 'PZSurvivorToolkit/SourceProof'
-                assert(proof.closure(callback,'NMClientVanillaDiscVisibleProbe.lua'),'Unexpected NewMusic probe callback')
-                Events.OnRefreshInventoryWindowContainers.Remove(callback)
-            end
             log('READY',{position=pos(),inventoryItems=player:getInventory():getItems():size(),
                 inventoryWeight=player:getInventory():getCapacityWeight(),ownVisible=own:getIsVisible(),
                 lootVisible=loot:getIsVisible(),origin={x=origin:getX(),y=origin:getY(),z=origin:getZ()},
                 destination={x=destination:getX(),y=destination:getY(),z=destination:getZ()},
                 nestedLoot=containers.enableNestedContainers_Loot,nestedPlayer=containers.enableNestedContainers_Player,
                 proximity=containers.enableProximity,proximityNested=containers.proximityIncludeNestedContainers,
-                newMusicInventoryProbeRemoved=probeRemoved,
                 teleport=false,inventoryChanged=false,worldChanged=false})
             since=time;state='warmup'
         elseif state=='warmup' then

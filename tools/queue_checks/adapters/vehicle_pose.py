@@ -29,11 +29,11 @@ def validate_selection(selection):
             or selection['kind'] == 'mp' and selection.get('options', {}).get('mp_host') is not True):
         raise ValueError('Vehicle poses require fresh SP/menu Host, one EN client, Toolkit and Java Patches')
     options = selection.get('options', {})
-    for key in ('vehicle_pose_capture', 'vehicle_pose_baseline', 'vehicle_pose_new_music_probe'):
+    if 'vehicle_pose_new_music_probe' in options:
+        raise ValueError('NewMusic diagnostics were retired. Remove options.vehicle_pose_new_music_probe')
+    for key in ('vehicle_pose_capture', 'vehicle_pose_baseline'):
         if key in options and not isinstance(options[key], bool):
             raise ValueError(key + ' must be boolean')
-    if options.get('vehicle_pose_new_music_probe') and (selection['kind'] != 'mp' or 'NewMusic' not in selection['mods']):
-        raise ValueError('Early New Music probe requires menu Host and the selected NewMusic mod')
     if options.get('vehicle_pose_capture'):
         ffmpeg = options.get('ffmpeg')
         if not isinstance(ffmpeg, (str, Path)) or not Path(ffmpeg).is_absolute():
@@ -76,7 +76,6 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             text = (base / 'startup' / side / name).read_text().replace('posX=10835,posY=10144', 'posX=10640,posY=10144')
             (target / side / name).write_text(text)
         shutil.copy2(base / 'vehicle-doors/shared/VehicleDoorsFixture.lua', target / 'shared/VehicleDoorsFixture.lua')
-        (target / 'shared/VehiclePoseProbeConfig.lua').write_text('return {newMusic=' + str(bool(selection.get('options', {}).get('vehicle_pose_new_music_probe', False))).lower() + '}\n')
         helper = Path(settings['cache']) / 'mods/VehiclePoseProbe'
         jar = helper / '42/media/java/VehiclePoseProbe.jar'; jar.parent.mkdir(parents=True)
         with zipfile.ZipFile(jar, 'x') as archive:
@@ -123,8 +122,6 @@ def verify(root, selection, catalog):
         issues.append('Missing clean HUD-free presentation check')
     if selection['kind'] == 'mp' and MARKER + 'CLEAN_VIEW visible=0 global=false names=false' not in text:
         issues.append('Host nameplates are still enabled')
-    if selection.get('options', {}).get('vehicle_pose_new_music_probe') and authority.count('[STARTUP_NET] MUSIC_PROBE ') != 1:
-        issues.append('Missing controlled early New Music placeholder conversion')
     motion_issues, motion = analyze(text, baseline=selection.get('options', {}).get('vehicle_pose_baseline', False))
     issues.extend(motion_issues)
     step_issues, steps = analyze_steps(text) if not selection.get('options', {}).get('vehicle_pose_baseline') else ([], {})

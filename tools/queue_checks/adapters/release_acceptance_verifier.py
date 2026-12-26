@@ -1,22 +1,5 @@
-"""Focused final acceptance: explicit music intent and exact delayed compost result."""
+"""Verify the exact delayed compost result for release acceptance."""
 from . import consumable_restoration_verifier as consumable
-
-MUSIC = ('music-explicit-equip', 'music-manual-transfer')
-
-
-def music_evidence_errors(row, ids):
-    from .mod_tool_restoration_verifier import NATIVE_TRANSFER_FIELDS, transfer_seen
-    if row.get('explicitDeviceId') != ids['deviceId']:
-        return ['Explicit music command selected a foreign device']
-    transfers = row['diagnostics']['transfers']
-    if (ids['case'] == 'music-manual-transfer' and row.get('bodyProgressSource') != 'exact-native-transfer-perform'
-            or len(transfers) != 1 or transfers[0].get('itemId') != ids['deviceId']
-            or not NATIVE_TRANSFER_FIELDS.issubset(transfers[0]) or not transfer_seen(transfers[0])
-            or any(type(transfers[0].get(key)) is not str or not transfers[0][key] for key in ('source', 'destination'))
-            or transfers[0]['source'] == transfers[0]['destination']):
-        return ['Explicit music command needs one exact paid native transfer with no automatic return']
-    return []
-
 
 def compost_evidence_errors(row, ids, selection):
     from .mod_tool_restoration_verifier import NATIVE_TRANSFER_FIELDS, transfer_seen, row_map

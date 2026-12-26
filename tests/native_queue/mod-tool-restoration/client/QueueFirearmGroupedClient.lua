@@ -1,6 +1,6 @@
 -- Three independently selected native inventory commands; observers never drive effects.
 local F=require 'QueueFirearmRestoration'
-local Base=require 'QueueMedicalMusicRestoration'
+local Base=require 'QueueRestorationInventory'
 local C={}
 local current
 local kinds={'ISRackFirearm','ISEjectMagazine','ISRackFirearm'}

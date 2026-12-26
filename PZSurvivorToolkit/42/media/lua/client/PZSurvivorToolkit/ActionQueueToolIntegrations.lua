@@ -73,28 +73,4 @@ Integrations.bindLightbarRepair=vehicleMenu({
     menuHash=77207576, actionHash=1377435348, serverFile='ELR_VehicleCommands.lua', serverHash=45601078,
 })
 
--- Both the inventory and world device menus call this shared producer.
-function Integrations.bindMusicDisassembly(body, wrap)
-    local env,class,selector=NMContextMenusEnv,_G[body],NMDeviceDisassembly
-    if not env or not class or not selector then return end
-    local mods=getActivatedMods()
-    if not mods or not mods:contains('NewMusic') then return end
-    local callback=Proof.own(env,'queueDeviceDisassembleAction')
-    local methods={'new','isValid','start','update','stop','perform'}
-    if not Proof.closure(callback,'NMContextMenusHelpers.lua') or firstLine(callback)~=279
-        or not Proof.closure(selector.resolveScrewdriver,'NMDeviceDisassembly.lua')
-        or not Proof.matches('media/lua/client/ui/shared/NMContextMenusHelpers.lua',881722739,'NewMusic',true)
-        or not Proof.matches('media/lua/shared/slot/NMDeviceDisassembly.lua',2866481540,'NewMusic',true)
-        or not Proof.matches('media/lua/client/timedactions/NMDisassembleDeviceAction.lua',2029698374,'NewMusic',true) then return end
-    for _,key in ipairs(methods) do if not Proof.closure(class[key],'NMDisassembleDeviceAction.lua') then return end end
-    local watch=Proof.captureBindings({{owner=_G,keys={'NMContextMenusEnv',body,'NMDeviceDisassembly'}},
-        {owner=class,keys=methods},{owner=selector,keys={'resolveScrewdriver','findScrewdriverInInventory','findNearbyWorldScrewdriver'}}})
-    if not watch then return end
-    local function current()
-        return watch() and env.NMDisassembleDeviceAction==class and env.NMDeviceDisassembly==selector
-            and env.ISInventoryPaneContextMenu==ISInventoryPaneContextMenu and env.ISTimedActionQueue==ISTimedActionQueue
-    end
-    return installMenu(env,'queueDeviceDisassembleAction',{callback=callback,class=class,methods=methods},current,wrap)
-end
-
 return Integrations

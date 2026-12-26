@@ -40,7 +40,6 @@ local Integrations = require 'PZSurvivorToolkit/ActionQueueToolIntegrations'
 local matchesPaidVehicle = Integrations.matchesPaidVehicle
 local inventoryRepairSource='ActionQueueInventoryRepair.lua'
 local clientTools={
-    musicDisassembly={body='NMDisassembleDeviceAction', equip=true},
     engineRebuild={body='ISRebuildEngine', vehicle=true},
     heaterRepair={paid=true,equip=true},
     vehicleSalvage={paid=true,equip=true},
@@ -240,12 +239,10 @@ local function native(action,episode,continuingFuel,replacement)
             for _,key in ipairs(binding.methods) do if action[key]~=binding.class[key] then return false end end
             return true
         end
-        if binding~=tool.binding then return false end
-        if tool.vehicle then
-            local loan=episode.loans[1]
-            if not loan or #episode.loans~=1 or action.item~=loan.item.item or action.part~=episode.target.object
-                or action.vehicle~=action.part:getVehicle() then return false end
-        elseif action.player~=episode.actor or action.item~=episode.target.object then return false end
+        local loan=episode.loans[1]
+        if binding~=tool.binding or not tool.vehicle or not loan or #episode.loans~=1
+            or action.item~=loan.item.item or action.part~=episode.target.object
+            or action.vehicle~=action.part:getVehicle() then return false end
         if not binding.current() or action.character~=episode.actor
             or getmetatable(action)~=binding.class or action.onStartFunc or action.onCompleteFunc or action.onCancelFunc then return false end
         for _,key in ipairs(binding.methods) do if action[key]~=binding.class[key] then return false end end
@@ -406,8 +403,7 @@ local function observe(action)
             if not loan or not same(action.item,loan.item) or not action.primary or action.twoHands
                 or action.fromHotbar or action.alwaysTurnOn then episode.invalid=true;return end
         elseif kind~='ISInventoryTransferAction' or #episode.loans~=0 or not action.item
-            or not action.item:hasTag(ItemTag.SCREWDRIVER)
-            or episode.mode=='musicDisassembly' and action.item:isBroken() then episode.invalid=true;return end
+            or not action.item:hasTag(ItemTag.SCREWDRIVER) then episode.invalid=true;return end
     end
     if cleanBody then selectCleaner(action,episode) end
     if not native(action,episode) then episode.invalid=true;return end
@@ -829,7 +825,6 @@ local function toolInstaller(mode, bind)
         if not tool.binding then tool.binding=bind(tool.body,wrap) end
     end
 end
-Scrap.installMusicDisassembly=toolInstaller('musicDisassembly',Integrations.bindMusicDisassembly)
 Scrap.installVROEngineRebuild=toolInstaller('engineRebuild',Integrations.bindEngineRebuild)
 Scrap.installVROLightbarRepair=toolInstaller('lightbarRepair',Integrations.bindLightbarRepair)
 Scrap.installVROHeaterRepair=Integrations.installHeater

@@ -1,5 +1,5 @@
 local Loadout=require 'QueueRestorationLoadout'
-local Inventory=require 'QueueMedicalMusicRestoration'
+local Inventory=require 'QueueRestorationInventory'
 local F={}
 local seededAnimals={}
 local tools={

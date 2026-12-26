@@ -21,7 +21,7 @@
     {
       "id": "release-sp",
       "suite": "mod-tool-restoration",
-      "case": "music-explicit-equip,music-manual-transfer,music-disassemble,towel-stop,compost",
+      "case": "towel-stop,compost",
       "kind": "sp",
       "mode": "toolkit",
       "timeout": 650,
@@ -32,7 +32,7 @@
     {
       "id": "release-host",
       "suite": "mod-tool-restoration",
-      "case": "music-explicit-equip,music-manual-transfer,music-disassemble,towel-stop,compost",
+      "case": "towel-stop,compost",
       "kind": "mp",
       "mode": "toolkit",
       "timeout": 650,

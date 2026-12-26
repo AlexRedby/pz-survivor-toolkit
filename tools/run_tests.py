@@ -45,8 +45,6 @@ REQUIRED_INPUTS = {
                                                    "--game and --minihealth-source (or a complete --pack-lock)"),
     "test_action_queue_world_scrap_restoration.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_vehicle_fuel_restoration.lua": ("native_action_root", "--game or --native-action-root"),
-    "test_action_queue_newmusic_restoration.lua": (("native_action_root", "newmusic_source"),
-                                                  "--game and --newmusic-source (or a complete --pack-lock)"),
     "test_action_queue_clean_restoration.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_ground_restoration.lua": ("native_action_root", "--game or --native-action-root"),
     "test_action_queue_fishing_restoration.lua": ("native_action_root", "--game or --native-action-root"),
@@ -123,7 +121,6 @@ SOURCE_CHECKS = {'test_action_queue_inventory_repair_pending.lua': ('source-cont
  'test_action_queue_minihealth_restoration.lua': ('source-contract',),
  'test_action_queue_world_scrap_restoration.lua': ('source-contract',),
  'test_action_queue_vehicle_fuel_restoration.lua': ('source-contract',),
- 'test_action_queue_newmusic_restoration.lua': ('source-contract',),
  'test_action_queue_clean_restoration.lua': ('source-contract',),
  'test_action_queue_ground_restoration.lua': ('source-contract',),
  'test_action_queue_fishing_restoration.lua': ('source-contract',),
@@ -327,7 +324,7 @@ def configure_test_sources(lua, name, args):
                 'test_action_queue_vehicle_fuel_restoration.lua',
                 'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_vro_special.lua',
                 'test_action_queue_vro_materials.lua', 'test_action_queue_vso_paid.lua',
-                'test_action_queue_newmusic_restoration.lua', 'test_action_queue_fishing_restoration.lua',
+                'test_action_queue_fishing_restoration.lua',
                 'test_action_queue_farming_restoration.lua',
                 'test_action_queue_tire_restoration.lua',
                 'test_action_queue_dye_restoration.lua',
@@ -597,7 +594,6 @@ def main() -> None:
     parser.add_argument("--native-inventory-context-menu", type=Path, help="vanilla inventory callbacks and sibling garment inspection UI")
     parser.add_argument('--smart-radial-source', type=Path, help='Smart Radial Menu effective content root containing media/ for alarm callback checks')
     parser.add_argument('--minihealth-source', type=Path, help='MiniHealthPlus effective content root containing media/ for treatment checks')
-    parser.add_argument('--newmusic-source', type=Path, help='NewMusic effective content root containing media/ for device disassembly checks')
     parser.add_argument("--native-action-root", type=Path, help="vanilla media/lua for queue/base/read contracts")
     parser.add_argument("--wishlist-game-root", type=Path, help="game Java directory for native wishlist menu callbacks")
     parser.add_argument("--wishlist-workshop-root", type=Path, help="Workshop content/108600 for wishlist UI source checks")

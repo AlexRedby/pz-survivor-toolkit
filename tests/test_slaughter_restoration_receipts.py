@@ -228,25 +228,19 @@ class SlaughterNativeResolve(unittest.TestCase):
     """Exercise the actual fixture resolver with read-only engine-state doubles."""
     def resolver(self, *, world=False):
         lua = LuaRuntime(unpack_returned_tuples=True)
+        shared = Path(__file__).resolve().parents[1] / 'tests/native_queue/mod-tool-restoration/shared'
+        lua.globals().inventory = lua.execute((shared / 'QueueRestorationInventory.lua').read_text())
         lua.execute("""
             now=0;animal={};diagnostics={};lastDiagnostic=false
-            local function same(a,b)
-                if type(a)~=type(b)then return false end
-                if type(a)~='table'then return a==b end
-                for k,v in pairs(a)do if not same(v,b[k])then return false end end
-                for k in pairs(b)do if a[k]==nil then return false end end
-                return true
-            end
             function require(name)
-                if name=='QueueMedicalMusicRestoration'then return{same=same}end
+                if name=='QueueRestorationInventory'then return inventory end
                 if name=='QueueHealthEvents'then return{encode=function(row)lastDiagnostic=row;return'encoded'end}end
                 return{}
             end
             function getTimestampMs()return now end
             function print(line)diagnostics[#diagnostics+1]=line end
         """)
-        source = (Path(__file__).resolve().parents[1] / 'tests/native_queue/mod-tool-restoration/shared/QueueSlaughterRestoration.lua').read_text()
-        lua.globals().F = lua.execute(source)
+        lua.globals().F = lua.execute((shared / 'QueueSlaughterRestoration.lua').read_text())
         lua.execute('F.target=function()return animal or nil end;F.snapshot=function()return actual end')
         ids, _, evidence = fixture()
         ids['baseline']['animal']['world'] = False

@@ -11,6 +11,8 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## Selected mod set
 
+- Removed New Music (`NewMusic`, Workshop `3739256725`). Back up existing saves before changing the mod list. See the [migration steps](MOD_INSTALL.md#third-party-setup-and-troubleshooting).
+
 - Removed Nick's Turn Off Fridges from the B42.23 set. Use the built-in switch for fridges and freezers. Automatic unplugging of empty units is no longer included.
 
 - **Removed** P4 Tidy Up Meister from the selected pack. Toolkit handles automatic item returns. Disable P4 in existing worlds and Host profiles before starting the updated game.
@@ -52,6 +54,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 - **Added:** Vanilla Vehicles Animated and its ZombieBuddy-based Animated Vehicle Parts Fix to the B42.21 selection (47 Mod IDs / 44 Workshop items). Optional VVA submods and the outdated multiplayer synchronization addon remain disabled. SP visuals, lighting coexistence and Host animation synchronization are not yet verified.
 
 ## PZ Survivor Toolkit
+
+### 0.2.243
+
+- Retired the New Music conversion and disassembly hooks. Toolkit no longer requests the missing NMRuntimeConfig module at startup.
 
 ### 0.2.242
 
