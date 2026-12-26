@@ -3,6 +3,7 @@ require 'TimedActions/ISDyeHair'
 
 local Toolkit = PZSurvivorToolkit
 local Proof = require 'PZSurvivorToolkit/SourceProof'
+local Preparation = require 'PZSurvivorToolkit/ActionQueueToolPreparation'
 local Grooming = {}
 Toolkit.ActionQueueGroomingRestoration = Grooming
 
@@ -24,18 +25,15 @@ local function preparation(action, target)
         or action.Type == 'ISPathFindAction' or action.Type == 'ISQueueActionsAction' then return 'ignore' end
 end
 
-local function selectedDye(target)
-    local item = target.root:getItemById(target.dyeId)
-    if item and item:getFullType() == target.dyeType and item:getContainer() == target.root
-        and (item == target.object or isClient()) then return item end
-end
+local selectedDye = Preparation.root
 
 local function matchesBody(action, target)
     if action.character ~= target.actor then return false end
     if target.style then return action.hairStyle == target.style and action.maxTimeInit == target.duration end
     local item = action.hairDye
-    return action.beard == target.beard and item and item:getID() == target.dyeId
-        and item:getFullType() == target.dyeType and (item == target.object or item == selectedDye(target))
+    -- The queued action holds the menu item until Host start rebinds it by ID.
+    return action.beard == target.beard and Preparation.sameSelection(item, target.input)
+        and (item == target.object or item == selectedDye(target))
 end
 
 local function observeStarted(action, target)
@@ -145,8 +143,8 @@ local function dye(callback, item, actor, beard, ...)
     end
     if not hasRemoval then return callback(item, actor, beard, ...) end
 
-    local target = {actor=actor, object=item, root=actor:getInventory(),
-        dyeId=item:getID(), dyeType=item:getFullType(), beard=beard, removed=removed}
+    local target = {actor=actor, object=item, inventory=actor:getInventory(),
+        input=Preparation.reference(item), beard=beard, removed=removed}
     return scrap.grooming(callback, actor, target, dyeBinding, item, actor, beard, ...)
 end
 

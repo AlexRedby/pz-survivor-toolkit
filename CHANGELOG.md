@@ -53,6 +53,10 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.226
+
+- Hair and beard dyeing now use the same inventory checks as other equipment returns to verify the selected dye. Headwear still returns only after the dye is spent and the new color is visible.
+
 ### 0.2.225
 
 - Grave filling, ground cover removal, raking dung and animal slaughter now share the tool and hand checks used before restoring equipment. Each action keeps its existing grip requirements.

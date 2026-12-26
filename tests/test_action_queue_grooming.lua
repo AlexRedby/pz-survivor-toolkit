@@ -11,9 +11,10 @@ require=function(name)
   SupplyUse=SupplyUse or assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/'..name..'.lua'))()
   return SupplyUse
  end
- if name=='PZSurvivorToolkit/ActionQueueGroomingCosts'then return assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))()end
- if name=='PZSurvivorToolkit/TextResolverProof'then return assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))()end
- if name=='PZSurvivorToolkit/ActionQueueGroomingPending'then return assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))()end
+ if name=='PZSurvivorToolkit/ActionQueueGroomingCosts' or name=='PZSurvivorToolkit/TextResolverProof'
+  or name=='PZSurvivorToolkit/ActionQueueGroomingPending' or name=='PZSurvivorToolkit/ActionQueueToolPreparation'then
+  return assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua'))()
+ end
  if name=='PZSurvivorToolkit/SourceProof'then
   Proof=Proof or assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua'))()
   return Proof
