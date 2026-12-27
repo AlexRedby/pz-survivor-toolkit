@@ -3,7 +3,7 @@
 ## Host driving diagnosis
 
 - [ ] Only if NicksTurnOffFridges returns to the selected pack, verify the client chunk really unloads and the same cooler returns in menu Host. Recheck both compartments, light, overlay and server control before enabling the sweep.
-- [ ] Before enabling animal animation preparation outside diagnostics, test a real same-JVM Host rejoin, late overrides and Lua reload. Verify startup cost and natural driving benefit without altering action groups or server authority.
+- [ ] Only revisit early animal animation work with a design that keeps unused nodes out of the game's asset cache. Check inherited XML, late overrides, same-path changes, Lua reload and a same-JVM menu Host reconnect. Compare startup cost and matched natural first encounters without changing action groups or server authority.
 - [ ] Before batching map additions, trace SyncIsoObject and AddItemToMapPacket order, object indices and cell contents for hair dye near the Muldraugh salon. Check whether the missing sync affects state. Only revisit RBTrashed network batching for a matched packet burst in a slow frame. Preserve intermediate collision, visibility, navigation, lighting, callbacks and loot order.
 - [ ] If remote clothing updates are frequent in Host, verify player-zero backpack refreshes with a real remote sender before guarding the vanilla ISHotbar listener. Preserve local echo, other subscribers, visual sync and hotbar updates for every local player.
 - [ ] Keep zombie slot reservation opt-in until matched fresh arrivals improve whole Host frames with minimal instrumentation. Before ordinary use verify client rejoin, reload, playback, partial construction, clearing and reuse without sharing owner state or altering server authority.
@@ -20,8 +20,8 @@
 
 ## Driving performance on 42.23.0
 
-- [ ] Separate per-frame arrival volume from cost per cell in `IsoChunk.doLoadGridsquare` and per rendered level in `FBORenderCell.renderOneLevel`. Trace the handoff on the same busy street and fast straight in SP and menu Host. Compare ordinary long frames separately from animal initialization and nested loot before changing what loads or draws.
-- [ ] For animal peaks, identify the actual group and child types in zone and trailer spawns. Time the first directory checks, `AnimationSet.Load` and `ActionGroup.load` separately with the missing-root filter active. Compare like-for-like first uses and preserve spawn order and callbacks.
+- [ ] For the next matched fast straight and urban drive, align `pz.trial.Frame` intervals with CapFrameX within clock uncertainty. Compare calls and cost per `IsoChunk.doLoadGridsquare` and dirty level during render waits. Separate `pz.trial.Asset` loads and inclusive loot, and check SP and menu Host authority separately.
+- [ ] For a migration or trailer peak, compare matched first uses by group, species and child type with the missing-root filter active. Separate directory resolution within `AnimationSet.Load` from parsing and `ActionGroup.load`. Preserve native spawn order and callbacks.
 - [ ] Requalify the legacy IsoLot, translucent-square, pending world-item texture and outline-shader experiments separately on current native inputs before adding them to the current Windows optimizer profile. Keep the pinned 42.21 overlay and its previous measurements as historical controls.
 
 ## Follow up the recorded Optimized run
