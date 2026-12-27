@@ -43,8 +43,7 @@
 
 ## Driving chunk integration hitches
 
-- [ ] Use the Muldraugh server cells at x=164, y=158 through 164 to isolate loading without container fills. In `IsoChunk.doLoadGridsquare`, separate collision and pathfinding work within each bush or tree replacement from the rest of `RecalcAllWithNeighbours`. Look for work that can be removed within one mutation. Preserve intermediate path costs, vision, collision updates and Lua observations. Do not reuse the rejected deferred rebuild or square aggregation.
-- [ ] For Host stalls, match the ordered server cells as well as road sections. Check when (164,163) and (166,163) run in the same `ServerMap.preupdate`. Compare the longest interval, total work, cell backlog and client availability before considering a scheduling change. Preserve server authority, readiness and packet order.
+- [ ] Match the Windows renderer waits to tile preparation and Lua dispatch. Look for repeated operations in long frames that can be removed without caching mutable state. Check the original graphics output, active listeners and cold costs before keeping a runtime change.
 - [ ] Revisit render-layer selection only if the cost persists in equivalent high-speed scenes. Measure validation overhead and compare wall cutaways, movement, water edges, transient objects, lighting and transparency before considering reuse. Retain all visibility checks and dynamic drawing.
 - [ ] Classify costly native container fills by actual container type and fill reason in the existing deferred-loot arm. Relate them to the long game frames before expanding eligibility. Preserve first-access latency, one authoritative loot roll, scripts and pickup/move behavior in SP and Host.
 
