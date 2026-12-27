@@ -405,6 +405,34 @@ def _stage_jfr_chunks(path):
     return chunks
 
 
+def _motion_value(value, name):
+    if not value or not math.isfinite(number := float(value)):
+        raise ValueError('Missing or nonfinite route value: ' + name)
+    return number
+
+
+def _route_motion(status, rows, approach_contacts, omitted):
+    from queue_checks.drive_motion import summarize_motion
+
+    def snapshot(name):
+        speed = _motion_value(status.get(name + '_kmh'), name)
+        if speed < 0:
+            raise ValueError('Negative route speed: ' + name)
+        return dict(progress_tiles=_motion_value(status.get(name + '_tiles'), name),
+                    speed_kmh=speed, contacts=_stage_integer(status.get(name + '_contacts'), name, 0, (1 << 31) - 1))
+
+    entry, pending, terminal = map(snapshot, ('entry', 'pending', 'terminal'))
+    distance = _motion_value(status.get('distance_tiles'), 'distance')
+    if not rows or omitted != 1 or approach_contacts is None:
+        raise ValueError('Incomplete route frames or missing approach')
+    if not 20 <= distance <= 1500 or not 0 <= entry['progress_tiles'] < distance or terminal['progress_tiles'] < distance:
+        raise ValueError('Inconsistent measured route boundaries')
+    if not (approach_contacts <= entry['contacts'] <= rows[0]['contacts']
+            and rows[-1]['contacts'] <= pending['contacts'] <= terminal['contacts']):
+        raise ValueError('Decreasing route contact count')
+    return summarize_motion(rows, terminal, distance, entry=entry, pending=pending)
+
+
 def stage_metrics(cache, *, native_4223=None):
     """Validate bounded completed-frame diagnostics; these are wall attribution, not an A/B result."""
     cache = Path(cache)
@@ -469,15 +497,23 @@ def stage_metrics(cache, *, native_4223=None):
             stage: {'inclusive_ms': 0, 'exclusive_ms': 0, 'calls': 0, 'max_frame_inclusive_ms': 0}
             for stage in DETAILS}}
 
+    motion = status.get('motion')
+    if motion not in (None, 'full-throttle-v1'):
+        raise ValueError('Unknown stage motion profile')
+    columns = STAGE_COLUMNS + (('progress_tiles',) if motion else ())
+    route_rows = []
+    approach_contacts = None
     groups = {name: empty_group() for name in ('overall', 'phase1', 'phase2', 'phase3')}
     previous = None
     with paths['csv'].open(newline='') as source:
         reader = csv.DictReader(source, strict=True)
-        if reader.fieldnames != list(STAGE_COLUMNS):
+        if reader.fieldnames != list(columns):
             raise ValueError('Invalid stage CSV columns/order')
         for index, raw in enumerate(reader, 1):
-            if index > STAGE_CAPACITY or set(raw) != set(STAGE_COLUMNS) or any(value is None for value in raw.values()):
+            if index > STAGE_CAPACITY or set(raw) != set(columns) or any(value is None for value in raw.values()):
                 raise ValueError('Stage CSV row shape/capacity mismatch')
+            if motion:
+                progress = _motion_value(raw.pop('progress_tiles'), 'frame progress')
             row = {key: _stage_integer(value, key) for key, value in raw.items() if key != 'speed_kmh'}
             try:
                 speed = float(raw['speed_kmh'])
@@ -494,6 +530,14 @@ def stage_metrics(cache, *, native_4223=None):
             if previous and (row['frame_id'] <= previous['frame_id'] or row['nano_start'] < previous['nano_end']
                              or row['phase'] < previous['phase'] or row['contacts'] < previous['contacts']):
                 raise ValueError('Unordered stage frames/timestamps/phase/contacts')
+            if motion:
+                if row['frame_id'] != index:
+                    raise ValueError('Missing route frame')
+                if row['phase'] == 2:
+                    approach_contacts = row['contacts']
+                if row['phase'] == 3:
+                    route_rows.append(dict(frame_id=index, progress_tiles=progress, speed_kmh=speed,
+                                           contacts=row['contacts'], wall_ns=row['wall_ns']))
             for stage in (*STAGES, *DETAILS):
                 inclusive, exclusive, calls = (row[stage + suffix] for suffix in ('_inclusive_ns', '_exclusive_ns', '_calls'))
                 if not 0 <= exclusive <= inclusive <= row['wall_ns'] or not 0 <= calls <= (1 << 31) - 1:
@@ -531,6 +575,8 @@ def stage_metrics(cache, *, native_4223=None):
                        'Translucent total includes preparation and drawing. Merge includes native profiler and sort argument preparation; sort measures ' + boundaries[1] + '.',
                        'Instrumentation/JFR add overhead. These timings do not establish per-stage CPU cost or optimization gain.',
                        'JFR chunk bounds are validated; JFR event payloads/counts are not decoded. CSV counts agree with the completed-frame status.']}
+    if motion:
+        result['route_motion'] = _route_motion(status, route_rows, approach_contacts, omitted)
     if tile_details is not None:
         from queue_checks.tile_metrics import tile_metrics
         result['tile_profile'] = tile_profile
@@ -575,7 +621,14 @@ def verify(root, selection, catalog):
         try: evidence['timings'] = metrics(root / 'client1/driving-perf.csv')
         except (OSError,ValueError,KeyError) as error: issues.append(str(error))
         if selection['options'].get('stage_profile') is True:
-            try: evidence['stage_timings'] = stage_metrics(root / 'client1', native_4223=native_4223)
+            try:
+                stages = stage_metrics(root / 'client1', native_4223=native_4223)
+                evidence['stage_timings'] = stages
+                perf = selection['options'].get('driving_perf', {})
+                if perf.get('full_throttle') is True:
+                    motion = stages.get('route_motion')
+                    if not motion or motion['distance_tiles'] != perf.get('measured_tiles', motion['distance_tiles']):
+                        raise ValueError('Missing full-throttle motion or incorrect measured distance')
             except (OSError, ValueError, KeyError, csv.Error) as error: issues.append('Stage profile: ' + str(error))
         if selection['options'].get('callback_profile') is True:
             from queue_checks.callback_metrics import callback_metrics

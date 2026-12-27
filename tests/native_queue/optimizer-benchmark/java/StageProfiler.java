@@ -49,7 +49,9 @@ public final class StageProfiler {
     private static boolean cpuAvailable, started, finished, frameOpen;
     private static long cpuStart;
     private static int framePhase, frameContacts, completed, omitted;
-    private static double frameSpeed;
+    private static double frameSpeed, frameProgress;
+    private static double distanceTiles;
+    private static Motion entry, pending, terminal;
     private static Path cache;
     private static Recording recording;
     private static FrameEvent frameEvent;
@@ -139,11 +141,39 @@ public final class StageProfiler {
     private static long cpuNow() { return cpuAvailable ? cpu.getCurrentThreadCpuTime() : -1; }
     private static void error(String message) { if (diagnostic==null) diagnostic=message; }
 
-    public static void frameBegin(int phase, int contacts, double speed) {
+    // The logical gates occur inside OnTick. Neither they nor the last, partial
+    // frame contribute a wall time, but their speeds and contacts bound the route.
+    private record Motion(double progress, double speed, int contacts) {
+        String fields(String name) {
+            return " "+name+"_tiles="+progress+" "+name+"_kmh="+speed+" "+name+"_contacts="+contacts;
+        }
+    }
+
+    static void routeStart(double distance, double progress, double speed, int contacts) {
+        if (!owns()) return;
+        distanceTiles=distance;
+        entry=new Motion(progress,speed,contacts);
+    }
+
+    static void routeEnd(double progress, double speed, int contacts) {
+        if (!owns()) return;
+        if (entry==null || !frameOpen || framePhase!=3) {
+            error("Missing stage frame at route boundary");
+            return;
+        }
+        pending=new Motion(frameProgress,frameSpeed,frameContacts);
+        terminal=new Motion(progress,speed,contacts);
+    }
+
+    static void frameBegin(int phase, int contacts, double speed) {
+        frameBegin(phase,contacts,speed,0);
+    }
+
+    public static void frameBegin(int phase, int contacts, double speed, double progress) {
         if (!owns() || phase<1 || phase>3 || diagnostic!=null || timer.error!=null || details.error!=null || chunks.diagnostic()!=null || loot.diagnostic()!=null || TileProfiler.diagnostic()!=null) return;
         if (frameOpen) { error("Frame began before previous frame ended"); timer.cancel(); details.cancel(); TileProfiler.cancelFrame(); chunks.cancelFrame(); loot.cancelFrame(); return; }
         if (completed==CAPACITY) { error("Stage frame buffer overflow"); return; }
-        framePhase=phase; frameContacts=contacts; frameSpeed=speed;
+        framePhase=phase; frameContacts=contacts; frameSpeed=speed; frameProgress=progress;
         lastFrameId++;
         cpuStart=cpuNow();
         long now=System.nanoTime();
@@ -161,6 +191,7 @@ public final class StageProfiler {
         }
         LuaCallbacks.frameEnd(now,true); chunks.frameEnd(true); loot.frameEnd(true);
         long cpuNs=cpuStart<0 || cpuEnd<cpuStart ? -1 : cpuEnd-cpuStart;
+        rows.progress[completed]=frameProgress;
         rows.capture(completed, lastFrameId, framePhase, frameContacts, frameSpeed, timer, details, cpuNs);
         completed++;
         frameEvent.end();
@@ -286,6 +317,7 @@ public final class StageProfiler {
                 for (String name:NAMES) out.write(","+name+"_inclusive_ns,"+name+"_exclusive_ns,"+name+"_calls");
                 out.write(",other_exclusive_ns");
                 for (String name:DETAIL_NAMES) out.write(","+name+"_inclusive_ns,"+name+"_exclusive_ns,"+name+"_calls");
+                if (terminal!=null) out.write(",progress_tiles");
                 out.write("\n");
                 for (int i=0; i<completed; i++) {
                     out.write(rows.ids[i]+","+rows.phases[i]+","+rows.contacts[i]+","+rows.speeds[i]+","
@@ -295,6 +327,7 @@ public final class StageProfiler {
                     out.write(","+rows.other[i]);
                     for (int stage=0;stage<DETAILS;stage++)
                         out.write(","+rows.detailInclusive[stage][i]+","+rows.detailExclusive[stage][i]+","+rows.detailCalls[stage][i]);
+                    if (terminal!=null) out.write(","+rows.progress[i]);
                     out.write("\n");
                 }
             }
@@ -310,6 +343,8 @@ public final class StageProfiler {
                     +" partial-details-on-throwable=included"
                     +" tile_details=method-boundaries-v1 tile_profile="+TileProfiler.profile()
                     +" chunk_details=invocations-v1 loot_details=invocations-v1";
+            if (terminal!=null) status+=" motion=full-throttle-v1 distance_tiles="+distanceTiles
+                    +entry.fields("entry")+pending.fields("pending")+terminal.fields("terminal");
             Files.writeString(cache.resolve("driving-stages-status.txt"), status+"\n");
             System.out.println("[DRIVING_STAGES] "+status);
             LuaCallbacks.finish(cache);
@@ -377,7 +412,7 @@ public final class StageProfiler {
     private static final class Rows {
         final long[] ids=new long[CAPACITY], starts=new long[CAPACITY], ends=new long[CAPACITY], wall=new long[CAPACITY], cpu=new long[CAPACITY], other=new long[CAPACITY];
         final int[] phases=new int[CAPACITY], contacts=new int[CAPACITY];
-        final double[] speeds=new double[CAPACITY];
+        final double[] speeds=new double[CAPACITY], progress=new double[CAPACITY];
         final long[][] inclusive=new long[STAGES][CAPACITY], exclusive=new long[STAGES][CAPACITY];
         final int[][] calls=new int[STAGES][CAPACITY];
         final long[][] detailInclusive=new long[DETAILS][CAPACITY], detailExclusive=new long[DETAILS][CAPACITY];

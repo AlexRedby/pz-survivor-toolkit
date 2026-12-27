@@ -199,6 +199,40 @@ class StageMetricsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'native tile, chunk and loot details'):
             benchmark.stage_metrics(self.cache, native_4223=True)
 
+    def test_motion_checks_the_last_incomplete_step_without_charging_its_wall_time(self):
+        for row in self.rows:
+            row.update(contacts=0, progress_tiles=0)
+        self.rows[-1].update(progress_tiles=3.0, speed_kmh=103)
+        self.status = self.status.strip() + (
+            ' motion=full-throttle-v1 distance_tiles=25 entry_tiles=0.2 entry_kmh=102 entry_contacts=0'
+            ' pending_tiles=24.8 pending_kmh=103 pending_contacts=0'
+            ' terminal_tiles=25.2 terminal_kmh=89 terminal_contacts=1\n')
+        columns = (*benchmark.STAGE_COLUMNS, 'progress_tiles')
+        self.write(columns)
+        report = benchmark.stage_metrics(self.cache)
+        self.assertEqual(report['complete_frames'], 3)
+        motion = report['route_motion']
+        self.assertEqual(motion['usable_sector_starts_tiles'], [])
+        self.assertFalse(motion['whole']['usable'])
+        self.assertEqual(motion['terminal']['contacts'], 1)
+        original = self.status
+        for field, invalid in [('terminal_tiles=25.2', 'terminal_tiles=24.3'),
+                               ('entry_kmh=102', 'entry_kmh=NaN'),
+                               ('pending_contacts=0', 'pending_contacts=2'),
+                               ('omitted_incomplete_frames=1', 'omitted_incomplete_frames=2')]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.status = original.replace(field, invalid)
+                self.write(columns)
+                benchmark.stage_metrics(self.cache)
+        self.status = original
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'stage CSV columns'):
+            benchmark.stage_metrics(self.cache)
+        self.rows[-1]['progress_tiles'] = 'inf'
+        self.write(columns)
+        with self.assertRaisesRegex(ValueError, 'nonfinite route'):
+            benchmark.stage_metrics(self.cache)
+
     def test_verify_only_requires_stage_artifacts_when_explicitly_enabled(self):
         (self.root / 'client1-launch.log').write_text('\n'.join([
             '[DRIVING_PERF] LUA_COMPLETE', '[PZToolkitJavaPatches] Experimental B42.21 patch:',
@@ -214,6 +248,10 @@ class StageMetricsTests(unittest.TestCase):
             actual = benchmark.verify(self.root, selection, None)
             self.assertEqual(actual['issues'], [])
             self.assertIn('stage_timings', actual['evidence'])
+            selection['options']['driving_perf'] = dict(full_throttle=True)
+            missing = benchmark.verify(self.root, selection, None)
+            self.assertTrue(any('Missing full-throttle motion' in issue for issue in missing['issues']))
+            del selection['options']['driving_perf']
             (self.cache / 'driving-stages.csv').unlink()
             failed = benchmark.verify(self.root, selection, None)
             self.assertEqual(failed['outcomes'][0]['status'], 'failed')

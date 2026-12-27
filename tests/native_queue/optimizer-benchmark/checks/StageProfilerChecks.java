@@ -185,13 +185,20 @@ public final class StageProfilerChecks {
         StageProfiler.chunkExit(chunk,3);
         chunk=StageProfiler.chunkEnter(-1,17,3); StageProfiler.chunkExit(chunk,-1);
         StageProfiler.frameEnd();
-        StageProfiler.frameBegin(3,4,45); StageProfiler.frameEnd();
-        StageProfiler.frameBegin(3,5,46); int incomplete=StageProfiler.enter(StageProfiler.LUA);
+        StageProfiler.routeStart(110,0.2,100,3);
+        StageProfiler.frameBegin(3,4,105,14.5); StageProfiler.frameEnd();
+        StageProfiler.frameBegin(3,5,98,109.8); int incomplete=StageProfiler.enter(StageProfiler.LUA);
         int partialChunk=StageProfiler.chunkEnter(0,17,0);
         int partialLoot=StageProfiler.lootEnterType("partial");
+        StageProfiler.routeEnd(110.2,94,6);
         StageProfiler.finish(); StageProfiler.lootExit(partialLoot); StageProfiler.chunkExit(partialChunk); StageProfiler.exit(incomplete); StageProfiler.frameEnd();
         List<String> csv=Files.readAllLines(cache.resolve("driving-stages.csv"));
         eq(4,csv.size(),"only complete frames emitted");
+        check(csv.getFirst().endsWith(",progress_tiles") && csv.getLast().endsWith(",14.5"),"completed frame progress");
+        String motion=Files.readString(cache.resolve("driving-stages-status.txt"));
+        check(motion.contains("entry_tiles=0.2 entry_kmh=100.0 entry_contacts=3")
+                && motion.contains("pending_tiles=109.8 pending_kmh=98.0 pending_contacts=5")
+                && motion.contains("terminal_tiles=110.2 terminal_kmh=94.0 terminal_contacts=6"),"motion gates");
         String[] header=csv.getFirst().split(",");
         for (int row=1;row<csv.size();row++) {
             String[] values=csv.get(row).split(","); eq(header.length,values.length,"CSV column count");

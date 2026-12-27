@@ -34,7 +34,7 @@ public final class Main {
     private static Thread ownerThread;
     private static double startX, startY, forwardX, forwardY, speed, approach, distance, stationary;
     private static long began, phaseAt, lastLog, offSpeedAt, totalOffSpeedNs;
-    private static double zoom;
+    private static double zoom, lastObservedProgress = Double.NEGATIVE_INFINITY;
     private static int width, height, framebufferWidth, framebufferHeight, minimumVisibleZombies;
     private static int zombieSamples, populatedZombieSamples, maxVisibleZombies, speedDips, pendingContacts;
     private static volatile int contacts;
@@ -210,6 +210,7 @@ public final class Main {
                         + " mode=" + (fullThrottle ? "full-throttle" : "cruise")); return "failed";
             }
             phaseAt = now; phase = 3;
+            if (fullThrottle) StageProfiler.routeStart(distance, progress - approach, kmh, contacts);
             System.out.println(String.format(Locale.ROOT, "[DRIVING_PERF] MEASURE x=%.4f y=%.4f progress=%.4f speed=%.4f", owned.getX(), owned.getY(), progress, kmh));
         }
         // Brief streaming/simulation stalls are measurement targets: retain every frame.
@@ -233,6 +234,8 @@ public final class Main {
             offSpeedAt = 0;
         }
         if (phase == 3 && progress >= approach + distance) {
+            // Preserve motion even when the separate population gate rejects this run.
+            if (fullThrottle) StageProfiler.routeEnd(progress - approach, kmh, contacts);
             if (minimumVisibleZombies > 0 && populatedZombieSamples < 3) {
                 fail("Insufficient measured visible/active zombie samples: " + populatedZombieSamples + "/" + zombieSamples
                         + " minimum_visible=" + minimumVisibleZombies + " max_visible=" + maxVisibleZombies);
@@ -246,7 +249,11 @@ public final class Main {
                     fullThrottle ? "full-throttle-forward-held" : "cruise", maxActualSpeed));
             return "done";
         }
-        if (now - lastLog >= 1_000_000_000L) {
+        // At full speed one second can skip an entire populated block. Observe
+        // once per native chunk of forward travel, never repeatedly while stalled.
+        boolean byDistance = phase == 3 && fullThrottle;
+        if (byDistance ? progress - lastObservedProgress >= 8 : now - lastLog >= 1_000_000_000L) {
+            if (byDistance) lastObservedProgress = progress;
             lastLog = now;
             System.out.println(String.format(Locale.ROOT, "[DRIVING_PERF] ROUTE phase=%d elapsed=%.3f progress=%.4f lateral=%.4f speed=%.4f x=%.4f y=%.4f heading_error_deg=%.6f yaw_rate_deg_s=%.6f steering_input=%.5f contacts=%d contacts_interval=%d contact_kind=generic-physics-contact throttle_mode=%s forward_input=%s regulator=%s",
                     phase, (now-began)/1e9, progress, lateral, kmh, owned.getX(), owned.getY(),
@@ -344,7 +351,9 @@ public final class Main {
     }
 
     public static void frameStarting() {
-        StageProfiler.frameBegin(phase, contacts, owned == null ? 0 : Math.abs(owned.getCurrentSpeedKmHour()));
+        double progress = phase == 3 && fullThrottle
+                ? (owned.getX() - startX) * forwardX + (owned.getY() - startY) * forwardY - approach : 0;
+        StageProfiler.frameBegin(phase, contacts, owned == null ? 0 : Math.abs(owned.getCurrentSpeedKmHour()), progress);
     }
 
     public static void framed() {
@@ -389,8 +398,11 @@ public final class Main {
             else if (framePhase[i] == 2) approachFrames++;
             else if (framePhase[i] == 3) measuredFrames++;
         }
-        if (Math.min(Math.min(stationarySwaps, measuredSwaps), Math.min(stationaryFrames, measuredFrames)) < 100 || overflow)
-            throw new IllegalStateException("Missing/overflowed per-phase timing hooks");
+        // The analyzer requires 100 complete intervals, each bounded by two samples.
+        if (Math.min(Math.min(stationarySwaps, measuredSwaps), Math.min(stationaryFrames, measuredFrames)) < 101 || overflow)
+            throw new IllegalStateException("Need 101 samples per timing channel without overflow: stationary swaps="
+                    + stationarySwaps + " frames=" + stationaryFrames + " measured swaps=" + measuredSwaps
+                    + " frames=" + measuredFrames + " overflow=" + overflow);
         System.out.println("[DRIVING_PERF] COMPLETE swaps=" + swaps + " frames=" + frames
                 + " stationary_swaps=" + stationarySwaps + " approach_swaps=" + approachSwaps + " measured_swaps=" + measuredSwaps
                 + " stationary_frames=" + stationaryFrames + " approach_frames=" + approachFrames + " measured_frames=" + measuredFrames

@@ -2,9 +2,9 @@
 
 ## Host driving diagnosis
 
-- [ ] Before enabling the fridge sweep in ordinary play, verify visible cooler state after an actual chunk unload and return. Cover both compartments and retain the original server authority.
+- [ ] Only if NicksTurnOffFridges returns to the selected pack, verify the client chunk really unloads and the same cooler returns in menu Host. Recheck both compartments, light, overlay and server control before enabling the sweep.
 - [ ] Before enabling animal animation preparation outside diagnostics, test a real same-JVM Host rejoin, late overrides and Lua reload. Verify startup cost and natural driving benefit without altering action groups or server authority.
-- [ ] Before batching map additions, trace SyncIsoObject and AddItemToMapPacket order, object indices and cell contents for hair dye near the Muldraugh salon. Check whether the missing sync affects state. Only revisit RBTrashed for a matched burst in a slow frame. Preserve intermediate collision, visibility, navigation, lighting, callbacks and loot order.
+- [ ] Before batching map additions, trace SyncIsoObject and AddItemToMapPacket order, object indices and cell contents for hair dye near the Muldraugh salon. Check whether the missing sync affects state. Only revisit RBTrashed network batching for a matched packet burst in a slow frame. Preserve intermediate collision, visibility, navigation, lighting, callbacks and loot order.
 - [ ] If remote clothing updates are frequent in Host, verify player-zero backpack refreshes with a real remote sender before guarding the vanilla ISHotbar listener. Preserve local echo, other subscribers, visual sync and hotbar updates for every local player.
 - [ ] Keep zombie slot reservation opt-in until matched fresh arrivals improve whole Host frames with minimal instrumentation. Before ordinary use verify client rejoin, reload, playback, partial construction, clearing and reuse without sharing owner state or altering server authority.
 - [ ] Revisit staged Host zombie callbacks only with an approach that avoids re-linking callbacks or reduces first-use initialization without pre-creating actors. Compare the first ordinary creation and later bursts against reserve-only across the full client interval, including reads and replenishment. Before any Host trial verify both loaded method bodies, safe fallback, partial construction, playback, reload, owner isolation, reuse, RNG, sound, world lists, packet order and server authority. Verify matched whole frames and a same-JVM rejoin before enabling.
@@ -16,8 +16,7 @@
 
 ### Loot rolls in bins, dumpsters and bags
 
-- [ ] Before enabling a nested trash bag shortcut, qualify a low-overhead owner-only test on the current signed game classes. Use [the isolated check](tests/chunk_integration/loot_miss/run.py) first. Recheck real contents, failure paths, callback order and the next RNG draw on both SP and the menu Host server. Leave direct rolls and multiplayer clients untouched. Fall back on changed hooks, registry changes or unsupported inputs.
-- [ ] Compare complete fills and long intervals with per-draw instrumentation removed. Charge activation and unrelated bags. Use the same uninterrupted fast sections in both orders, selected by vehicle motion before looking at frame times. Keep all slowdowns in the full-route report and separate character contacts from unloaded-road braking. Require repeatable improvement in delayed SP steps or Host server updates, then check client pacing separately before adoption.
+- [ ] Revisit nested bag misses only with cheaper activation and allocation-free lifecycle checks. Require comparable slow SP frames or Host ticks in both orders and verify client pacing separately. Preserve [the isolated test](tests/chunk_integration/loot_miss/run.py), both original fill paths and their intervening event. Fail closed on registry or hook changes, public mod reentry and foreign callers. Keep direct rolls and multiplayer clients native.
 
 ## Driving performance on 42.23.0
 
@@ -43,7 +42,7 @@
 
 ## Driving chunk integration hitches
 
-- [ ] Match the Windows renderer waits to tile preparation and Lua dispatch. Look for repeated operations in long frames that can be removed without caching mutable state. Check the original graphics output, active listeners and cold costs before keeping a runtime change.
+- [ ] Investigate the observed RBTrashed slow frame on both Windows and macOS. Compare exact live room scans with a fixed sprite lookup. Verify changing objects, custom content, public callers, class guards and SP/Host ownership before enabling any shortcut. Keep building mutations, packets, visibility, random draws and callbacks unchanged.
 - [ ] Revisit render-layer selection only if the cost persists in equivalent high-speed scenes. Measure validation overhead and compare wall cutaways, movement, water edges, transient objects, lighting and transparency before considering reuse. Retain all visibility checks and dynamic drawing.
 - [ ] Classify costly native container fills by actual container type and fill reason in the existing deferred-loot arm. Relate them to the long game frames before expanding eligibility. Preserve first-access latency, one authoritative loot roll, scripts and pickup/move behavior in SP and Host.
 
