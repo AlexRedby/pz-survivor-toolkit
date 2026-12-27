@@ -8,7 +8,7 @@ function Read-CurrentTrialManifest([string]$Path) {
     $text = [IO.File]::ReadAllText($Path).Replace("`r`n", "`n")
     $stream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($text))
     try { $digest = Get-TrialHash $stream } finally { $stream.Dispose() }
-    if ($digest -cne '542bd7460594152edf81b4202f84d8a994fb6e34f1dcb304ec968a948291b7f2') {
+    if ($digest -cne '7c4cc0b83beaaa39759d1dbf349229d3acf67299d7827856e797939526fddec3') {
         throw 'The current VBO trial profile differs from its reviewed selection.'
     }
     $manifest = $text | ConvertFrom-Json

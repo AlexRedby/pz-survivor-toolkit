@@ -81,7 +81,7 @@ p.write_text('id=PZToolkitJavaPatches\\nmodversion=0.1.1\\n')
             pair = json.loads(declaration)
             receipt = json.loads(bundle.read('PZDrive/build-receipt.json'))
             self.assertEqual(hashlib.sha256(declaration).hexdigest(), receipt['comparison_sha256'])
-            self.assertEqual('3.9', receipt['diagnostics_revision'])
+            self.assertEqual('3.10', receipt['diagnostics_revision'])
             self.assertEqual([], pair['Control']['required_java_patches'])
             self.assertEqual(['cutawaySouthEdge', 'kidsRoomTiles', 'worldGenRules'],
                              pair['Optimized']['required_java_patches'])

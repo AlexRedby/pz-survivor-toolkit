@@ -362,8 +362,13 @@ def build_current_bridge(stage: Path, game: Path, jdk: Path, source: Path, manif
     guards = manifest['native_guards']
     lifecycle = {'zombie/GitVersion.class', 'zombie/gameStates/IngameState.class',
                  'zombie/gameStates/ServerDisconnectState.class', 'zombie/Lua/LuaManager.class'}
-    if not lifecycle <= guards.keys():
-        raise ValueError('Current trial is missing a native lifecycle guard')
+    events = {'zombie/GameWindow.class', 'zombie/iso/IsoChunk.class', 'zombie/inventory/ItemPickerJava.class',
+              'zombie/iso/fboRenderChunk/FBORenderChunkManager.class', 'zombie/characters/animals/IsoAnimal.class',
+              'zombie/core/skinnedmodel/advancedanimation/AnimationSet.class', 'zombie/characters/action/ActionGroup.class',
+              'zombie/core/skinnedmodel/model/Model.class'}
+    missing = (lifecycle | events) - guards.keys()
+    if missing:
+        raise ValueError('Current trial is missing native guards: ' + ', '.join(sorted(missing)))
     with zipfile.ZipFile(game / 'projectzomboid.jar') as native:
         for name, expected in guards.items():
             if hashlib.sha256(native.read(name)).hexdigest() != expected:
@@ -382,7 +387,7 @@ def build_current_bridge(stage: Path, game: Path, jdk: Path, source: Path, manif
     with tempfile.TemporaryDirectory(prefix='trial-observer-') as temp:
         classes = Path(temp)
         subprocess.run([str(jdk / 'bin/javac'), '--release', '25', '-cp', classpath, '-d', str(classes),
-                        str(source / 'Main.java'), str(source / 'TrialProbe.java')], check=True)
+                        str(source / 'Main.java'), str(source / 'DriveEvents.java'), str(source / 'TrialProbe.java')], check=True)
         with zipfile.ZipFile(jar_dir / (BRIDGE + '.jar'), 'x', zipfile.ZIP_DEFLATED) as jar:
             for file in sorted((classes / 'net/alexredby/optimizertrial').glob('*.class')):
                 jar.write(file, file.relative_to(classes).as_posix())
@@ -460,7 +465,7 @@ def prepare(output: Path, game: Path, jdk: Path, root: Path = ROOT,
         pack = include_pack(stage, pack_source, revision, game, jdk, kotlin_home, root, java_identity, provenance)
         receipt = {'format': 1, 'scope': 'experimental one-PC sequential single-player comparison with shared multiplayer-compatible optimizations; explicit multiplayer mode; one world session per process',
                    'default_session': 'SinglePlayer',
-                   'diagnostics_format': 4, 'diagnostics_revision': '3.7',
+                   'diagnostics_format': 4, 'diagnostics_revision': '3.10' if current else '3.7',
                    'source_only_upstream': True, **provenance, 'selected_mod_count': len(pack['mod_ids']),
                    'excluded_mods': pack['excluded_mods'],
                    'repository_versions': {id: row['version'] for id, row in pack['repository_mods'].items()},
@@ -478,7 +483,6 @@ def prepare(output: Path, game: Path, jdk: Path, root: Path = ROOT,
             'profile_id': candidate_data.get('profile_id') if current else candidate_data.get('profile', {}).get('id'),
             'profile_source_revision': candidate_data.get('upstream_revision' if current else 'toolkit_source_revision')}
         if compare_revisions:
-            receipt['diagnostics_revision'] = '3.9'
             receipt['comparison_sha256'] = include_control(stage, pack, Path(temp) / 'base-source',
                                                             game, jdk, kotlin_home, root)
             receipt['scope'] = 'Control = base, Optimized = candidate. Full selected mods and native VBO in both.'

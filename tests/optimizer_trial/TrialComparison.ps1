@@ -86,6 +86,8 @@ function Read-TrialComparison([string]$PackageRoot) {
     }
     if ($pair.Control.packaged.PZDrivingBench -cne $pair.Optimized.packaged.PZDrivingBench) { throw 'Driving starters differ.' }
     $pair | Add-Member -NotePropertyName Sha256 -NotePropertyValue $digest
+    $expectsSteps = $receipt.PSObject.Properties['diagnostics_revision'] -and [version]$receipt.diagnostics_revision -ge [version]'3.10'
+    $pair | Add-Member -NotePropertyName ExpectsDriveEvents -NotePropertyValue $expectsSteps
     return $pair
 }
 

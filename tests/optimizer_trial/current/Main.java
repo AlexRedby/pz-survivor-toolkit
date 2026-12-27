@@ -32,7 +32,8 @@ public final class Main {
     }
 
     public static void worldEntered() {
-        if (!SUPPORTED_ARM) return;
+        if (!SUPPORTED_ARM || GameServer.server) return;
+        DriveEvents.enterWorld();
         gridHandlersFlushed = false;
         snapshotGridHandlers("enter");
     }
@@ -41,6 +42,7 @@ public final class Main {
         if (!SUPPORTED_ARM) return;
         try {
             if (GameServer.server) return;
+            DriveEvents.leaveWorld();
             if (!gridHandlersFlushed) {
                 gridHandlersFlushed = true;
                 snapshotGridHandlers("flush");

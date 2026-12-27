@@ -101,11 +101,19 @@ function Start-JfrDrivingCapture {
  $path=Join-Path $Directory 'drive.jfr';[IO.File]::WriteAllText($path,'fixture recording')
  return [pscustomobject]@{File=$path;ExpectedEnd=[DateTime]::UtcNow.AddSeconds(-1);EarliestEnd=[DateTime]::UtcNow.AddSeconds(120)}
 }
-function Invoke-JfrTool { return [pscustomobject]@{Code=0;Output='fixture summary'} }
+$plan | Add-Member -NotePropertyName CurrentRuntime -NotePropertyValue ([pscustomobject]@{ Kind='RepositoryRevisions' })
+function Invoke-JfrTool {
+ return [pscustomobject]@{Code=0;Output=" pz.trial.Frame  215 6632`r`n pz.trial.Asset   0 0`r`n jdk.DataLoss    0 0"}
+}
 $result=Invoke-TrialDiagnostics $process $plan $tools 15 1 -FrameClient $frameClient -FrameSeconds 1 -SkipWpr
+if ((Get-TrialDriveEvents "pz.trial.Frame 0 0").status -ne 'Missing') { throw 'Zero steps marked available' }
+if ((Get-TrialDriveEvents "pz.driving.Frame 5 10").status -ne 'Missing') { throw 'Unrelated event matched' }
+if ((Get-TrialDriveEvents "pz.trial.Frame 5 10`njdk.DataLoss 1 32").status -ne 'DataLoss') { throw 'Lost data ignored' }
 '''
                 body += "[IO.File]::WriteAllText(" + ps(root / 'scope.json') + ",(@{Status=$result.status;Preflight=$script:preflightSession;FrameStart=$script:frameSession}|ConvertTo-Json))\n"
                 self.invoke(root, body)
+                events = json.loads((root / 'run/diagnostics.json').read_text(encoding="utf-8-sig"))["driveEvents"]
+                self.assertEqual(events, {"status": "Observed", "steps": 215, "assetCalls": 0, "dataLossEvents": 0})
                 scope = json.loads((root / 'scope.json').read_text())
                 self.assertEqual(scope, {'Status': 'Complete', 'Preflight': session or 'SinglePlayer', 'FrameStart': session or 'SinglePlayer'})
 

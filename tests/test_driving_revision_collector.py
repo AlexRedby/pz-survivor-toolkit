@@ -114,6 +114,22 @@ class DrivingRevisionCollectorTests(unittest.TestCase):
         with zipfile.ZipFile(path) as archive:
             return json.loads(archive.read("comparison.json"))
 
+    def test_step_warning_is_per_arm_and_keeps_other_diagnostics(self):
+        build_path = self.package / "build-receipt.json"
+        build = json.loads(build_path.read_bytes())
+        build["diagnostics_revision"] = "3.10"
+        build_path.write_text(json.dumps(build))
+        path = self.receipt_path("Control").with_name("diagnostics.json")
+        receipt = json.loads(path.read_bytes())
+        receipt["driveEvents"] = {"status": "Observed", "steps": 215, "assetCalls": 0, "dataLossEvents": 0}
+        path.write_text(json.dumps(receipt))
+        summary = self.summary(self.collect())
+        by_mode = {run["mode"]: run["driveEvents"] for run in summary["runs"]}
+        self.assertEqual(by_mode, {"Control": receipt["driveEvents"], "Optimized": None})
+        warnings = [w for w in summary["comparisonWarnings"] if "game-step" in w]
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].startswith("Optimized "))
+
     def test_matched_revisions_retain_distinct_fingerprints_and_both_manifests(self):
         path = self.collect()
         summary = self.summary(path)

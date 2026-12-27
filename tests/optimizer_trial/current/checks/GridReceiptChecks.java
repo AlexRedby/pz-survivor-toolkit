@@ -64,6 +64,7 @@ public final class GridReceiptChecks {
             System.setOut(originalOut);
             System.setErr(originalErr);
         }
+        DriveEventsChecks.run("client".equals(args[0]));
         System.out.println("GRID_RECEIPT_CHECKS_PASS");
     }
 

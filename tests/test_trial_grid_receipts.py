@@ -27,7 +27,8 @@ class NativeGridReceiptChecks(unittest.TestCase):
             classes = work / 'classes'
             classes.mkdir()
             subprocess.run([jdk / 'bin/javac', '--release', '25', '-cp', classpath, '-d', classes,
-                            SOURCE / 'Main.java', SOURCE / 'checks/GridReceiptChecks.java'],
+                            SOURCE / 'Main.java', SOURCE / 'DriveEvents.java',
+                            SOURCE / 'checks/GridReceiptChecks.java', SOURCE / 'checks/DriveEventsChecks.java'],
                            cwd=work, check=True, timeout=30)
             for arm, process_role in (('Control', 'client'), ('Optimized', 'client'), ('Control', 'server'),
                                       ('unknown', 'unknown'), (None, 'unarmed')):

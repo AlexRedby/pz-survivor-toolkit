@@ -198,6 +198,25 @@ function Wait-TrialFrameTrigger($FrameClient, $Process, $Plan, [DateTime]$Identi
     }
 }
 
+# jfr summary lists event type, count and encoded size. Zero asset calls are valid.
+# Observed confirms that the game-step hook ran, not coverage of every stage or Present.
+function Get-TrialDriveEvents([string]$Summary) {
+    $counts = @{}
+    foreach ($row in [regex]::Matches($Summary, '(?m)^[ \t]*(pz\.trial\.Frame|pz\.trial\.Asset|jdk\.DataLoss)[ \t]+([0-9]+)[ \t]+[0-9]+[ \t]*\r?$')) {
+        $name = $row.Groups[1].Value
+        $counts[$name] = [long]$counts[$name] + [long]$row.Groups[2].Value
+    }
+    $status = 'Observed'
+    if ($counts['jdk.DataLoss'] -gt 0) { $status = 'DataLoss' }
+    elseif (-not $counts['pz.trial.Frame']) { $status = 'Missing' }
+    return [pscustomobject]@{
+        status = $status
+        steps = $counts['pz.trial.Frame']
+        assetCalls = $counts['pz.trial.Asset']
+        dataLossEvents = $counts['jdk.DataLoss']
+    }
+}
+
 function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds = 120, [int]$DelaySeconds = 1,
                                  $FrameClient = $null, [int]$FrameSeconds = 90, [switch]$EnableWpr, [switch]$SkipWpr) {
     $useWpr = $EnableWpr -and -not $SkipWpr
@@ -318,6 +337,9 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
         }
         if ($null -eq $summary -or $summary.Code -ne 0 -or -not $summary.Output -or -not (Test-Path -LiteralPath $capture.File -PathType Leaf) -or (Get-Item -LiteralPath $capture.File).Length -le 0) { throw 'JFR did not finish as a readable recording. Existing files are preserved.' }
         [IO.File]::WriteAllText((Join-Path $root 'JFR/summary.txt'),$summary.Output,$script:Utf8)
+        if (Get-TrialFrameProperty $Plan 'CurrentRuntime') {
+            $status['driveEvents'] = Get-TrialDriveEvents $summary.Output
+        }
         for ($attempt=0; -not $frameStatus.result -and $attempt -lt 10; $attempt++) {
             $frames=Complete-TrialFrameCapture $frameStatus.request
             if ($frames) {
@@ -370,6 +392,9 @@ function Invoke-TrialDiagnostics($Process, $Plan, $Tools, [int]$DurationSeconds 
     if ($status.status -eq 'Complete') {
         Send-TrialCaptureSignal 'Complete'
         Write-Host ('DIAGNOSTICS DONE. Frames/JFR saved; WPR: ' + $wpr.Status.status + '. Exit normally. Wait for RUN SAVED in the launcher before continuing or collecting results.')
+        if ($status.Contains('driveEvents') -and $status.driveEvents.status -ne 'Observed') {
+            Write-Warning ('JFR game-step evidence: ' + $status.driveEvents.status + '. Keep this run and send the results without repeating it.')
+        }
         if ($useWpr -and $status.extendedStatus -ne 'Complete') { Write-Warning 'WPR evidence is partial/unavailable. Keep this run; do not repeat before analysis.' }
     }
     return [pscustomobject]$status
