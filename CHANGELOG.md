@@ -2810,6 +2810,7 @@ The older README associates medicine indicators with this label, but no separate
 
 ### 0.2.66
 
+- Reduced repeated work when the game checks for children's rooms while generating a building. The game still checks live objects after every change, using the original set of furniture sprites.
 - The client skips repeated searches under missing mod folders while loading an animal animation set. Each new load checks all folders again in the game's usual order.
 - Reduced first-draw work for shopping carts. Known models reuse verified wheel draw ranges when their ordered vertex positions and indices match exactly. Other layouts still undergo the full geometry check.
 - Reduced repeated Lua work when Gas Pump Indicator looks for pumps and when Better Generator Info and Plumbed Sink Mains Fix inspect newly loaded squares. The client keeps the original discovery order and timing. Unrecognized mod versions and the Host server keep the original handlers.

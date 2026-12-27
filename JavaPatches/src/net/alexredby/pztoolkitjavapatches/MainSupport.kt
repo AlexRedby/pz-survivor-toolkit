@@ -414,6 +414,7 @@ internal object MainSupport {
         val itemBatches = ItemBatchAdmission.install(ItemBatchAdmission.SUPPORTED)
         val itemClock = ItemTransactionClock.install(ItemTransactionClock.SUPPORTED)
         val hostLoader = HostLoader.install()
+        val kidsRoomTiles = KidsRoomTiles.install()
         val cutawaySouthEdge = !GameServer.server && CutawaySouthEdge.install()
         // Define before patch registration: recursive loads during another transform bypass
         // instrumentation.
@@ -487,6 +488,8 @@ internal object MainSupport {
                 BarricadedDoorPaths.SUPPORTED +
                 ", cutawaySouthEdge=" +
                 cutawaySouthEdge +
+                ", kidsRoomTiles=" +
+                kidsRoomTiles +
                 ", hostLoader=" +
                 hostLoader,
         )
