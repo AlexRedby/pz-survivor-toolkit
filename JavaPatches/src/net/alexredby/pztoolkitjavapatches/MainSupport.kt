@@ -415,6 +415,7 @@ internal object MainSupport {
         val itemClock = ItemTransactionClock.install(ItemTransactionClock.SUPPORTED)
         val hostLoader = HostLoader.install()
         val kidsRoomTiles = KidsRoomTiles.install()
+        val worldGenRules = WorldGenRules.install()
         val cutawaySouthEdge = !GameServer.server && CutawaySouthEdge.install()
         // Define before patch registration: recursive loads during another transform bypass
         // instrumentation.
@@ -490,6 +491,8 @@ internal object MainSupport {
                 cutawaySouthEdge +
                 ", kidsRoomTiles=" +
                 kidsRoomTiles +
+                ", worldGenRules=" +
+                worldGenRules +
                 ", hostLoader=" +
                 hostLoader,
         )

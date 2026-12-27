@@ -208,6 +208,7 @@ CHECKS['net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks'] = 'VEHI
 CHECKS['net.alexredby.pztoolkitjavapatches.WashFixSourceChecks'] = 'WASHFIX_SOURCE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.AnimalAnimationRootsChecks'] = 'ANIMAL_ANIMATION_ROOTS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.KidsRoomTilesChecks'] = 'KIDS_ROOM_TILES_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.WorldGenRulesChecks'] = 'WORLD_GEN_RULES_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.GridScanChecks'] = 'GRID_SCAN_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueLeafTransferFactsChecks'] = 'QUEUE_LEAF_TRANSFER_FACTS_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueNativeHandStateChecks'] = 'QUEUE_NATIVE_HAND_STATE_CHECKS_PASS'

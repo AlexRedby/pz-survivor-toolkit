@@ -1,11 +1,8 @@
 package net.alexredby.pztoolkitjavapatches
 
-import java.io.IOException
 import java.lang.instrument.ClassFileTransformer
 import java.lang.instrument.Instrumentation
-import java.security.MessageDigest
 import java.security.ProtectionDomain
-import java.util.HexFormat
 import me.zed_0xff.zombie_buddy.Accessor
 import me.zed_0xff.zombie_buddy.Loader
 import net.bytebuddy.jar.asm.ClassReader
@@ -34,45 +31,12 @@ object KidsRoomTiles : ClassFileTransformer {
     fun matches(name: String?): Boolean = name != null && baseline != null && name in baseline.tiles
 
     private fun original(): Baseline? {
-        return try {
-            val bytes = loader.getResourceAsStream("$ROOM.class")?.use { it.readAllBytes() } ?: return null
-            if (HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)) != HASH)
-                return null
-            val names = HashSet<String>()
-            val code = method(ClassReader(bytes), names)
-            if (names.size == 19) Baseline(code, names) else null
-        } catch (_: IOException) {
-            null
-        } catch (_: RuntimeException) {
-            null
-        }
-    }
-
-    // Other agents may change the live method after the game resource was verified.
-    // Normalize constant-pool indices, retaining all instructions, branches and frames.
-    private fun method(reader: ClassReader, names: MutableSet<String>? = null): ByteArray {
-        val writer = ClassWriter(0)
-        writer.visit(V17, ACC_PUBLIC, ROOM, null, "java/lang/Object", null)
-        reader.accept(
-            object : ClassVisitor(ASM9) {
-                override fun visitMethod(
-                    access: Int, name: String, desc: String, sig: String?, errors: Array<out String>?,
-                ): MethodVisitor? {
-                    if (name != "isKidsRoom" || desc != "()Z") return null
-                    val out = writer.visitMethod(access, name, desc, sig, errors)
-                    if (names == null) return out
-                    return object : MethodVisitor(ASM9, out) {
-                        override fun visitLdcInsn(value: Any) {
-                            if (value is String && value != "kidsbedroom") names.add(value)
-                            super.visitLdcInsn(value)
-                        }
-                    }
-                }
-            },
-            ClassReader.SKIP_DEBUG,
-        )
-        writer.visitEnd()
-        return writer.toByteArray()
+        val reader = PinnedCode.original(ROOM, HASH) ?: return null
+        val names = HashSet<String>()
+        val code = PinnedCode.method(reader, "isKidsRoom", "()Z") {
+            if (it != "kidsbedroom") names.add(it)
+        } ?: return null
+        return if (names.size == 19) Baseline(code, names) else null
     }
 
     // In this exact method local 1 is the literal ArrayList. Keep its verifier slot,
@@ -114,7 +78,7 @@ object KidsRoomTiles : ClassFileTransformer {
         if (bytes == null || baseline == null) return null
         return try {
             val reader = ClassReader(bytes)
-            if (reader.className != ROOM || !baseline.code.contentEquals(method(reader))) return null
+            if (reader.className != ROOM || !baseline.code.contentEquals(PinnedCode.method(reader, "isKidsRoom", "()Z"))) return null
             val writer = ClassWriter(reader, 0)
             reader.accept(
                 object : ClassVisitor(ASM9, writer) {

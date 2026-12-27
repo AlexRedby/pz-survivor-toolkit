@@ -2810,6 +2810,7 @@ The older README associates medicine indicators with this label, but no separate
 
 ### 0.2.66
 
+- During map generation, the game checks simple tile names and trailing wildcards directly. Complex patterns still use the original regular expressions. The rule order and random draws are unchanged.
 - Reduced repeated work when the game checks for children's rooms while generating a building. The game still checks live objects after every change, using the original set of furniture sprites.
 - The client skips repeated searches under missing mod folders while loading an animal animation set. Each new load checks all folders again in the game's usual order.
 - Reduced first-draw work for shopping carts. Known models reuse verified wheel draw ranges when their ordered vertex positions and indices match exactly. Other layouts still undergo the full geometry check.

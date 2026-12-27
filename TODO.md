@@ -42,8 +42,8 @@
 
 ## Driving chunk integration hitches
 
-- [ ] Profile repeated world generation rule compilation on current SP and Host. If material, verify a bounded compiled pattern lookup on the original engine, including invalid rules, list mutations, null inputs, per-thread lifetime and re-entry. Keep world generation, matching order, RNG and mod overrides intact. Validate real pack, allocations and activation before considering a Windows trial.
-- [ ] Verify a clean full-pack menu Host drive with the room lookup active alongside the next world generation candidate. Identify any recurrence of missing ObjectChangePacket targets before using the run for network conclusions. Keep synthetic animal trials separate.
+- [ ] Compare the largest complete server ticks with the same cells admitted separately in the other drives. Distinguish newly concentrated work, extra work, fill CPU and time off-CPU. Check client delays under the clock bounds before attempting a change. Preserve activation order and availability.
+- [ ] Check repeated simplex calculations within one map square. Require bit-identical outputs and unchanged biome queries, random draws, mod hooks and activation on actual game classes before comparing generation time.
 - [ ] Revisit render-layer selection only if the cost persists in equivalent high-speed scenes. Measure validation overhead and compare wall cutaways, movement, water edges, transient objects, lighting and transparency before considering reuse. Retain all visibility checks and dynamic drawing.
 - [ ] Classify costly native container fills by actual container type and fill reason in the existing deferred-loot arm. Relate them to the long game frames before expanding eligibility. Preserve first-access latency, one authoritative loot roll, scripts and pickup/move behavior in SP and Host.
 
