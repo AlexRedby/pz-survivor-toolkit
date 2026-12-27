@@ -16,10 +16,8 @@
 
 ### Loot rolls in bins, dumpsters and bags
 
-- [ ] Measure how often the existing `Rand.Next(10000)` draw already rules out a drop in `BinItems`. Separate direct rolls from nested trash bags, and junk from ordinary rolls. Check the real Host server settings and source squares before estimating savings.
-- [ ] If the potential saving is meaningful, prototype a conservative early miss in the isolated loot fixture. Keep the first item lookup, the native draw and the full and short name removal checks. Preserve the lazy removal-list refresh. Leave missing items, `Empty` fallbacks, unknown modifiers and unverified regional paths on the native path.
-- [ ] Verify float rounding at the boundary, mutable tags and sandbox settings, errors, callback order, resulting contents and the next RNG value. Test equal workloads with and without nested bags. Reject the shortcut if a supported hook cannot preserve the native result and side effects.
-- [ ] Compare complete fills and long frames on matched full-pack SP and menu Host routes. Measure the server tick and client separately. Keep the experiment disabled unless repeated gains survive that comparison.
+- [ ] Before enabling a nested trash bag shortcut, qualify a low-overhead owner-only test on the current signed game classes. Use [the isolated check](tests/chunk_integration/loot_miss/run.py) first. Recheck real contents, failure paths, callback order and the next RNG draw on both SP and the menu Host server. Leave direct rolls and multiplayer clients untouched. Fall back on changed hooks, registry changes or unsupported inputs.
+- [ ] Compare complete fills and long intervals with per-draw instrumentation removed. Charge activation and unrelated bags. Use the same uninterrupted fast sections in both orders, selected by vehicle motion before looking at frame times. Keep all slowdowns in the full-route report and separate character contacts from unloaded-road braking. Require repeatable improvement in delayed SP steps or Host server updates, then check client pacing separately before adoption.
 
 ## Driving performance on 42.23.0
 
@@ -45,6 +43,8 @@
 
 ## Driving chunk integration hitches
 
+- [ ] Use the Muldraugh server cells at x=164, y=158 through 164 to isolate loading without container fills. In `IsoChunk.doLoadGridsquare`, separate collision and pathfinding work within each bush or tree replacement from the rest of `RecalcAllWithNeighbours`. Look for work that can be removed within one mutation. Preserve intermediate path costs, vision, collision updates and Lua observations. Do not reuse the rejected deferred rebuild or square aggregation.
+- [ ] For Host stalls, match the ordered server cells as well as road sections. Check when (164,163) and (166,163) run in the same `ServerMap.preupdate`. Compare the longest interval, total work, cell backlog and client availability before considering a scheduling change. Preserve server authority, readiness and packet order.
 - [ ] Revisit render-layer selection only if the cost persists in equivalent high-speed scenes. Measure validation overhead and compare wall cutaways, movement, water edges, transient objects, lighting and transparency before considering reuse. Retain all visibility checks and dynamic drawing.
 - [ ] Classify costly native container fills by actual container type and fill reason in the existing deferred-loot arm. Relate them to the long game frames before expanding eligibility. Preserve first-access latency, one authoritative loot roll, scripts and pickup/move behavior in SP and Host.
 
@@ -54,6 +54,7 @@
 
 ## World rendering CPU cost
 
+- [ ] Only revisit vehicle shader dispatch if repeated long steps contain `Model.CreateShader` waits. Measure queue delay separately from lookup hits and compilation on the render thread. Exclude fixture screenshots and keep shader ownership, reloads and model visibility intact.
 - [ ] Keep the center of the scene visible in the next already-required visual qualification: the fixed white figure is the MiniHealthPlus HUD avatar, pixel-matched to the sealed source texture after first-run centering. Move the panel through its own UI in the isolated test cache and disclose the layout change, retaining the selected mod and its processing. No separate launch is needed merely to identify it; the currently covered screen region remains visually unqualified.
 - [ ] Classify the early native menu-Host child exit if it recurs: the first resource-preparation Host attempt exited before creating `coop-console.txt`, leaving only `CoopMaster.readServer: Stream closed`. The launcher now preserves the exact exited child's bounded stderr and exit code; use those diagnostics to establish the cause. A fresh Host reached both resource phases, so the original cause remains unclassified.
 - [ ] Keep full-pack source locks usable after source worktrees are cleaned: the previous union lock points to a removed ImmersiveSnow download directory. Provide a stable source store or actionable missing-source diagnostic before reusing locks across worktree cleanup; sealed native snapshots currently supply the explicit replacement sources.
