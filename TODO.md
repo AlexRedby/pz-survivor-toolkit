@@ -20,7 +20,8 @@
 
 ## Driving performance on 42.23.0
 
-- [ ] When a matched recording is available for the current builds, compare long frames at the same route, speed and zoom separately for the city and the fast straight. Confirm the active Java patches and first animal encounter before attributing a change. Check World Streamer allocations and game-thread waits separately from frame times. Do not mix earlier selections or promote any change on average FPS alone.
+- [ ] Separate per-frame arrival volume from cost per cell in `IsoChunk.doLoadGridsquare` and per rendered level in `FBORenderCell.renderOneLevel`. Trace the handoff on the same busy street and fast straight in SP and menu Host. Compare ordinary long frames separately from animal initialization and nested loot before changing what loads or draws.
+- [ ] For animal peaks, identify the actual group and child types in zone and trailer spawns. Time the first directory checks, `AnimationSet.Load` and `ActionGroup.load` separately with the missing-root filter active. Compare like-for-like first uses and preserve spawn order and callbacks.
 - [ ] Requalify the legacy IsoLot, translucent-square, pending world-item texture and outline-shader experiments separately on current native inputs before adding them to the current Windows optimizer profile. Keep the pinned 42.21 overlay and its previous measurements as historical controls.
 
 ## Follow up the recorded Optimized run
