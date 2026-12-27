@@ -316,9 +316,21 @@ def mod_fingerprint(directory: Path) -> str:
     return digest.hexdigest()
 
 
+# Only synchronous client installs report their decision in the startup line.
+# Select independently for each pinned jar. A control may predate any of these.
+def required_java_patches(folder: Path) -> list[str]:
+    path = folder / 'mods/PZToolkitJavaPatches/42/media/java/PZToolkitJavaPatches.jar'
+    flags = ('cutawaySouthEdge', 'kidsRoomTiles', 'worldGenRules')
+    with zipfile.ZipFile(path) as jar:
+        classes = set(jar.namelist())
+    return [flag for flag in flags
+            if 'net/alexredby/pztoolkitjavapatches/' + flag[0].upper() + flag[1:] + '.class' in classes]
+
+
 def comparison_arm(folder: Path, pack: dict) -> dict:
     own = (*pack['repository_mods'], 'PZDrivingBench', BRIDGE)
     return {'revision': pack['source_revision'],
+            'required_java_patches': required_java_patches(folder),
             'manifest_sha256': hashlib.sha256((folder / 'pack-manifest.json').read_bytes()).hexdigest(),
             'repository_versions': {k: v['version'] for k, v in pack['repository_mods'].items()},
             'packaged': {name: mod_fingerprint(folder / 'mods' / name) for name in own}}
@@ -466,7 +478,7 @@ def prepare(output: Path, game: Path, jdk: Path, root: Path = ROOT,
             'profile_id': candidate_data.get('profile_id') if current else candidate_data.get('profile', {}).get('id'),
             'profile_source_revision': candidate_data.get('upstream_revision' if current else 'toolkit_source_revision')}
         if compare_revisions:
-            receipt['diagnostics_revision'] = '3.8'
+            receipt['diagnostics_revision'] = '3.9'
             receipt['comparison_sha256'] = include_control(stage, pack, Path(temp) / 'base-source',
                                                             game, jdk, kotlin_home, root)
             receipt['scope'] = 'Control = base, Optimized = candidate. Full selected mods and native VBO in both.'

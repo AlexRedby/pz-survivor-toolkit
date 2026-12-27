@@ -196,6 +196,48 @@ function Check([string]$log) {
         self.assertEqual(['-javaagent:' + str(self.agent)],
                          [arg for arg in plan['VmArgs'] if arg.startswith('-javaagent:')])
 
+    def test_comparison_requires_one_complete_patch_report_without_failing_during_startup(self):
+        result = self.run_ps(f"$m=Read-CurrentTrialManifest {ps(self.path)}\n" + r"""
+$prefix='[PZToolkitJavaPatches] Experimental B42.23.0 patch: '
+$ready=@('[OptimizerTrial] pack active revision='+('d'*40)+' count=4')
+$ready+='[OptimizerTrial] current bridge ready mode=Optimized'
+$ready+='[OptimizerTrial] effective classes verified mode=Optimized'
+$ready+='[PZDrivingBench] READY driver=true engine=true'
+$end=[Environment]::NewLine + ($ready -join [Environment]::NewLine)
+$head='LOG > '+$prefix+'zombie=true, kidsRoomTiles=true, '
+$full=$head+'worldGenRules=true, hostLoader=true'
+function Inspect([string]$log, [bool]$previous=$false) {
+    Get-CurrentTrialReadiness $log Optimized ('d' * 40) 4 SinglePlayer '' -PreviousFailure $previous -Manifest $m -CompareRevisions -RequiredJavaPatches @('kidsRoomTiles','worldGenRules')
+}
+@{
+    Partial=Inspect ($head+'worldGen')
+    PartialAfterReady=Inspect ($head+'worldGen'+$end)
+    Disjoint=Inspect ($head+[Environment]::NewLine+$prefix+'worldGenRules=true'+$end)
+    Echo=Inspect ('SERVER: '+$full+$end)
+    PartialWithFull=Inspect ($head+[Environment]::NewLine+$full+$end)
+    ClientPlusServer=Inspect ($full+[Environment]::NewLine+'SERVER: '+$head+'worldGenRules=false'+$end)
+    Complete=Inspect ($full+$end)
+    Duplicate=Inspect ($full+[Environment]::NewLine+$full+$end)
+    FailedBefore=Inspect ($full+$end) $true
+    FalseFlag=Inspect ($head+'worldGenRules=false'+$end)
+    Near=Inspect ($head+'otherworldGenRules=true, worldGenRules=trueX, hostLoader=true'+$end)
+    FalseFirst=Inspect ($head+'worldGenRules=false'+[Environment]::NewLine+$full+$end)
+    FalseLast=Inspect ($full+[Environment]::NewLine+$head+'worldGenRules=false'+$end)
+    Split=Inspect ($head+'worldGenRules=false'+[Environment]::NewLine+$prefix+'worldGenRules=true'+$end)
+    Server=Inspect ($head+'worldGenRules=false'+[Environment]::NewLine+'SERVER: '+$full+$end)
+    Conflict=Inspect ($full+', worldGenRules=false'+$end)
+} | ConvertTo-Json -Depth 5
+""")
+        for key in ('Partial', 'PartialAfterReady', 'Disjoint', 'Echo'):
+            self.assertFalse(result[key]['Ready'] or result[key]['Failed'], result[key])
+        for key in ('Complete', 'Duplicate', 'PartialWithFull', 'ClientPlusServer'):
+            self.assertTrue(result[key]['Ready'], result[key])
+        self.assertEqual(['kidsRoomTiles', 'worldGenRules'], result['Complete']['ActiveJavaPatches'])
+        self.assertEqual([], result['Split']['ActiveJavaPatches'])
+        for key in ('FailedBefore', 'FalseFlag', 'Near', 'Split', 'Server', 'Conflict', 'FalseFirst', 'FalseLast'):
+            self.assertTrue(result[key]['Failed'] and not result[key]['Ready'], result[key])
+        self.assertIn('worldGenRules', ' '.join(result['FalseFlag']['Missing']))
+
     def test_starter_allows_declared_build_difference_only_with_unchanged_shared_inputs(self):
         world = self.base / 'prepared'
         world.mkdir()

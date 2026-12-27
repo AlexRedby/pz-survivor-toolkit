@@ -51,10 +51,13 @@ class DrivingRevisionCollectorTests(unittest.TestCase):
                 "packaged": {"PZSurvivorToolkit": digest, "PZToolkitJavaPatches": digest,
                              "PZDrivingBench": "e" * 64, "PZDrivingOptimizerBridge": "f" * 64},
             }
+        declaration["Control"]["required_java_patches"] = []
+        declaration["Optimized"]["required_java_patches"] = ["kidsRoomTiles", "worldGenRules"]
         self.declaration = self.package / "comparison.json"
         self.declaration.write_text(json.dumps(declaration))
         comparison_sha = sha256(self.declaration.read_bytes())
         (self.package / "build-receipt.json").write_text(json.dumps({
+            "diagnostics_revision": "3.9",
             "comparison_sha256": comparison_sha,
             "base_revision": declaration["Control"]["revision"],
             "base_ref_revision": declaration["Control"]["revision"],
@@ -77,6 +80,8 @@ class DrivingRevisionCollectorTests(unittest.TestCase):
                            Pack={"MainRevision": arm["revision"], "ManifestSha256": arm["manifest_sha256"],
                                  "ComparisonSha256": comparison_sha,
                                  "ContentBefore": snapshot, "ContentAfter": copy.deepcopy(snapshot)})
+            if mode == "Optimized":
+                receipt["Readiness"] = {"ActiveJavaPatches": arm["required_java_patches"]}
             self.receipts[mode] = receipt
             self.write_receipt(mode, receipt)
 
@@ -126,6 +131,35 @@ class DrivingRevisionCollectorTests(unittest.TestCase):
             self.assertEqual(archive.read(summary["repositoryComparison"]["declaration"]), self.declaration.read_bytes())
             for name in ("pack-manifest.json", "Control/pack-manifest.json"):
                 self.assertEqual(archive.read(name), (self.package / name).read_bytes())
+
+    def test_only_older_comparisons_may_omit_the_patch_declaration(self):
+        pair = json.loads(self.declaration.read_bytes())
+        for mode, receipt in self.receipts.items():
+            del pair[mode]["required_java_patches"]
+            receipt.pop("Readiness", None)
+        self.declaration.write_text(json.dumps(pair))
+        digest = sha256(self.declaration.read_bytes())
+        for mode, receipt in self.receipts.items():
+            receipt["Pack"]["ComparisonSha256"] = digest
+            self.write_receipt(mode, receipt)
+        path = self.package / "build-receipt.json"
+        build = json.loads(path.read_bytes())
+        build["comparison_sha256"] = digest
+        path.write_text(json.dumps(build))
+        self.collect(exit_code=1, archive=False)
+        build["diagnostics_revision"] = "3.8"
+        path.write_text(json.dumps(build))
+        self.assertEqual("Complete", self.summary(self.collect())["status"])
+
+    def test_unverified_patch_keeps_the_log_but_invalidates_the_result(self):
+        receipt = self.receipts["Optimized"]
+        receipt["Readiness"]["ActiveJavaPatches"] = ["kidsRoomTiles"]
+        self.write_receipt("Optimized", receipt)
+        result = self.summary(self.collect(exit_code=1))
+        self.assertEqual("Incomplete", result["status"])
+        run = next(run for run in result["runs"] if run["mode"] == "Optimized")
+        self.assertIn("launch.json", run["files"])
+        self.assertIn("Required Java patches", " ".join(run["issues"]))
 
     def test_an_explicit_single_run_stays_a_single_run(self):
         summary = self.summary(self.collect(run_mode="Optimized"))

@@ -54,6 +54,18 @@ function Read-TrialComparison([string]$PackageRoot) {
     }
     foreach ($mode in @('Control','Optimized')) {
         $arm = $pair.$mode
+        $flags = $arm.PSObject.Properties['required_java_patches']
+        if (-not $flags) {
+            if ($receipt.PSObject.Properties['diagnostics_revision'] -and [version]$receipt.diagnostics_revision -ge [version]'3.9') {
+                throw "Missing required Java patch declaration for $mode."
+            }
+            # Earlier comparison archives checked general activation only.
+            $arm | Add-Member -NotePropertyName required_java_patches -NotePropertyValue @()
+        } elseif ($flags.Value -isnot [array] -or @($flags.Value | Where-Object {
+            $_ -isnot [string] -or $_ -cnotmatch '^[a-z][A-Za-z0-9]+$'
+        }).Count) {
+            throw "Invalid required Java patches for $mode."
+        }
         $dir = if ($mode -eq 'Control') { Join-Path $PackageRoot 'Control' } else { $PackageRoot }
         $folder = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
         if (-not $folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {

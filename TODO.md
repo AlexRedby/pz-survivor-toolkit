@@ -20,8 +20,7 @@
 
 ## Driving performance on 42.23.0
 
-- [ ] On an isolated full-pack run, check wall cutaway visibility and frame times through town with the current renderer fix. Use this build as the common baseline for subsequent loot comparisons.
-
+- [ ] When a matched recording is available for the current builds, compare long frames at the same route, speed and zoom separately for the city and the fast straight. Confirm the active Java patches and first animal encounter before attributing a change. Check World Streamer allocations and game-thread waits separately from frame times. Do not mix earlier selections or promote any change on average FPS alone.
 - [ ] Requalify the legacy IsoLot, translucent-square, pending world-item texture and outline-shader experiments separately on current native inputs before adding them to the current Windows optimizer profile. Keep the pinned 42.21 overlay and its previous measurements as historical controls.
 
 ## Follow up the recorded Optimized run
@@ -42,8 +41,6 @@
 
 ## Driving chunk integration hitches
 
-- [ ] Compare the largest complete server ticks with the same cells admitted separately in the other drives. Distinguish newly concentrated work, extra work, fill CPU and time off-CPU. Check client delays under the clock bounds before attempting a change. Preserve activation order and availability.
-- [ ] Check repeated simplex calculations within one map square. Require bit-identical outputs and unchanged biome queries, random draws, mod hooks and activation on actual game classes before comparing generation time.
 - [ ] Revisit render-layer selection only if the cost persists in equivalent high-speed scenes. Measure validation overhead and compare wall cutaways, movement, water edges, transient objects, lighting and transparency before considering reuse. Retain all visibility checks and dynamic drawing.
 - [ ] Classify costly native container fills by actual container type and fill reason in the existing deferred-loot arm. Relate them to the long game frames before expanding eligibility. Preserve first-access latency, one authoritative loot roll, scripts and pickup/move behavior in SP and Host.
 

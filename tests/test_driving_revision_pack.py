@@ -33,15 +33,25 @@ class RevisionPackage(unittest.TestCase):
         self.write('PZSurvivorToolkit/42/mod.info', 'id=PZSurvivorToolkit\nmodversion=0.1.1\n')
         self.write('PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/VehicleDashboardTextures.lua', '-- test\n')
         self.write('SurvivorQoL-selected.ini', 'Mods=ZombieBuddy;PZSurvivorToolkit;PZToolkitJavaPatches\nWorkshopItems=123\n')
+        self.write('JavaPatches/classes.txt', '')
         self.write('JavaPatches/build.py', """from pathlib import Path
+import zipfile
 p = Path('JavaPatches/build/PZToolkitJavaPatches/42/mod.info')
 p.parent.mkdir(parents=True)
+(p.parent / 'media/java').mkdir(parents=True)
+with zipfile.ZipFile(p.parent / 'media/java/PZToolkitJavaPatches.jar', 'w') as archive:
+    prefix = 'net/alexredby/pztoolkitjavapatches/'
+    archive.writestr(prefix + 'WorldGenRules$Target.class', b'inner')
+    archive.writestr('other/KidsRoomTiles.class', b'unrelated')
+    for name in Path('JavaPatches/classes.txt').read_text().split():
+        archive.writestr(prefix + name + '.class', b'present')
 p.write_text('id=PZToolkitJavaPatches\\nmodversion=0.1.1\\n')
 """)
         self.git('add', '.')
         self.git('commit', '-qm', 'Fixture base')
         self.base = self.git('rev-parse', 'HEAD')
         self.write('PZSurvivorToolkit/42/mod.info', 'id=PZSurvivorToolkit\nmodversion=0.1.2\n')
+        self.write('JavaPatches/classes.txt', 'CutawaySouthEdge KidsRoomTiles WorldGenRules')
         self.git('commit', '-qam', 'Fixture candidate')
         self.candidate = self.git('rev-parse', 'HEAD')
         for folder in ('optimizer_trial', 'driving_benchmark'):
@@ -71,7 +81,10 @@ p.write_text('id=PZToolkitJavaPatches\\nmodversion=0.1.1\\n')
             pair = json.loads(declaration)
             receipt = json.loads(bundle.read('PZDrive/build-receipt.json'))
             self.assertEqual(hashlib.sha256(declaration).hexdigest(), receipt['comparison_sha256'])
-            self.assertEqual('3.8', receipt['diagnostics_revision'])
+            self.assertEqual('3.9', receipt['diagnostics_revision'])
+            self.assertEqual([], pair['Control']['required_java_patches'])
+            self.assertEqual(['cutawaySouthEdge', 'kidsRoomTiles', 'worldGenRules'],
+                             pair['Optimized']['required_java_patches'])
             self.assertIsNone(receipt['optimizer_candidate'])
             self.assertIn(b'\r\n', bundle.read('PZDrive/Start.cmd'))
             self.assertIn('PZDrive/Run-Comparison.ps1', bundle.namelist())

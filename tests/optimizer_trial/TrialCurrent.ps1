@@ -129,7 +129,7 @@ function New-CurrentTrialPlan([string]$Game, [string]$Cache, [string]$TrialMode,
 
 function Get-CurrentTrialReadiness([string]$Text, [string]$TrialMode, [string]$PackRevision,
     [int]$ExpectedCount, [string]$SessionType, [string]$ContextId, [switch]$Menu, [switch]$RequireRestored,
-    [bool]$PreviousFailure, $Manifest, [switch]$CompareRevisions) {
+    [bool]$PreviousFailure, $Manifest, [switch]$CompareRevisions, [string[]]$RequiredJavaPatches = @()) {
     $missing = @()
     $packPattern = '(?m)^[^\r\n]*\[OptimizerTrial\] pack active revision=' + [regex]::Escape($PackRevision) + ' count=' + $ExpectedCount + '[ \t\r]*$'
     if (-not $PackRevision -or $Text -notmatch $packPattern) { $missing += 'current full modpack activation' }
@@ -154,9 +154,36 @@ function Get-CurrentTrialReadiness([string]$Text, [string]$TrialMode, [string]$P
             if ($Text -notmatch $identity) { $missing += 'starter world identity and saved car' }
         }
     }
+    $activeJavaPatches = @()
+    if ($CompareRevisions -and $RequiredJavaPatches.Count -and -not $missing.Count) {
+        # The same session can appear in both stdout and console.txt. Never combine flags from different lines.
+        $inactive = $RequiredJavaPatches
+        $pattern = '(?m)^([^\r\n]*)\[PZToolkitJavaPatches\] Experimental B42\.23\.0 patch:([^\r\n]*)'
+        foreach ($line in [regex]::Matches($Text, $pattern)) {
+            if ($line.Groups[1].Value -match '\[CoopMaster\]|\bSERVER:') { continue }
+            $fields = $line.Groups[2].Value.Trim() -split '[ \t]*,[ \t]*'
+            $disabled = @($RequiredJavaPatches | Where-Object { $fields -ccontains ($_ + '=false') })
+            $absent = @($RequiredJavaPatches | Where-Object { $fields -cnotcontains ($_ + '=true') })
+            # Reject an explicit failure even if another stream already supplied a positive report.
+            # hostLoader ends the client report. A shorter snapshot may just be catching up.
+            if ($disabled.Count -or ($absent.Count -and $fields[-1] -cmatch '^hostLoader=(true|false)$')) {
+                $PreviousFailure = $true
+                $inactive = $absent
+                if ($disabled.Count) { $inactive = $disabled }
+                break
+            }
+            if ($absent.Count -lt $inactive.Count) { $inactive = $absent }
+        }
+        if ($inactive.Count) {
+            # No READY until a complete report arrives. Missing evidence still fails verification after drain.
+            $missing += 'active Java patches on one startup line (' + ($inactive -join ', ') + ')'
+        } else {
+            $activeJavaPatches = $RequiredJavaPatches
+        }
+    }
     $failurePattern = '\[PZDrivingBench\] FAIL |\[OptimizerTrial\] (?:PACK_MISMATCH|current bridge failed|effective classes failed|current runtime disabled:|drive telemetry disabled|telemetry flush failed)|(?im)^.*(?:PZDrivingOptimizerBridge|PZToolkitJavaPatches).*(?:blocked|denied)|^.*(?:blocked|denied).*(?:PZDrivingOptimizerBridge|PZToolkitJavaPatches)'
     return [pscustomobject]@{ Ready = ($missing.Count -eq 0 -and -not $PreviousFailure -and $Text -notmatch $failurePattern);
-        Failed = ($PreviousFailure -or $Text -match $failurePattern); Missing = @($missing); ActionGroups = $null; HandedOff = $null }
+        Failed = ($PreviousFailure -or $Text -match $failurePattern); Missing = @($missing); ActiveJavaPatches = $activeJavaPatches; ActionGroups = $null; HandedOff = $null }
 }
 
 # Only a stopped, verified Control session can publish a template. Never pass its path to the game.

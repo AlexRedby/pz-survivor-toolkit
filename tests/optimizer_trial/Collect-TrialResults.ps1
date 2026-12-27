@@ -721,6 +721,13 @@ function New-TrialResultsBundle {
             $exitCode = Get-TrialResultProperty $receipt 'JavaExitCode'
             if ($null -eq $exitCode -or $exitCode -ne 0) { $issues += 'Game exit was not successful' }
             if ((Get-TrialResultProperty $receipt 'Activation') -notin @('Verified', 'ControlVerified')) { $issues += 'Full-pack activation was not verified' }
+            if ($comparison -and $comparison.$mode.required_java_patches.Count) {
+                $ready = Get-TrialResultProperty $receipt 'Readiness'
+                $active = Get-TrialResultProperty $ready 'ActiveJavaPatches'
+                if (($active -join '|') -cne ($comparison.$mode.required_java_patches -join '|')) {
+                    $issues += 'Required Java patches were not verified in the final startup log check'
+                }
+            }
             $logCapture = Get-TrialResultProperty $receipt 'LogCapture'
             if ($null -ne $logCapture -and (Get-TrialResultProperty $logCapture 'Status') -ne 'Complete') { $issues += 'Background stdout/stderr capture is incomplete; inspect launch.json LogCapture' }
             $gameContext=Get-TrialBufferedGameContext $run $diagnostic
@@ -825,7 +832,7 @@ function New-TrialResultsBundle {
         if (Test-Path -LiteralPath $profileSource -PathType Leaf) { Copy-TrialResultFile $profileSource (Join-Path $stage 'PZTrial.wprp') }
         $status = 'Complete'
         if ($worldComparison.status -eq 'Mismatch' -or $capturePolicyComparison.status -eq 'Mismatch' -or $modContentComparison.status -in @('Mismatch','Incomplete') -or $missingPackage.Count -or @($runSummaries | Where-Object { $_.status -ne 'Complete' }).Count) { $status = 'Incomplete' }
-        $revision = if ($comparison) { '3.8' } else { $script:TrialCollectorRevision }
+        $revision = if ($comparison) { '3.9' } else { $script:TrialCollectorRevision }
         $collector = [pscustomobject]@{revision=$revision; scriptFile='Collect-TrialResults.ps1'; sha256=(Get-FileHash -LiteralPath (Assert-TrialResultPath $script:TrialCollectorPath) -Algorithm SHA256).Hash.ToLowerInvariant()}
         $summary = [pscustomobject]@{ format = 1; scope=$scope; requestedMode=$RunMode; includedModes=@($includedModes); missingModes=@($missingModes); collector=$collector; createdUtc = [DateTime]::UtcNow.ToString('o'); status = $status; runs = $runSummaries; missingPackageFiles = @($missingPackage); settingsComparison=$settingsComparison; worldComparison=$worldComparison; modContentComparison=$modContentComparison; capturePolicyComparison=$capturePolicyComparison; comparisonWarnings=@($comparisonWarnings); captureAlignment = 'CapFrameX assignments and saved options are recorded per run; live settings, capture timing and gameplay/route equivalence require analysis. When requested, WPR uses file mode with recording overhead; zero lost events are not inferred. Mod content equivalence requires matching per-run fingerprints; legacy runs remain Unknown.' }
         if ($comparison) {

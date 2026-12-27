@@ -2815,7 +2815,7 @@ The older README associates medicine indicators with this label, but no separate
 - The client skips repeated searches under missing mod folders while loading an animal animation set. Each new load checks all folders again in the game's usual order.
 - Reduced first-draw work for shopping carts. Known models reuse verified wheel draw ranges when their ordered vertex positions and indices match exactly. Other layouts still undergo the full geometry check.
 - Reduced repeated Lua work when Gas Pump Indicator looks for pumps and when Better Generator Info and Plumbed Sink Mains Fix inspect newly loaded squares. The client keeps the original discovery order and timing. Unrecognized mod versions and the Host server keep the original handlers.
-- The Windows driving trial uses the B42.23.0 xD3I release for VBO quad writes only. Control and Optimized follow the same selected mods. The fridge experiment stays off with the current selection.
+- The Windows revision comparison uses the game's native renderer and the same selected mods in both runs. The launcher checks the required Java patches in each client log before recording and again after exit. The separate xD3I trial changes VBO quad writes only. The fridge experiment stays off with the current selection.
 - Updated the diagnostic hooks for Lua callbacks, menu Host rendering and loot on B42.23.0. The historical 42.21 optimizer overlay stays isolated.
 - **Fixed:** The client renderer now remembers the south wall cutaway state when deciding whether the neighbouring chunk needs redrawing. Previously it stored the north edge in that slot and could repeatedly mark an unchanged neighbour for redraw.
 

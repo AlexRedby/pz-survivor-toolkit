@@ -635,9 +635,11 @@ function Invoke-OptimizerTrial {
     $comparison = Read-TrialComparison $package
     $compareRevisions = $null -ne $comparison
     $packFolder = $package
+    $requiredJavaPatches = @()
     if ($compareRevisions) {
         if (-not $current -or $OptimizerZip) { throw 'Revision comparison uses the current native renderer. An optimizer ZIP is not supported.' }
         if ($Mode -eq 'Control') { $packFolder = Join-Path $package 'Control' }
+        $requiredJavaPatches = $comparison.$Mode.required_java_patches
         Write-Host ("[Comparison] {0} revision {1}. Native renderer, no xD3I download." -f $Mode,$comparison.$Mode.revision)
     }
     $probe = if ($current) { Get-CurrentTrialProbe $package } else { $null }
@@ -778,7 +780,7 @@ function Invoke-OptimizerTrial {
                 # Stop reading full logs after READY so the launcher adds no polling I/O during capture.
                 if (-not $readyAnnounced -and -not $failureAnnounced) {
                     $sessionText = Read-TrialSessionText $sessionLogs
-                    $state = if ($current) { Get-CurrentTrialReadiness $sessionText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session $contextId -Menu:$Menu -PreviousFailure $failureAnnounced -Manifest $manifest -RequireRestored:([bool]$seedHash) -CompareRevisions:$compareRevisions } else { Get-TrialRunReadiness $sessionText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session -ContextId $contextId -Menu:$Menu -PreviousFailure $failureAnnounced }
+                    $state = if ($current) { Get-CurrentTrialReadiness $sessionText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session $contextId -Menu:$Menu -PreviousFailure $failureAnnounced -Manifest $manifest -RequireRestored:([bool]$seedHash) -CompareRevisions:$compareRevisions -RequiredJavaPatches $requiredJavaPatches } else { Get-TrialRunReadiness $sessionText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session -ContextId $contextId -Menu:$Menu -PreviousFailure $failureAnnounced }
                     $plan.Readiness = $state
                     if ($state.Failed) {
                         $failureAnnounced = $true; $plan.Activation = 'Incomplete'
@@ -816,7 +818,7 @@ function Invoke-OptimizerTrial {
             $process.Refresh()
             $plan.JavaExitCode = $process.ExitCode
             $finalText = Read-TrialSessionText $sessionLogs
-            $plan.Readiness = if ($current) { Get-CurrentTrialReadiness $finalText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session $contextId -Menu:$Menu -PreviousFailure $failureAnnounced -Manifest $manifest -RequireRestored:([bool]$seedHash) -CompareRevisions:$compareRevisions } else { Get-TrialRunReadiness $finalText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session -ContextId $contextId -Menu:$Menu -PreviousFailure $failureAnnounced }
+            $plan.Readiness = if ($current) { Get-CurrentTrialReadiness $finalText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session $contextId -Menu:$Menu -PreviousFailure $failureAnnounced -Manifest $manifest -RequireRestored:([bool]$seedHash) -CompareRevisions:$compareRevisions -RequiredJavaPatches $requiredJavaPatches } else { Get-TrialRunReadiness $finalText $Mode $resolved.Pack.main_revision $resolved.Ids.Count $Session -ContextId $contextId -Menu:$Menu -PreviousFailure $failureAnnounced }
             if ($Mode -eq 'Optimized') {
                 if (-not $plan.Readiness.Ready) {
                     $plan.Activation = 'Incomplete'; Save-TrialPlan $plan $log
