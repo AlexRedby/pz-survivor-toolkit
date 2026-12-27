@@ -55,13 +55,33 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
-### 0.2.246
+### 0.2.251
 
 - Skip hidden pause menu updates after loading a game. The existing menu reopens through Escape, a controller or the Toolkit settings shortcut.
 - Keep a ground-highlight scan cursor only for unfinished piles. Empty tiles and fully checked piles no longer allocate a cursor on every visit.
 - Skip tag, category and retention checks when splitting inventory rows that contain only one physical item. Preserve selection when a previously split stack shrinks.
 - Realistic Dashboard waits for wear textures to become ready before reading their dimensions. Inventory research indicators share the player index and recipe-list reference within each render while tracking recipe changes and expiry.
 - Build the headlight tooltip when the pointer is over the dashboard control. It picks up beam, dashboard and language changes on hover.
+
+### 0.2.250
+
+- Haircuts and beard trims now honor a pending manual selection of belt scissors. They no longer repeat the equip and drop the following command. If the selection is withdrawn, grooming still takes the scissors and restores the previous hand.
+
+### 0.2.249
+
+- Fishing tackle changes now keep a rod already selected from the Back slot in the primary hand without equipping it twice. The hotbar icon stays in place, and the original secondary item can return after the work finishes.
+
+### 0.2.248
+
+- Reduced the cost of moving and canceling pending actions in long queues. Each decision still checks every action and operation token, but skips redundant walks through already verified classes.
+
+### 0.2.247
+
+- Ordinary VRO repairs now respect an earlier command to take or equip the selected work gear, including a welding mask or the primary blowtorch. Both the mechanics menu and detached-part repairs still require the original material costs and the actual repair result before returning borrowed tools.
+
+### 0.2.246
+
+- Heater repair and vehicle salvage now respect an earlier Grab, Wear or Equip command for a welding mask or blowtorch. Tools you fetched stay in your inventory. Toolkit keeps the gear you chose equipped and returns gear borrowed for the job, even with the queue editor off.
 
 ### 0.2.245
 
@@ -2787,7 +2807,7 @@ The older README associates medicine indicators with this label, but no separate
 
 ## Toolkit Java Patches
 
-### 0.2.65
+### 0.2.66
 
 - The client skips repeated searches under missing mod folders while loading an animal animation set. Each new load checks all folders again in the game's usual order.
 - Reduced first-draw work for shopping carts. Known models reuse verified wheel draw ranges when their ordered vertex positions and indices match exactly. Other layouts still undergo the full geometry check.
@@ -2795,6 +2815,10 @@ The older README associates medicine indicators with this label, but no separate
 - The Windows driving trial uses the B42.23.0 xD3I release for VBO quad writes only. Control and Optimized follow the same selected mods. The fridge experiment stays off with the current selection.
 - Updated the diagnostic hooks for Lua callbacks, menu Host rendering and loot on B42.23.0. The historical 42.21 optimizer overlay stays isolated.
 - **Fixed:** The client renderer now remembers the south wall cutaway state when deciding whether the neighbouring chunk needs redrawing. Previously it stored the north edge in that slot and could repeatedly mark an unchanged neighbour for redraw.
+
+### 0.2.65
+
+- Updated the exact Toolkit 0.2.248 queue policy check so the existing compiled checks remain active.
 
 ### 0.2.64
 
