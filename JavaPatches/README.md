@@ -6,6 +6,8 @@ Use the [combined installation guide](../MOD_INSTALL.md) for the complete mod se
 
 ## Included fixes
 
+The performance module ships inside the same two mods. Toolkit handles the menu, dashboard, inventory, highlights and cart spawn checks. Java Patches handles engine and client scan optimizations. Keep the existing mod IDs and load order.
+
 Support for B42.23.0 is partial. The [startup flags](#verify-activation) show which fixes are active. Check `vehicleOwnership` for driver control, `cartSync` for cart movement, `barricadedDoors` for pathfinding, and `itemBatchAdmission` and `itemTransactionClock` for multiplayer transfers. Check `medicalBodyDamage` and `medicalTimedAction` for the patient disconnect guards. For Peek a View 3.0.0, look for `Peek a View FBO render correction applied=true` in the client log.
 
 The clean startup checks on macOS used the [early font bootstrap](../docs/reference/JAVA_PATCHES.md). It requires the separate `PZToolkitFonts.jar` at JVM startup. Check for `Early font phase enabled=true` before the ordinary mod loads.
@@ -58,6 +60,8 @@ On macOS B42.23.0, an isolated menu Host with a client-only ZombieBuddy agent lo
 4. Check the server log before using it for play.
 
 ### Verify activation
+
+Look for `kidsRoomTiles=true` and `worldGenRules=true` on both sides. `cutawaySouthEdge=true` applies to the client only. The Host server reports `cutawaySouthEdge=false`. On clients, `Grid scan filter active` and `Animal animation root filter active` appear on first use with matching inputs.
 
 Find the startup line beginning **`[PZToolkitJavaPatches] Experimental B42.23.0 patch:`** in both client and server logs. It reports separate availability flags, including `zombie`, `vehicleOwnership`, `media`, `radioInventoryOff`, `build`, `video`, `animal`, `equipment`, `cart` and `fluids`. The relevant flags must be `true`; the [patch reference](../docs/reference/JAVA_PATCHES.md) lists additional per-fix checks. Also verify ZombieBuddy's actual transformation messages:
 

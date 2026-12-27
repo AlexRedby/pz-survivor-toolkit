@@ -192,6 +192,7 @@ CHECKS = {'net.alexredby.pztoolkitjavapatches.ItemClassCompatibilityChecks': 'IT
           'net.alexredby.pztoolkitjavapatches.CartGroundingTest': 'CART_GROUNDING_PASS',
           'net.alexredby.pztoolkitjavapatches.CartShoppingTest': 'CART_SHOPPING_PASS',
           'net.alexredby.pztoolkitjavapatches.CartShoppingWheelsTest': 'CART_SHOPPING_WHEELS_PASS',
+          'net.alexredby.pztoolkitjavapatches.CartShoppingLayoutChecks': 'CART_SHOPPING_LAYOUT_PASS',
           'net.alexredby.pztoolkitjavapatches.CartTransitionTest': 'CART_TRANSITION_PASS',
           'net.alexredby.pztoolkitjavapatches.CartTransitionMathTest': 'PASS cart transition world/actor roundtrips',
           'net.alexredby.javapatchfixture.CartBootstrapCheck': 'CART_BOOTSTRAP_PASS'}
@@ -204,6 +205,10 @@ CHECKS['net.alexredby.pztoolkitjavapatches.DryTowelReceiptChecks'] = 'DRY_TOWEL_
 CHECKS['net.alexredby.pztoolkitjavapatches.GroundSackSourceChecks'] = 'GROUND_SACK_SOURCE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks'] = 'VEHICLE_SALVAGE_SANDBOX_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.WashFixSourceChecks'] = 'WASHFIX_SOURCE_CHECKS_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.AnimalAnimationRootsChecks'] = 'ANIMAL_ANIMATION_ROOTS_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.KidsRoomTilesChecks'] = 'KIDS_ROOM_TILES_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.WorldGenRulesChecks'] = 'WORLD_GEN_RULES_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.GridScanChecks'] = 'GRID_SCAN_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueLeafTransferFactsChecks'] = 'QUEUE_LEAF_TRANSFER_FACTS_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueNativeHandStateChecks'] = 'QUEUE_NATIVE_HAND_STATE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.QueueSpatialFactsChecks'] = 'QUEUE_SPATIAL_FACTS_CHECKS_PASS'
@@ -231,6 +236,7 @@ CHECKS['net.alexredby.pztoolkitjavapatches.CartObserverRenderTest'] = 'CART_OBSE
 CHECKS['net.alexredby.pztoolkitjavapatches.CartCapabilityChecks'] = 'CART_CAPABILITY_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.DamnLibraryAnimationChecks'] = 'DAMN_LIBRARY_ANIMATION_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.PeekAViewRenderChecks'] = 'PEEK_A_VIEW_RENDER_CHECKS_PASS'
+CHECKS['net.alexredby.pztoolkitjavapatches.CutawaySouthEdgeChecks'] = 'CUTAWAY_SOUTH_EDGE_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.HostLoaderChecks'] = 'HOST_LOADER_CHECKS_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleStepPoseTest'] = 'VEHICLE_STEP_POSE_PASS'
 CHECKS['net.alexredby.pztoolkitjavapatches.VehicleTransitionRenderTest'] = 'VEHICLE_TRANSITION_RENDER_PASS'
@@ -245,6 +251,8 @@ EXPLICIT_ONLY_CHECKS = {'net.alexredby.pztoolkitjavapatches.AnimalMeatDelegateCh
                         'net.alexredby.pztoolkitjavapatches.DamnLibraryBatteryRecipeChecks',
                         'net.alexredby.pztoolkitjavapatches.VehicleSalvageSandboxChecks',
                         'net.alexredby.pztoolkitjavapatches.WashFixSourceChecks',
+                        'net.alexredby.pztoolkitjavapatches.GridScanChecks',
+                        'net.alexredby.pztoolkitjavapatches.CartShoppingLayoutChecks',
                         'net.alexredby.pztoolkitjavapatches.WashWaterRuleChecks',
                         'net.alexredby.pztoolkitjavapatches.QueueOwnershipChecks',
                         'net.alexredby.pztoolkitjavapatches.QueueHandEventFactsChecks',
@@ -522,7 +530,7 @@ def check_sources(names):
 MOD_INFO = {
     'name': 'Toolkit Java Patches (Experimental)',
     'id': 'PZToolkitJavaPatches',
-    'version': '0.2.65',
+    'version': '0.2.66',
     'author': 'AlexRedby',
     'versionMin': '42.23',
     'versionMax': '42.23',

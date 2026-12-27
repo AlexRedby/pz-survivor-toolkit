@@ -50,12 +50,16 @@ function carts.getOutdoorCartPool()
     if not square then return {} end
     local cx, cy = math.floor(square:getX() / 8), math.floor(square:getY() / 8)
     local nearby = {}
-    -- Reuse the upstream building index; three chunks also cover adjacent parking lots.
+    -- Three chunks also cover adjacent parking lots. Most positions have no buildings.
     for x = cx - 3, cx + 3 do
+        local prefix = x .. ","
         for y = cy - 3, cy + 3 do
-            for _, key in ipairs(spawning._chunkBuildingIndex[x .. "," .. y] or {}) do
-                for _, entry in ipairs(spawning._candidateBuildings[key].entries) do
-                    nearby[entry.type] = true
+            local keys = spawning._chunkBuildingIndex[prefix .. y]
+            if keys then
+                for _, key in ipairs(keys) do
+                    for _, entry in ipairs(spawning._candidateBuildings[key].entries) do
+                        nearby[entry.type] = true
+                    end
                 end
             end
         end

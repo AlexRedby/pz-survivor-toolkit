@@ -55,6 +55,13 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.251
+
+- Stop updating the initially hidden pause menu after loading a world. Escape, controller input and Toolkit settings still reopen it.
+- Keep a ground highlight cursor only for unfinished piles. Skip stack splitting for single items while preserving selection.
+- Wait for Realistic Dashboard's wear textures to load before reading their dimensions. Build the headlight tooltip on hover.
+- Avoid temporary lists for empty areas when checking outdoor cart spawns. Parking range and spawn rules are unchanged.
+
 ### 0.2.250
 
 - Haircuts and beard trims now honor a pending manual selection of belt scissors. They no longer repeat the equip and drop the following command. If the selection is withdrawn, grooming still takes the scissors and restores the previous hand.
@@ -2798,6 +2805,14 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.66
+
+- Fixed repeated redraws of neighboring chunks when the renderer remembered the north wall state for the south edge.
+- Use direct comparisons for simple map tile rules and reuse the furniture names for children's room checks. Rule order, random draws and live object checks are unchanged.
+- Skip repeated searches in missing mod folders within a single animal animation load. Each load checks the folders again.
+- Use known wheel ranges on first draw for exact shopping cart meshes. Other models still get the full geometry check.
+- Reduce client scans by Gas Pump Indicator, Better Generator Info and Plumbed Sink Mains Fix on squares with no matching objects. Unrecognized scripts and the Host server keep the original handlers.
 
 ### 0.2.65
 

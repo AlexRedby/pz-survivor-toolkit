@@ -1,6 +1,7 @@
 package net.alexredby.pztoolkitjavapatches
 
 import me.zed_0xff.zombie_buddy.Accessor
+import net.alexredby.pztoolkitjavapatches.performance.PerformancePatches
 import org.joml.Matrix4f
 import zombie.characters.CharacterTimedActions.LuaTimedActionNew
 import zombie.characters.IsoGameCharacter
@@ -414,6 +415,7 @@ internal object MainSupport {
         val itemBatches = ItemBatchAdmission.install(ItemBatchAdmission.SUPPORTED)
         val itemClock = ItemTransactionClock.install(ItemTransactionClock.SUPPORTED)
         val hostLoader = HostLoader.install()
+        val performance = PerformancePatches.install()
         // Define before patch registration: recursive loads during another transform bypass
         // instrumentation.
         if (Main.CART_SUPPORTED || Main.CART_RENDER_SUPPORTED)
@@ -484,6 +486,12 @@ internal object MainSupport {
                 CraftBenchReferences.SUPPORTED +
                 ", barricadedDoors=" +
                 BarricadedDoorPaths.SUPPORTED +
+                ", cutawaySouthEdge=" +
+                performance.cutawaySouthEdge +
+                ", kidsRoomTiles=" +
+                performance.kidsRoomTiles +
+                ", worldGenRules=" +
+                performance.worldGenRules +
                 ", hostLoader=" +
                 hostLoader,
         )
