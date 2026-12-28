@@ -1226,10 +1226,51 @@ do
     counts={};draw(view)
     assert(counts.previewMove==1 and not counts.previewCancel and not counts.evaluateMove,
         'a drag previews its actual operation boundary once without authoritative snapshots')
+    local firstHint=viewList.previewText
+    local function dragOver(index,offset)
+        viewList.mouseY=viewList:topOfItem(index)+offset
+        viewList.mouseoverselected=index
+        viewList:onMouseMove(0,1)
+        draw(view)
+        assert(viewList.previewText.target==viewList.items[index].item and viewList.previewText.after==viewList.dropAfter)
+    end
+    previewClock=previewClock+100
+    for pass=1,5 do dragOver(4,16);dragOver(2,16) end
+    assert(counts.previewMove==2 and viewList.previewText==firstHint and not counts.evaluateMove,
+        'alternating drop targets should reuse their own display hints')
+    local previous=viewList.previousDropText
+    assert(previous and not previous.allowed and not previous.snapshot and not previous.blocker and not previous.resource)
+    previewClock=previewClock+140;dragOver(4,16);dragOver(2,16)
+    previewClock=previewClock+11;dragOver(4,16)
+    assert(counts.previewMove==2 and viewList.previewText==previous and not viewList.previousDropText,
+        'expiry of the foremost hint must not invalidate a younger alternate')
+    dragOver(2,16)
+    assert(counts.previewMove==3 and viewList.previewText~=firstHint,'swapping targets must not extend a hint lifetime')
+    previewClock=previewClock+99
+    dragOver(4,16);dragOver(2,16)
+    assert(counts.previewMove==4,'each target must expire independently')
+    viewQueue.toolkitOperationGeneration=(viewQueue.toolkitOperationGeneration or 0)+1
+    dragOver(4,16);dragOver(2,16)
+    assert(counts.previewMove==6,'a new operation generation must discard both drop hints')
+    dragOver(2,viewList.items[2].height-1)
+    assert(counts.previewMove==7,'a different insertion side must not inherit the previous hint')
     viewList.mouseInside=false;counts={};draw(view)
     assert(not next(counts),'a stale drag target outside the list must not trigger a preview')
-    viewList:clearGesture()
-    assert(not viewList.previewText,'clearing a gesture releases presentation identities too')
+    viewList.mouseInside=true
+    dragOver(4,16);dragOver(2,16);dragOver(4,16)
+    local dragged,original=viewList.dragAction,{}
+    for i,member in ipairs(viewQueue.queue) do original[i]=member end
+    assert(viewList.previousDropText and not viewList.previewText.reason)
+    dragged.onCancelFunc=function() error('a changed drag callback must never run') end
+    counts={}
+    viewList:onMouseUp(viewList.mouseX,viewList.mouseY)
+    assert(counts.evaluateMove==1 and not counts.previewMove and #original==#viewQueue.queue,
+        'release must revalidate after crossing back to a previously allowed target')
+    for i,member in ipairs(original) do
+        assert(viewQueue.queue[i]==member,'a cached hint must never commit a stale drag')
+    end
+    dragged.onCancelFunc=nil
+    assert(not viewList.previewText and not viewList.previousDropText,'clearing a gesture releases presentation identities too')
     for name,callback in pairs(saved) do policy[name]=callback end
     operations.bounds=bounds
     getTimestampMs=timestamp

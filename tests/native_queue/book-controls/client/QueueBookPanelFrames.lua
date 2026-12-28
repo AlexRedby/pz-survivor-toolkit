@@ -13,7 +13,7 @@ local function rowFor(list, action)
     error('panel frame target missing: '..action.Type)
 end
 
-local function attach(panel, mark, toolkit, q, reader, volume, equip, clock)
+local function attach(panel, mark, toolkit, q, reader, volume, equip, clock, cost)
     panel:addToUIManager()
     panel:update()
     local list = panel.list
@@ -94,15 +94,23 @@ local function attach(panel, mark, toolkit, q, reader, volume, equip, clock)
         else
             list:onMouseMoveOutside(-1,-1)
         end
-        local started = clock()
-        current.inputMs = started - before
+        current.inputMs = clock() - before
         -- Delegate only during this list draw. Restore even if a callback fails.
         assert(policy.previewMove == move and policy.previewCancel == cancel, 'preview binding changed')
+        local cpu, bytes, collections, gcMs
+        if cost then cpu, bytes, collections, gcMs = cost() end
+        local started = clock()
         policy.previewMove, policy.previewCancel = previewMove, previewCancel
         local ok, problem = pcall(draw, list)
         policy.previewMove, policy.previewCancel = move, cancel
         current.drawMs = clock() - started
         assert(ok, tostring(problem))
+        if cost then
+            local nowCpu, nowBytes, nowCollections, nowGc = cost()
+            assert(cpu and nowCpu, 'JVM draw costs unavailable')
+            current.cost = {threadCpuNs=nowCpu-cpu, threadBytes=nowBytes-bytes,
+                jvmCollections=nowCollections-collections, jvmCollectionMs=nowGc-gcMs}
+        end
         if over then
             local hint = list.previewText
             assert(hint and hint.kind == (dragging and 'move' or 'cancel')
@@ -136,13 +144,14 @@ local function attach(panel, mark, toolkit, q, reader, volume, equip, clock)
     end
 end
 -- The outer tick cannot call the poller's abort path until setup returns.
-function M.start(toolkit, q, player, reader, volume, equip, clock)
+function M.start(toolkit, q, player, reader, volume, equip, clock, costs)
     local mark = assert(bookControlsMarkFrame, 'native frame observer missing')
     assert(type(mark) == 'function', 'unexpected frame observer')
     local panel = toolkit.ActionQueuePanel:new(80,80,460,640)
     panel.queue, panel.playerNum = q, player:getPlayerNum()
     panel:initialise()
-    local ok, poll = pcall(attach, panel, mark, toolkit, q, reader, volume, equip, clock)
+    local cost = costs and assert(bookControlsPanelCost, 'native draw counters missing')
+    local ok, poll = pcall(attach, panel, mark, toolkit, q, reader, volume, equip, clock, cost)
     if not ok then
         panel:removeFromUIManager()
         error(poll, 0)

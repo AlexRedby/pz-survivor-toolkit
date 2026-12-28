@@ -5,6 +5,7 @@ import re
 import shutil
 
 from .. import report, mod_inputs
+from . import legacy_profile
 
 
 SUITE = 'quartermaster-presets'
@@ -34,6 +35,9 @@ def validate(selection):
             or not set(MODS) <= set(selection.get('mods', []))):
         raise ValueError('Quartermaster requires one supported SP case and one EN/RU client')
     options = selection.get('options', {})
+    legacy = options.get('legacy_profile', False)
+    if type(legacy) is not bool or legacy and selection['suite'] != SUITE:
+        raise ValueError('legacy_profile is a boolean for the SP preset seed and reload pair')
     if options.get('world_template') or bool(options.get('seed_run')) != (selection['cases'] == ['reload']):
         raise ValueError('Quartermaster reload requires seed_run; both cases create a fresh world')
 
@@ -68,6 +72,7 @@ def _seed(selection):
     runtime = report.read_json(root / 'runtime.json')
     if (initial.get('suite') != SUITE or initial.get('cases') != ['seed'] or initial.get('kind') != 'sp'
             or initial.get('mods') != selection['mods'] or initial.get('languages') != selection['languages']
+            or initial.get('options', {}).get('legacy_profile', False) is not selection['options'].get('legacy_profile', False)
             or Path(runtime['roles']['client1']['cache']) != root / 'client1'):
         raise ValueError('Quartermaster seed must have matching mods/language and its own SP cache')
     fresh = report.build_report(root, {'suites': definitions()})
@@ -88,6 +93,8 @@ def _seed(selection):
 def sources(project, selection):
     paths = sorted((Path(project) / 'tests/native_queue' / selection['suite']).rglob('*.lua'))
     paths.append(Path(project) / 'tests/native_queue/startup/client/ZZStartup.lua')
+    if selection.get('options', {}).get('legacy_profile'):
+        paths.extend([Path(legacy_profile.__file__), Path(legacy_profile.craft_wishlist.__file__)])
     if selection['suite'] == TRANSFER_SUITE:
         from . import quartermaster_placement
         paths += [Path(project) / 'tests/native_queue/health/shared/QueueHealthEvents.lua',
@@ -99,6 +106,8 @@ def sources(project, selection):
     if selection['cases'] == ['reload']:
         seed, stores = _seed(selection)
         paths.extend(stores.values())
+        if selection['options'].get('legacy_profile'):
+            paths.extend(legacy_profile.wishlist_sources(seed / 'client1'))
         paths += [seed / name for name in ('selection.json', 'runtime.json', 'execution.json', 'manifest.json',
                             'source-manifest.json', 'snapshot-hashes.json', 'client1-launch.log')]
     return paths
@@ -115,6 +124,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         shared = client.parent / 'shared'
         shared.mkdir(parents=True, exist_ok=True)
         shutil.copy2(Path(project) / 'tests/native_queue/health/shared/QueueHealthEvents.lua', shared)
+    seed = None
     if selection['cases'] == ['reload']:
         seed, stores = _seed(selection)
         if Path(report.read_json(seed / 'runtime.json')['game']) != Path(game):
@@ -128,6 +138,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             target.parent.mkdir(parents=True, exist_ok=True)
             with source.open('rb') as reader, target.open('xb') as writer:
                 shutil.copyfileobj(reader, writer)
+    if selection.get('options', {}).get('legacy_profile'):
+        legacy_profile.stage(cache, seed / 'client1' if seed else None)
 
 
 def complete(selection, role, text):
@@ -156,6 +168,7 @@ def verify(root, selection, catalog):
         revisions = [revision for _, _, revision, _, _ in matches]
         creators = [creator for _, _, _, creator, _ in matches]
         stores = _stores(root / 'client1')
+        seed = None
         if case == 'reload':
             seed, previous_stores = _seed(selection)
             previous = (seed / 'client1-launch.log').read_text(errors='replace')
@@ -164,12 +177,15 @@ def verify(root, selection, catalog):
             if (previous_stores.keys() != stores.keys()
                     or any(source.read_bytes() != stores[path].read_bytes() for path, source in previous_stores.items())):
                 raise ValueError('Reload changed the persisted global store files')
+        if selection.get('options', {}).get('legacy_profile'):
+            legacy_profile.verify(root / 'client1', text, stores, seed / 'client1' if seed else None)
     except (OSError, ValueError, KeyError) as error:
         issues.append(str(error))
     return {'issues': issues, 'outcomes': [{'actor': 'client1', 'case': selection['cases'][0],
             'status': 'failed' if issues else 'passed', 'reason': '; '.join(issues)}],
             'evidence': {'generations': generations, 'revisions': revisions, 'creators': creators,
                          'stores': [path.as_posix() for path in stores],
+                         'legacy_profile': selection.get('options', {}).get('legacy_profile', False) and not issues,
                          'limits': ['SP global stores in a fresh world; no Host or physical UI input coverage.']}}
 
 

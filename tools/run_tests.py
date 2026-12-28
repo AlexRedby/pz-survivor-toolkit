@@ -32,6 +32,8 @@ NATIVE_TAG_TESTS = (
 REQUIRED_INPUTS = {
     "test_action_queue_inventory_repair_pending.lua": (("native_action_root", "cleanui_inventory_pane"),
                                                      "--game and --cleanui-inventory-pane (or a complete --pack-lock)"),
+    "test_action_queue_vehicle_repair.lua": (("native_action_root", "cleanui_inventory_pane"),
+                                             "--game and --cleanui-inventory-pane (or a complete --pack-lock)"),
     "test_action_queue_smart_radial_alarm.lua": (("native_action_root", "smart_radial_source"),
                                                     "--game and --smart-radial-source (or a complete --pack-lock)"),
     "test_action_queue_preparation_cancel.lua": ("native_action_root", "--game or --native-action-root"),
@@ -115,6 +117,7 @@ DEFAULT_NATIVE_ONLY = {
 # Completion receipts are separate from input availability. A supplied source
 # cannot prove that its conditional assertions actually ran.
 SOURCE_CHECKS = {'test_action_queue_inventory_repair_pending.lua': ('source-contract',),
+ 'test_action_queue_vehicle_repair.lua': ('native-repair-part', 'clean-ui-repair-part'),
  'test_action_queue_smart_radial_alarm.lua': ('radial-contract',),
  'test_device_action_target.lua': ('source-contract',), 'test_action_queue_spatial_execution.lua': ('source-contract',),
  'test_action_queue_consumable_restoration.lua': ('source-contract',),

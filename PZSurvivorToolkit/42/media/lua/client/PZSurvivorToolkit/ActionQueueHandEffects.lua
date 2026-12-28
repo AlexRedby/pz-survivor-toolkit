@@ -14,7 +14,7 @@ local idle,globals,dispatchAPI=toolkitEquipEventDispatchIdle,toolkitEquipGlobals
 local quiet=toolkitEquipNativeQuiet
 local ownership=toolkitEquipHandOwnershipQuiet
 local capture,closure,matches=Proof.captureBindings,Proof.closure,Proof.matches
-local registered,revalidate,archery=Events.registeredCallbacks,Events.registeredCallbacksMatch,Events.archeryTrackingAbsent
+local registered,revalidate,archeryCallbacks=Events.registeredCallbacks,Events.registeredCallbacksMatch,Events.archeryCallbacks
 local certify
 local trusted={}
 local names={'snow','neat','neatState','carts','cartsCore','cartsForceDrop','equipWeapon','fishing','radio','bowPresentation','bowDurability','archeryContract','archeryState','bowReload','radioSelected'}
@@ -36,7 +36,7 @@ local function bootstrap()
  if not plain(_G)or not plain(Toolkit)or not plain(Effects)or not plain(Proof)or not plain(Recipes)or not plain(Events)
   or PZSurvivorToolkit~=Toolkit or Toolkit.ActionQueueHandEffects~=Effects or Effects.certify~=certify
   or not recipesUnchanged()or Toolkit.ActionQueueHandEvents~=Events or Events.registeredCallbacks~=registered or Events.registeredCallbacksMatch~=revalidate
-  or Events.archeryTrackingAbsent~=archery or Proof.captureBindings~=capture or Proof.closure~=closure or Proof.matches~=matches
+  or Events.archeryCallbacks~=archeryCallbacks or Proof.captureBindings~=capture or Proof.closure~=closure or Proof.matches~=matches
   or toolkitLuaMetatableMatches~=meta or toolkitLuaCaptureFactsMatch~=facts or toolkitLuaCaptureFactsApiMatches~=factsAPI
   or toolkitEquipEventDispatchIdle~=idle or toolkitEquipGlobalsTrusted~=globals or toolkitEquipEventDispatchApiMatches~=dispatchAPI
   or toolkitEquipNativeQuiet~=quiet or toolkitEquipHandOwnershipQuiet~=ownership
@@ -49,12 +49,12 @@ local function bootstrap()
   'toolkitEquipEventDispatchIdle','toolkitEquipGlobalsTrusted','toolkitEquipEventDispatchApiMatches','toolkitEquipNativeQuiet','toolkitEquipHandOwnershipQuiet',
   'SaucedCarts','Fishing','NEQ_State','NEQ_HideEquipped','WPANC','ISRadioWindow','ItemTag','isForceDropHeavyItem','forceDropHeavyItems'}},
   {owner=Toolkit,keys={'ActionQueueHandEffects','ActionQueueHandEvents'}},{owner=Effects,exact=true},{owner=Recipes,exact=true},
-  {owner=Proof,keys={'captureBindings','closure','matches'}},{owner=Events,keys={'registeredCallbacks','registeredCallbacksMatch','archeryTrackingAbsent'}}})
+  {owner=Proof,keys={'captureBindings','closure','matches'}},{owner=Events,keys={'registeredCallbacks','registeredCallbacksMatch','archeryCallbacks'}}})
 end
 local function inspect(actor,items)
  if trusted.helpers==nil then
-  if not matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEventRecipes.lua',3522166761,'PZSurvivorToolkit',true)then return end
-  if not matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEvents.lua',2531317592,'PZSurvivorToolkit',true)then return end
+  if not matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEventRecipes.lua',2168610935,'PZSurvivorToolkit',true)then return end
+  if not matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEvents.lua',2666381800,'PZSurvivorToolkit',true)then return end
   trusted.helpers=true
  end
  local watch=bootstrap()
@@ -86,6 +86,12 @@ local function inspect(actor,items)
   end
  end
  local carts=SaucedCarts
+ local bowCallbacks,bowWatch
+ if needed.archeryState then
+  if kind(archeryCallbacks)~='function'then return end
+  bowCallbacks,bowWatch=archeryCallbacks()
+  if not bowCallbacks or not bowWatch then return end
+ end
  if carts~=nil then needed.cartsCore=true;needed.cartsForceDrop=true end
  -- Source input may reenter through file readers. Discard all observations
  -- made before this boundary and revalidate every public/private input below.
@@ -102,9 +108,6 @@ local function inspect(actor,items)
   end
   if not trusted[name]then return end
  end
- local needsArchery=false
- for _,entry in array(selected)do if entry.profile=='archery'then needsArchery=true end end
- if needsArchery then archery(actor)end
  local public={}
  local function own(owner,keys)
   if not plain(owner)then return false end
@@ -129,7 +132,7 @@ local function inspect(actor,items)
  if kind(input)~='function'or kind(publicWatch)~='function'then return end
  -- Recipes are private decision inputs. Build their DAGs once after source
  -- readers and public capture, but observe every live fact again in check().
- if not recipesUnchanged()or not watch()or not input()or not publicWatch()then return end
+ if not recipesUnchanged()or not watch()or not input()or not publicWatch()or (bowWatch and not bowWatch())then return end
  local recipes={isForceDropHeavyItem=factories.isForceDropHeavyItem()}
  if carts~=nil then
   recipes.cartsIsCart=factories.cartsIsCart(type)
@@ -165,8 +168,12 @@ local function inspect(actor,items)
    if not recipes[name]then recipes[name]=factories[name](contract,bowReload)end
   end
  end
+ if bowCallbacks then
+  recipes.archery=factories.archeryTracking(actor,recipes.archeryPrimary,recipes.archerySecondary)
+ end
  local function check()
   if not recipesUnchanged()or not watch()or not input()or not publicWatch()or globals()~=true or idle()~=true
+   or (bowWatch and not bowWatch())
    or revalidate(snapshot)~=true or isClient()or isServer()or isMultiplayer()or quiet(actor,items)~=true then return false end
   -- Snow's ownership helper can otherwise enter native recursive containment,
   -- which may repair inventory contents. Keep that path outside this effect
@@ -182,6 +189,13 @@ local function inspect(actor,items)
    if not instanceof(item,'InventoryItem')
     or instanceof(item,'Radio')or item:getFullType()=='Base.Primitive_Bow'
     or carts and carts.CartTypes[item:getFullType()]~=nil then return false end
+  end
+  if bowCallbacks then
+   if not contract or not bowReload or contract.BowFullType~='Base.Primitive_Bow'
+    or not shape(contract.isPlayerCharacter,recipes.archeryPlayerCharacter)
+    or not shape(bowReload.isPrimitiveBow,recipes.bowReloadPrimitiveBow)
+    or not shape(contract.isPrimitiveBow,recipes.archeryPrimitiveBow)
+    or facts(bowCallbacks,recipes.archery)~=true then return false end
   end
   local checked={}
   for _,entry in array(selected)do
@@ -210,17 +224,10 @@ local function inspect(actor,items)
     elseif profile~='archery'then return false end
     checked[cb]=true
    end
-   if profile=='archery'then
-    local state=wp and wp.BowState
-    if not plain(state)or cb~=state[entry.phase=='primary'and'onEquipPrimary'or'onEquipSecondary']or archery(actor)~=true
-     or not contract or not bowReload or contract.BowFullType~='Base.Primitive_Bow'
-     or not shape(contract.isPlayerCharacter,recipes.archeryPlayerCharacter)
-     or not shape(bowReload.isPrimitiveBow,recipes.bowReloadPrimitiveBow)
-     or not shape(contract.isPrimitiveBow,recipes.archeryPrimitiveBow)
-     or not shape(cb,entry.phase=='primary'and recipes.archeryPrimary or recipes.archerySecondary)then return false end
-   end
+   if profile=='archery'and cb~=bowCallbacks[entry.phase=='primary'and 1 or 2]then return false end
   end
   return watch()and input()and publicWatch()and revalidate(snapshot)==true and idle()==true
+   and(not bowWatch or bowWatch())
    and(not prepared.snow or ownership(actor)==true)
  end
  if check()then return check end

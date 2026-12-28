@@ -875,6 +875,40 @@ assert(ids.baseline.primary==false and ids.baseline.secondary==74 and ids.baseli
             changed = copy.deepcopy(action); mutate(changed)
             self.assertTrue(v.lifecycle_errors(changed, 'mp'))
 
+    def test_short_host_return_needs_the_entire_paid_transaction_and_authority(self):
+        ids = dict(case='restore-success', bag=dict(id=42), items={'razor': dict(id=73, type='Base.Razor')})
+        physical = dict(case=ids['case'], role='returned', at=20, authority=False, itemId=73, itemType='Base.Razor',
+                        source='root', destination=42, sourceCount=0, destinationCount=1, canonical=True, bagCanonical=True)
+        authority = dict(transfers=[dict(physical, authority=True, role='pickup', source=42, destination='root', at=1),
+                                    dict(physical, authority=True)])
+        paid = dict(at=20, boundary='begin-perform', transaction=7, done=True, rejected=False, duration=9,
+                    physical=physical, itemState='canonical-replica', itemExact=True, itemCanonical=True,
+                    nativeRef='native', operationRef='episode', nativeSame=True, actorSame=True, operationSame=True,
+                    sourceSame=True, destinationSame=True, queueSame=True, rootSame=True)
+        pending = dict(paid, at=10, boundary='poll', done=False, itemState='original', duration=0,
+                       physical=dict(physical, at=10, sourceCount=1, destinationCount=0))
+        retired = dict(paid, at=22, boundary='finish-perform', transaction=0, done=False, duration=False)
+        action = dict(role='returned', nativeRef='native', operationRef='episode', ack=[], started=True, allocated=True,
+                      startedAt=11, progress=False, effectiveDuration=9, transfers=[pending, paid, retired],
+                      events=[dict(boundary='begin', phase='perform', at=21, nativeRef='native'),
+                              dict(boundary='finish', phase='perform', at=23, nativeRef='native', succeeded=True)])
+        self.assertTrue(v.return_between_polls(action, ids, 'mp', authority))
+        self.assertFalse(v.return_between_polls(action, ids, 'sp', authority))
+        for mutate in (lambda a: a.update(role='pickup'), lambda a: a.pop('progress'),
+                       lambda a: a.update(started=False), lambda a: a.update(startedAt=21),
+                       lambda a: a['transfers'].pop(0), lambda a: a['transfers'][0].update(transaction=6),
+                       lambda a: a['transfers'][0]['physical'].update(sourceCount=0, destinationCount=1),
+                       lambda a: a['transfers'][1].update(done=False), lambda a: a['transfers'][1].update(duration=8),
+                       lambda a: a['transfers'][1]['physical'].update(itemId=99),
+                       lambda a: a['transfers'][1].update(itemCanonical=False),
+                       lambda a: a['transfers'][2].update(transaction=7),
+                       lambda a: a['events'][1].update(succeeded=False)):
+            changed = copy.deepcopy(action)
+            mutate(changed)
+            self.assertFalse(v.return_between_polls(changed, ids, 'mp', authority))
+        authority['transfers'].pop()
+        self.assertFalse(v.return_between_polls(action, ids, 'mp', authority))
+
     def test_host_transfer_uses_inventory_transaction_and_canonical_identity(self):
         # Sub-schema observations only; these are not native run/pass receipts.
         ids = dict(case='restore-success', bag=dict(id=42), items={'razor': dict(id=73, type='Base.Razor')})

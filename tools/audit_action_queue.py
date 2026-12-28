@@ -113,19 +113,20 @@ def registry(project):
 def declared_behavior(project):
     names = set()
     folder = project / "PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit"
+    literal = re.compile(r"""(["'])([^"'\r\n]+)\1""")
     for path in folder.glob("ActionQueue*.lua"):
         if path.name == "ActionQueueDefinitions.lua":
             continue
         text = read(path)
         names.update(re.findall(r"registerNative\(\s*[\"']([^\"']+)", text))
-        for body in re.findall(r"types\s*=\s*\{([^}]*)\}", text):
-            names.update(re.findall(r"[\"']([^\"']+)", body))
+        for body in re.findall(r"\btypes\s*=\s*\{([^}]*)\}", text):
+            names.update(match[2] for match in literal.finditer(body))
         for body in re.findall(r"for\s+_,\s*name\s+in\s+ipairs\(\{([^}]*)\}\)\s+do\s+registerNative\(name", text):
-            names.update(re.findall(r"[\"']([^\"']+)", body))
+            names.update(match[2] for match in literal.finditer(body))
     return names
 
 
-def audit(project=ROOT, native=None, workshop=None, ini=None, version=None):
+def audit(project=ROOT, native=None, workshop=None, ini=None, version=None, *, ledger_paths=None):
     if version is None:
         game = native.parent.parent if native and native.is_dir() else None
         version = DEFAULT_GAME_VERSION
@@ -159,10 +160,17 @@ def audit(project=ROOT, native=None, workshop=None, ini=None, version=None):
             row["presentation_fallback"] = "safe Type fallback; behavior remains closed; presentation review required"
             if row["origin"] == "native":
                 errors.append("Native action missing explicit presentation: " + row["type"])
-    return {"native_status": "FOUND" if native and native.is_dir() else "SKIP: installed game sources not supplied or unavailable",
-            "actions": actions, "mods": mods, "registry_types": len(presentations),
-            "errors": sorted(set(errors)), "native_translation_checks_skipped": sorted(set(unavailable)),
-            "evidence": "Source census and runtime presentation registry only; behavior declarations do not prove safe execution."}
+    result = {"native_status": "FOUND" if native and native.is_dir() else "SKIP: installed game sources not supplied or unavailable",
+              "actions": actions, "mods": mods, "registry_types": len(presentations),
+              "errors": sorted(set(errors)), "native_translation_checks_skipped": sorted(set(unavailable)),
+              "evidence": "Source census and runtime presentation registry only; behavior declarations do not prove safe execution."}
+    if ledger_paths is not None:
+        if __package__:
+            from .queue_checks import action_ledger
+        else:
+            from queue_checks import action_ledger
+        result['ledger'] = action_ledger.build(project, result, presentations, behavior, ledger_paths)
+    return result
 
 
 def main():
@@ -175,6 +183,9 @@ def main():
                         help="override the detected engine for mod selection "
                              "(source-only default: %s)" % ".".join(map(str, DEFAULT_GAME_VERSION)))
     parser.add_argument("--output", type=Path, help="write JSON catalog; default prints it")
+    parser.add_argument("--ledger", action="store_true", help="include scoped contracts and the scenario matrix")
+    parser.add_argument("--ledger-report", type=Path, action="append", default=[],
+                        help="join an original native report.json and its sealed evidence, repeatable, implies --ledger")
     parser.add_argument("--require-native", action="store_true", help="treat missing native sources as an unfinished release gate")
     args = parser.parse_args()
     version = None
@@ -183,8 +194,10 @@ def main():
             parser.error("--game-version must be numeric, e.g. 42.23")
         version = tuple(map(int, args.game_version.split(".")))
     try:
-        result = audit(args.project_root, args.native_root, args.workshop_root, args.selected_ini, version)
-    except (OSError, ValueError, RuntimeError) as error:
+        paths = args.ledger_report if args.ledger or args.ledger_report else None
+        result = audit(args.project_root, args.native_root, args.workshop_root, args.selected_ini, version,
+                       ledger_paths=paths)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         parser.exit(1, str(error) + "\n")
     output = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     if args.output:

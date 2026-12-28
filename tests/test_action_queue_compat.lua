@@ -97,6 +97,7 @@ assert(loadstring(read(NativeActionRoot .. '/client/TimedActions/ISTimedActionQu
 assert(loadstring(read(NativeActionRoot .. '/client/TimedActions/ISQueueActionsAction.lua'),'@media/lua/client/TimedActions/ISQueueActionsAction.lua'))()
 local walkSource=read(NativeActionRoot .. '/shared/luautils.lua')
 assert(loadstring(assert(walkSource:match('(function luautils.walkAdj%(playerObj, square, keepActions, excludeList%).-\nend)')),'@media/lua/shared/luautils.lua'))()
+assert(loadstring(assert(walkSource:match('(function luautils.walkAdjObject.-\nend)')),'@media/lua/shared/luautils.lua'))()
 assert(loadstring(assert(walkSource:match('(luautils.getCorrectSquareForWall = function%(playerObj, square%).-\nend)')),'@media/lua/shared/luautils.lua'))()
 local nativeWalk=luautils.walkAdj
 local nativeClears=0
@@ -245,6 +246,7 @@ local operations, definitions = PZSurvivorToolkit.ActionQueueOperations, PZSurvi
 local sharedApproach=assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueApproach.lua'))()
 assert(sharedApproach.install()and sharedApproach.nativeHelper(luautils,'walkAdj',luautils.walkAdj)==nativeWalk)
 nativeWalk=luautils.walkAdj
+local nativeWalkObject=luautils.walkAdjObject
 local adoptReturns, returnAdoptions = operations.adoptReturnMethods, 0
 operations.adoptReturnMethods = function(...)
     assert(adoptReturns(...), 'actual Better Containers wrappers must remain recognized native returns')
@@ -372,10 +374,13 @@ require = function(module)
     elseif module == 'Neat_Crafting/NC_CraftActionPanel' or module == 'Neat_Crafting/NC_VanillaInputTransfer'
         or module == 'Neat_Crafting/NC_ReturnToPlace' then id, branch = 'Neat_Crafting', 'client/'
     elseif module == 'Project_Cook/PJCK_CookingEligibility' or module == 'Project_Cook/Compatibility/PJCK_Compat'
+        or module == 'Project_Cook/PJCK_ReturnToWorld' or module == 'Project_Cook/CommonUnit/PJCK_UIHelper'
         or module == 'Project_Cook/PJCK_Config' or module:match('^Project_Cook/HandCraftPanel/PJCK_CraftActionPanel') or module:match('^Project_Cook/EvolvedRecipePanel/') then id, branch = 'Project_Cook', 'client/'
-    elseif module == 'Project_Cook/PJCK_FrozenCooking' or module == 'Project_Cook/PJCK_EvolvedSpiceGuard' then id, branch = 'Project_Cook', 'shared/'
+    elseif module == 'Project_Cook/PJCK_FrozenCooking' or module == 'Project_Cook/PJCK_EvolvedSpiceGuard'
+        or module == 'Project_Cook/PJCK_ReturnPlacedItemAction' then id, branch = 'Project_Cook', 'shared/'
     elseif module:match('^ISUI/WMI_') and module ~= 'ISUI/WMI_Compat_TABAS' then id, branch = 'WashFix', 'client/'
-    elseif module == 'TimedActions/WMI_PatchWashClothing' then id, branch = 'WashFix', 'shared/'
+    elseif module == 'TimedActions/ISWashYourself' then return nativeClass('ISWashYourself')
+    elseif module == 'TimedActions/WMI_PatchWashClothing' or module == 'TimedActions/WMI_WashYourself' then id, branch = 'WashFix', 'shared/'
     elseif module == 'PZSurvivorToolkit/ActionQueueTransfers' then
         return PZSurvivorToolkit.ActionQueueTransfers or assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..module..'.lua'))()
     elseif module == 'PZSurvivorToolkit/ActionQueueLifecycle' then
@@ -487,7 +492,10 @@ player.getPerkLevel=function() return 0 end
 player.getX=function() return 0 end; player.getY=function() return 0 end
 getSpecificPlayer = function() return player end
 getGameVersion = function() return '42.23.0' end
-local sink = {class = 'IsoObject', getSquare = function() return square end, getObjectIndex = function() return 1 end}
+local sink = {class = 'IsoObject', getSquare = function() return square end, getObjectIndex = function() return 1 end,
+    getFluidAmount = function() return 100 end}
+player.getHumanVisual = function() return {getBlood=function()return .4 end,getDirt=function()return 0 end} end
+BloodBodyPartType = {MAX={index=function()return 1 end},FromIndex=function(index)return index end}
 local queue = ISTimedActionQueue.getTimedActionQueue(player)
 local completed = queue.onCompleted
 queue.onCompleted = function(self, action) if not operations.deferCompletion(self, action) then return completed(self, action) end end
@@ -713,8 +721,10 @@ assert(queue.queue[1]==front and queue.queue[2]==back,'waiting Wash cancellation
 reset();front=tail();wash(item(frontBag,22));approachCommand,waitingWash=queue.queue[2],queue.queue[3];back=tail()
 queue:removeFromQueue(front);queue.current=approachCommand;frontClears=nativeClears
 approachCommand:begin();approachCommand:start();approachCommand:perform()
-assert(queue.current==waitingWash and queue.queue[#queue.queue]==back and nativeClears==frontClears+1 and luautils.walkAdj==nativeWalk,
-    'native walkAdj clear at the shared command head must preserve its dependent transfer and independent tail')
+assert(queue.current==waitingWash and queue.queue[#queue.queue]==back and nativeClears==frontClears and luautils.walkAdjObject==nativeWalkObject,
+    'native WashFix approach must preserve its dependent transfer and independent tail: current=' .. tostring(queue.current and queue.current.Type)
+        .. ' waiting=' .. tostring(queue.current==waitingWash) .. ' tail=' .. tostring(queue.queue[#queue.queue]==back)
+        .. ' clear=' .. tostring(nativeClears-frontClears) .. ' route=' .. tostring(luautils.walkAdjObject==nativeWalkObject))
 reset();front=tail();wash(item(frontBag,26));approachCommand=queue.queue[2]
 queue:removeFromQueue(front);queue.current=approachCommand
 local oldReach=square.canReachTo;square.canReachTo=function()error('native walking failure')end
@@ -725,14 +735,15 @@ inventory.getParent=function() return actorParent end
 wash(item(frontBag,23)); local ownedTransfer=queue.queue[1]
 assert(not definitions.inspect(ownedTransfer).targets[actorParent],'player inventory parent is not a shared world device')
 inventory.getParent=oldParent
-local foreignWalkCalls=0; luautils.walkAdj=function() foreignWalkCalls=foreignWalkCalls+1 end
+local foreignWalkCalls=0; luautils.walkAdjObject=function() foreignWalkCalls=foreignWalkCalls+1;return true end
 assert(not definitions.inspect(ownedTransfer),'replaced walking helper closes existing source permissions')
 reset(); wash(item(frontBag,24))
 assert(not definitions.inspect(queue.queue[1]) and foreignWalkCalls==1,'replaced walking helper cannot grant new source permissions')
-luautils.walkAdj=nativeWalk
+luautils.walkAdjObject=nativeWalkObject
 reset(); enabled=false; front=tail(); frontClears=nativeClears; wash(item(frontBag,25))
-assert(queue.queue[1]~=front and nativeClears==frontClears+1 and luautils.walkAdj==nativeWalk,
-    'initially disabled Wash entry retains native walking and restores no temporary hooks')
+assert(queue.queue[1]==front and queue.queue[2].Type=='ISInventoryTransferAction'
+    and nativeClears==frontClears and luautils.walkAdjObject==nativeWalkObject,
+    'queue-off WashFix preserves existing work through its native keep-actions route')
 reset()
 local bag = {class = 'ItemContainer', getParent = function() end, getType=function() return 'none' end, getContainingItem=function() end}
 local dirty = item(bag, 1)
@@ -763,14 +774,20 @@ do
   player.isEquipped=function(_,candidate)return candidate==worn end
   local soap=item(inventory,28600);soap.class='DrainableComboItem';soap.getCurrentUses=function(self)return self.uses end
   local available
-  local function issued(editor,label,stock,retry,change,spareBag,all)
+  local function issued(editor,label,stock,retry,change,spareBag,all,replannedStock)
    reset();enabled=editor;soap.uses=stock;available=true
    local selected=garment(28601)
    if spareBag then selected.class='InventoryContainer' end
    local pickup
    if all then
-    local data={washYourself=false,regularItems={selected,garment(28605)},cleanBandages=false}
-    pickup=choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{},data,true,nil},nil,label)
+    local nativeSoap=ISWashClothing.GetRequiredSoap;ISWashClothing.GetRequiredSoap=function()return 1 end
+    local data={washYourself=false,regularItems={selected,garment(28605)},bandageItems={}}
+    local function replan() if replannedStock then soap.uses=replannedStock end end
+    pickup=choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,list({soap}),data,stock<2,nil},replan,label)
+    ISWashClothing.GetRequiredSoap=nativeSoap
+    if replannedStock then
+     assert(pickup.wmiNoSoap==(replannedStock<2) and pickup.wmiNoSoap~=(stock<2),'current All did not change its menu flag')
+    end
    else
     pickup=choose(WS.WMI_TestOriginalWashCallback,{n=6,sink,{}, {selected},nil,true,nil},nil,label)
    end
@@ -816,6 +833,13 @@ do
     assert(not action.noSoap and action.maxTime==150,'top-level All ignored the last dose')
    end,false,true)
    assert(not wash.noSoap and wash.soaps:get(0)==soap)
+   for stock=1,2 do
+    wash=issued(editor,'ContextMenu_All',stock,false,function(action)
+     assert(not action.noSoap and action.maxTime==150,'current All plan did not admit its available soap')
+     available=false
+    end,false,true,3-stock)
+    assert(wash.noSoap and wash.maxTime==750 and wash.soaps:size()==0,'replanned All lost its late bag soap check')
+   end
    wash=issued(editor,'ContextMenu_WashClothing',1)
    assert(wash.noSoap and wash.maxTime==750,'an individual choice became a bag batch')
   end
@@ -863,7 +887,7 @@ do
  -- Ordinary aggregate commands seal the same native clothing effects, not the body action.
  do
   reset();local first=garment(28101);local second=garment(28102)
-  local selected={first,second};local data={washYourself=false,regularItems=selected,cleanBandages=false}
+  local selected={first,second};local data={washYourself=false,regularItems=selected,bandageItems={}}
   local pickup=choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{},data,false,nil});local later=tail()
   assert(producer(pickup)=='compat.wash-clothing','ordinary All clothing pickup retained legacy completion')
   local sealed=assert(compat.fixtureRegistries[1][pickup].washOrigin)
@@ -877,9 +901,9 @@ do
  end
  for _,change in ipairs({'bandages','extra-data','no-soap','changed-list','named-list','metatable','duplicate','transform'})do
   reset();local first,second=garment(28103),garment(28104)
-  local data={washYourself=false,regularItems={first,second},cleanBandages=false}
+  local data={washYourself=false,regularItems={first,second},bandageItems={}}
   local mutate
-  if change=='bandages'then data.cleanBandages=true
+  if change=='bandages'then data.bandageItems={first}
   elseif change=='extra-data'then data.extra=true
   elseif change=='no-soap'then mutate=function(option)option.args[4]=true end
   elseif change=='changed-list'then mutate=function()data.regularItems={first,second}end
@@ -905,29 +929,25 @@ do
   elseif state=='duplicate'then args[3][2]=value
   elseif state=='mixed'then args[3][2]=item(bag,28006)
   elseif state=='transform'then value.getItemAfterCleaning=function()return 'Base.Bandage'end
-  elseif state=='aggregate'then callback=WS.WMI_TestAggregateWashCallback;args={n=5,sink,{}, {regularItems={value}},true,nil}end
+  elseif state=='aggregate'then callback=WS.WMI_TestAggregateWashCallback;args={n=5,sink,{}, {washYourself=false,regularItems={value},bandageItems={}},true,nil}end
   local action=choose(callback,args,mutate)
   assert(action and producer(action)=='compat.selected-chains','unsupported laundering provenance migrated: '..state)
  end
  reset()
- local bodyClass,bodyCallback,walkObject=ISWashYourself,ISWorldObjectContextMenu.onWashYourself,luautils.walkAdjObject
- nativeClass('ISWashYourself')
- local worldSource=read(NativeActionRoot..'/client/ISUI/ISWorldObjectContextMenu.lua')
- assert(loadstring(assert(worldSource:match('(ISWorldObjectContextMenu.onWashYourself = function.-\nend)')),'@ISWorldObjectContextMenu.lua'))()
- assert(loadstring(assert(walkSource:match('(function luautils.walkAdjObject.-\nend)')),'@luautils.lua'))()
  local body=choose(WS.WMI_TestBodyWashCallback,{n=3,sink,{},nil})
- assert(body.Type=='ISWashYourself'and producer(body)==nil,'body washing must retain the default native lifecycle, without any legacy or clothing producer')
+ assert(body.Type=='WMI_WashYourself'and producer(body)==nil,'body washing must retain the default native lifecycle, without any legacy or clothing producer')
  reset();value=garment(28105)
- local mixed={washYourself=true,regularItems={value},cleanBandages=false}
+ local mixed={washYourself=true,regularItems={value},bandageItems={}}
  choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{},mixed,false,nil})
  local bodySeen,pickupSeen=false,false
  for _,action in ipairs(queue.queue)do
-  if action.Type=='ISWashYourself'then bodySeen=true;assert(producer(action)==nil,'All command replaced native body lifecycle')
+  if action.Type=='WMI_WashYourself'then bodySeen=true;assert(producer(action)==nil,'All command replaced native body lifecycle')
   elseif action.Type=='ISInventoryTransferAction'then pickupSeen=true;assert(producer(action)=='compat.wash-clothing','mixed body/clothing All did not migrate its ordinary clothing branch')end
  end
- assert(bodySeen and pickupSeen,'mixed All source did not enqueue both native branches')
+ assert(bodySeen and pickupSeen and queue.queue[#queue.queue].Type=='WMI_WashYourself',
+  'mixed All source must append the protected native body branch')
  reset();value=garment(28106);local other=garment(28107)
- mixed={washYourself=false,regularItems={value,other},cleanBandages=false}
+ mixed={washYourself=false,regularItems={value,other},bandageItems={}}
  choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{},mixed,false,nil},function()mixed.washYourself=true end)
  local rejectedPickups=0
  for _,action in ipairs(queue.queue)do
@@ -944,32 +964,32 @@ do
   bandage.getItemAfterCleaning=function()return 'Base.Bandage'end
   local recurse=inventory.getAllTypeRecurse
   inventory.getAllTypeRecurse=function(_,kind)return list(kind=='Base.BandageDirty'and{bandage}or{})end
-  local data={washYourself=true,regularItems={first},cleanBandages=true};local clears=nativeClears
+  local data={washYourself=true,regularItems={first},bandageItems={bandage}};local clears=nativeClears
   choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{},data,false,nil})
   inventory.getAllTypeRecurse=recurse
   local bodies,pickups=0,0
   for _,action in ipairs(queue.queue)do
-   if action.Type=='ISWashYourself'then bodies=bodies+1
+   if action.Type=='WMI_WashYourself'then bodies=bodies+1
    elseif action.Type=='ISInventoryTransferAction'then
     pickups=pickups+1;assert(producer(action)~='compat.wash-clothing','bandage aggregate borrowed ordinary-clothing lifecycle rights')
    end
   end
   assert(bodies==1 and pickups==2,'bandage All preparation discarded body/clothing/bandage siblings')
-  if not queueEnabled then assert(nativeClears==clears+1,'native bandage All replaced prior work more than once')end
+  assert(nativeClears==clears,'native bandage All cleared earlier work')
  end
  reset();enabled=false;local kept=tail();local clears=nativeClears
  local dirtyCloth=item(bag,28204);dirtyCloth.getFullType=function()return 'Base.BandageDirty'end
  dirtyCloth.getItemAfterCleaning=function()return 'Base.Bandage'end
  local recurse=inventory.getAllTypeRecurse
  inventory.getAllTypeRecurse=function(_,kind)return list(kind=='Base.BandageDirty'and{dirtyCloth}or{})end
- choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{}, {washYourself=true,regularItems={},cleanBandages=true},false,nil})
+ choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{}, {washYourself=true,regularItems={},bandageItems={dirtyCloth}},false,nil})
  inventory.getAllTypeRecurse=recurse
  assert(queue.queue[1]==kept and nativeClears==clears,'body/bandage-only All invented replacement despite native keep-actions routes')
  reset();enabled=false;local containerItem=item(inventory,28205);containerItem.class='InventoryContainer'
- choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{}, {washYourself=true,regularItems={containerItem},cleanBandages=false},false,nil})
+ choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{}, {washYourself=true,regularItems={containerItem},bandageItems={}},false,nil})
  local bodyCount,containerCount=0,0
  for _,action in ipairs(queue.queue)do
-  if action.Type=='ISWashYourself'then bodyCount=bodyCount+1
+  if action.Type=='WMI_WashYourself'then bodyCount=bodyCount+1
   elseif action.Type=='ISWashClothing'then containerCount=containerCount+1;assert(producer(action)~='compat.wash-clothing','generic All borrowed clothing rights')end
  end
  assert(bodyCount==1 and containerCount==1,'generic washable All discarded its native body sibling')
@@ -979,11 +999,11 @@ do
   reset()
   local getNew,addSubMenu,tooltip=ISContextMenu.getNew,ISContextMenu.addSubMenu,ISWorldObjectContextMenu.addToolTip
   local category,recurse,equipped=inventory.getItemsFromCategory,inventory.getAllTypeRecurse,player.isEquipped
-  local bodyWater,fluid=ISWashYourself.GetRequiredWater,sink.getFluidAmount
+  local bodyWater,fluid=WMI_WashYourself.GetRequiredWater,sink.getFluidAmount
   ISContextMenu.getNew=function()return setmetatable({options={}},{__index=ISContextMenu})end
   ISContextMenu.addSubMenu=function(_,option,submenu)option.fixtureSubmenu=submenu end
   ISWorldObjectContextMenu.addToolTip=function()return{description=''}end
-  ISWashYourself.GetRequiredWater=function()return 0 end
+  WMI_WashYourself.GetRequiredWater=function()return 0 end
   sink.getFluidAmount=function()return 100 end
   local function menuItem(id,container,class,tag,soiled,fullType)
    local result=item(container,id);result.class=class
@@ -1037,7 +1057,7 @@ do
    assert(not seen[value],'actual All input repeated a washable');seen[value]=true
   end
   assert(seen[carried]and seen[generic]and seen[packed]and seen[packedGeneric]and not seen[bandage]
-   and #selected.regularItems==4 and selected.cleanBandages,
+   and #selected.regularItems==4 and selected.bandageItems[1]==bandage,
    'actual All input lost tagged washables or included a dedicated medical transform')
   assert(individual[generic]and individual[packedGeneric]and not individual[bandage],
    'tagged generic items or dedicated medical exclusions did not reach actual individual menus')
@@ -1071,36 +1091,35 @@ do
    'ordinary bag clothing lost its reviewed pickup through the public menu')
   ISContextMenu.getNew,ISContextMenu.addSubMenu,ISWorldObjectContextMenu.addToolTip=getNew,addSubMenu,tooltip
   inventory.getItemsFromCategory,inventory.getAllTypeRecurse,player.isEquipped=category,recurse,equipped
-  ISWashYourself.GetRequiredWater,sink.getFluidAmount=bodyWater,fluid
+  WMI_WashYourself.GetRequiredWater,sink.getFluidAmount=bodyWater,fluid
  end
  reset();enabled=false;value=garment(28203)
- mixed={washYourself=true,regularItems={value},cleanBandages=false}
+ mixed={washYourself=true,regularItems={value},bandageItems={}}
  choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{},mixed,false,nil},function()value.container=inventory end)
  local bodies,washes=0,0
  for _,action in ipairs(queue.queue)do
-  if action.Type=='ISWashYourself'then bodies=bodies+1
+  if action.Type=='WMI_WashYourself'then bodies=bodies+1
   elseif action.Type=='ISWashClothing'then washes=washes+1;assert(producer(action)~='compat.wash-clothing','changed container kept an old completion claim')end
  end
  assert(bodies==1 and washes==1,'a changed native input container incorrectly disabled safe batch preparation')
- -- Queue-disabled native All replaces prior work once, but must not erase its own body sibling.
+ -- A live Host item may have a fresh instance after the captured menu item was detached.
+ reset();local captured,unchanged=garment(28206),garment(28207,inventory)
+ local replacement,rival=garment(captured:getID(),inventory),garment(28208,inventory)
+ local detached={washYourself=false,regularItems={captured,unchanged},bandageItems={}}
+ choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{},detached,false,nil},function()
+  captured.container=nil;inventory.values={replacement,rival,unchanged}
+ end)
+ assert(#queue.queue==1 and queue.queue[1].Type=='ISWashClothing'and queue.queue[1].item==unchanged
+  and producer(queue.queue[1])~='compat.wash-clothing',
+  'current All treated a detached menu item or an intervening same-type item as a live selection')
+ -- Current WashFix resolves one keep-actions route, then appends the protected body.
  reset();enabled=false;local prior=tail();local clears=nativeClears
- value=garment(28108);mixed={washYourself=true,regularItems={value},cleanBandages=false}
+ value=garment(28108);mixed={washYourself=true,regularItems={value},bandageItems={}}
  choose(WS.WMI_TestAggregateWashCallback,{n=5,sink,{},mixed,false,nil})
- local nativeBody,route,pickup
- for _,action in ipairs(queue.queue)do
-  if action.Type=='ISWashYourself'then nativeBody=action
-  elseif sharedApproach.isAction(action)then route=action
-  elseif action.Type=='ISInventoryTransferAction'then pickup=action end
- end
- assert(queue:indexOf(prior)==-1 and nativeClears==clears+1 and queue.queue[1]==nativeBody and route and pickup,
-  'native All must replace old work once and retain body, later approach and clothing')
+ local pickup,nativeBody=queue.queue[2],queue.queue[3]
+ assert(queue.queue[1]==prior and nativeClears==clears and pickup.Type=='ISInventoryTransferAction'and nativeBody.Type=='WMI_WashYourself',
+  'queue-off All must preserve old work and keep the native priority order')
  assert(producer(nativeBody)==nil and producer(pickup)==nil,'queue-off All borrowed enabled source contracts')
- local independent=tail()
- -- Model the completed body boundary; the second real native route must not clear its existing siblings.
- queue:removeFromQueue(nativeBody);queue.current=route
- route:begin();route:start();route:perform()
- assert(queue.queue[1]==pickup and queue.queue[#queue.queue]==independent and nativeClears==clears+2,
-  'later native clear escaped its preparation boundary and erased clothing or the independent tail')
  reset();enabled=false
  operations.run(function()
   local ok,message=pcall(sharedApproach.runNativeBatch,player,function()error('batch callback failure')end)
@@ -1126,7 +1145,6 @@ do
    'native batch changed the original callback return tuple')
  end)
  reset()
- ISWashYourself,ISWorldObjectContextMenu.onWashYourself,luautils.walkAdjObject=bodyClass,bodyCallback,walkObject
  reset();value=garment(28007)
  WS.WMI_TestOriginalWashCallback(player,sink,{}, {value},nil,true,nil)
  local approach=queue.queue[1]
@@ -1371,23 +1389,40 @@ assert(changedLogic.references==1 and changedLogic.stops==0,
     'a modified Project Cook instance helper keeps native completion without extra balancing')
 enabled=previousEnabled
 reset()
+bag.isExistYet=function()return true end
+bag.isInCharacterInventory=function()return true end
+bag.isItemAllowed=function()return true end
+bag.hasRoomFor=function()return true end
+local function advanceCookStepsUntil(target)
+    for _=1,16 do
+        local current=assert(queue.queue[1])
+        if current==target or current.Type==target then return current end
+        assert(current.Type=='ISQueueActionsAction'or current.Type=='PJCK_SequenceWaitAction',
+            'unexpected effect before Cook target: '..tostring(current.Type))
+        if current.Type=='ISQueueActionsAction'then current:start()end
+        current:perform()
+    end
+    error('native Cook continuation did not reach its target')
+end
 local panel = setmetatable({player=player,baseItem=item(inventory,12),preCookItems={},inputGroupCache={Ingredient={}}},PJCK_EvoPanel)
 local recipe = {getMaxItems=function() return 6 end}
 panel.inputGroupCache.Ingredient.none={usableItems={}}
 panel:addIngredients({{groupKey='none',panelType='Ingredient',recipeCompatible=true}},recipe,panel.baseItem)
-local command=queue.queue[1]; unrelated=tail(); assert(definitions.inspect(command).deferred)
-command:start(); assert(queue.queue[2].Type=='PJCK_SequenceWaitAction' and queue.queue[3]==unrelated and definitions.inspect(queue.queue[2]))
-command:perform(); queue.queue[1]:perform(); assert(queue.queue[1]==unrelated, 'missing ingredient yields without clearing unrelated work')
+local command,deferred=queue.queue[1],queue.queue[2]; unrelated=tail(); assert(definitions.inspect(command).deferred)
+command:start()
+assert(queue.queue[2].Type=='PJCK_SequenceWaitAction'and queue.queue[3]==deferred and queue.queue[4]==unrelated
+    and definitions.inspect(queue.queue[2]),'missing ingredient lost its native wait or deferred return')
+command:perform();advanceCookStepsUntil(unrelated)
 reset(); panel:addIngredients({{groupKey='none',panelType='Ingredient',recipeCompatible=true}},recipe,panel.baseItem)
-command=queue.queue[1]; unrelated=tail(); operations.invalidate(command.toolkitQueueOperation); command:start()
-assert(#queue.queue==2 and queue.queue[2]==unrelated,'canceled Project Cook command cannot append a wait')
-command:perform(); assert(queue.queue[1]==unrelated,'empty canceled source expansion completes without clearing its independent tail')
+command,deferred=queue.queue[1],queue.queue[2]; unrelated=tail(); operations.invalidate(command.toolkitQueueOperation); command:start()
+assert(#queue.queue==3 and queue.queue[2]==deferred and queue.queue[3]==unrelated,'canceled Project Cook command cannot append a wait')
+command:perform();advanceCookStepsUntil(unrelated)
 -- An actual Project Cook producer can fail after native insertion. Its source
 -- callback remains unchanged; inject the failure at the child enqueue boundary.
 do
     reset()
     panel:addIngredients({{groupKey='none',panelType='Ingredient',recipeCompatible=true}},recipe,panel.baseItem)
-    local failed = queue.queue[1]
+    local failed, deferred = queue.queue[1], queue.queue[2]
     local independent = tail()
     assert(definitions.inspect(failed).deferred)
     local errorValue, attempts, completions = {}, 0, 0
@@ -1415,8 +1450,9 @@ do
     assert(attempts == 1 and completions == 0, 'reviewed mod failure replayed its producer')
     ISTimedActionQueue.add = add
     local following = tail()
-    assert(queue.queue[2].Type == 'PJCK_SequenceWaitAction' and queue.queue[3] == independent
-        and queue.queue[4] == following and following.toolkitQueueOperation ~= failed.toolkitQueueOperation,
+    assert(queue.queue[2].Type == 'PJCK_SequenceWaitAction' and queue.queue[3]==deferred
+        and queue.queue[4] == independent and queue.queue[5] == following
+        and following.toolkitQueueOperation ~= failed.toolkitQueueOperation,
         'reviewed mod failure rolled back a child or captured the independent tail')
 end
 reset()
@@ -1552,9 +1588,12 @@ do
 end
 
 local function cook()
+    panel.inputGroupCache={Ingredient={[group]={usableItems={food}}}}
     panel:addIngredients({{groupKey=group,panelType='Ingredient',recipeCompatible=true,recipeUse=5}},recipe,panel.baseItem)
     local first=queue.queue[1]; local book=tail(); first:start()
-    assert(queue.queue[2].Type=='ISInventoryTransferAction' and queue.queue[3].Type=='ISQueueActionsAction' and queue.queue[4]==book)
+    assert(queue.queue[2].Type=='ISInventoryTransferAction'and queue.queue[3].Type=='ISQueueActionsAction'
+        and queue.queue[4].Type=='ISQueueActionsAction'and queue.queue[5]==book,
+        'stock ingredient pickup, retry and deferred return lost sequence order')
     first:perform(); return queue.queue[1],book,first
 end
 -- Build unavailable rows through the actual UI source before root arrival.
@@ -1626,7 +1665,7 @@ end
 -- producer and native Lua start validator, without refreshing the panel first.
 do
  local saved={enabled=enabled,base=panel.baseItem,source=panel.baseItemOriginalContainer,
-  pendingId=panel.pendingBaseItemTransferId,deadline=panel.pendingBaseItemTransferUntil,
+  pendingId=panel.pendingBaseItemTransferId,deadline=panel.pendingBaseItemTransferUntil,pose=panel.baseItemOriginalWorldPose,
   contains=inventory.contains,consumed=consumed,result=recipe.getResultItem,groups=panel.inputGroupCache,groupValid=panel.inputGroupCacheValid}
  inventory.contains=function(self,target)for _,value in ipairs(self.values)do if value==target then return true end end;return false end
  recipe.getResultItem=function()return 'Pot'end
@@ -1670,18 +1709,35 @@ do
   command:perform();add:perform();add:complete()
   local post=queue.queue[1];assert(post.Type=='ISQueueActionsAction','source post-use command disappeared')
   post:start();post:perform()
-  local back=queue.queue[1]
+  local back=advanceCookStepsUntil('ISInventoryTransferAction')
   assert(back.Type=='ISInventoryTransferAction'and back.item==food and back.destContainer==bag,'source leftover return changed')
   back:perform()
-  assert(food:getContainer()==bag and queue.queue[1]==book,'source sequence lost its independent tail')
+  advanceCookStepsUntil(book)
+  assert(food:getContainer()==bag,'source sequence lost the returned ingredient')
   assert(consumed==saved.consumed+1,'source apply did not execute exactly once')
   consumed=saved.consumed
   reset();enabled=queueMode;panel.baseItem=live;panel.baseItemOriginalContainer=floor
-  assert(panel:queueBaseItemReturn(floor),'source return producer rejected canonical root pot')
+  inventory.values={live}
+  assert(not panel:queueBaseItemReturn(floor)and #queue.queue==0,
+   'a floor container without a saved placement became a direct return destination')
+  local total,adjacent,blocked=square.getTotalWeightOfItemsOnFloor,square.isAdjacentTo,square.isBlockedTo
+  local traits,gloves=CharacterTrait,player.isWearingAwkwardGloves
+  square.getTotalWeightOfItemsOnFloor=function()return 0 end
+  square.isAdjacentTo=function()return true end
+  square.isBlockedTo=function()return false end
+  live.getActualWeight=live.getUnequippedWeight
+  CharacterTrait={DEXTROUS='dex',ALL_THUMBS='thumbs'}
+  player.isWearingAwkwardGloves=function()return false end
+  panel.baseItemOriginalWorldPose={x=0,y=0,z=0,offX=.21,offY=.32,offZ=.43,rotZ=12,extended=true}
+  assert(panel:queueBaseItemReturn(floor),'source placement rejected the canonical root pot')
   local returning=queue.queue[1]
-  assert(returning.item==live and returning.destContainer==floor and returning.onCompleteFunc
-   and returning.onCompleteArgs[1]==returning and returning.onCompleteArgs[2]==panel,
-   'source remembered floor return or completion arguments changed')
+  assert(returning.Type=='PJCK_ReturnPlacedItemAction'and returning.item==live and returning.sq==square
+   and returning.xoffset==.21 and returning.yoffset==.32 and returning.zoffset==.43
+   and returning.rotation==12 and returning.pjckExtendedPlacement,
+   'source placement lost the canonical item or remembered pose')
+  panel.baseItemOriginalWorldPose=saved.pose
+  CharacterTrait,player.isWearingAwkwardGloves=traits,gloves
+  square.getTotalWeightOfItemsOnFloor,square.isAdjacentTo,square.isBlockedTo=total,adjacent,blocked
  end
  reset();enabled=saved.enabled;food.container=bag;panel.baseItem=saved.base;panel.baseItemOriginalContainer=saved.source
  panel.pendingBaseItemTransferId,panel.pendingBaseItemTransferUntil=saved.pendingId,saved.deadline
@@ -1862,7 +1918,8 @@ end
 
 
 local pickup,book,first=cook()
-pickup:perform(); command=queue.queue[1]; command:start()
+pickup:perform();inventory.values={panel.baseItem,food}
+command=queue.queue[1]; command:start()
 local addRecipe=queue.queue[2]
 assert(addRecipe.Type=='ISAddItemInRecipe' and definitions.inspect(addRecipe).items[food.id]
     and definitions.inspect(addRecipe).items[panel.baseItem.id], 'expanded native evolved action declares both inputs')
@@ -1872,15 +1929,19 @@ assert(definitions.inspect(addRecipe).cancelOperation==false and definitions.ins
 local count=#queue.queue; command:start(); assert(#queue.queue==count,'a duplicate source command cannot consume again')
 command:perform(); addRecipe:perform(); addRecipe:complete()
 command=queue.queue[1]; assert(command.Type=='ISQueueActionsAction'); command:start(); command:perform()
-assert(queue.queue[1].Type=='ISInventoryTransferAction' and queue.queue[2]==book)
-queue.queue[1]:perform(); assert(food.container==bag and consumed==2 and queue.queue[1]==book,'successful real ingredient sequence returns leftovers and consumes once')
+local returnedIngredient=advanceCookStepsUntil('ISInventoryTransferAction')
+assert(returnedIngredient.item==food and returnedIngredient.destContainer==bag)
+returnedIngredient:perform();advanceCookStepsUntil(book)
+assert(food.container==bag and consumed==2,'successful real ingredient sequence returns leftovers and consumes once')
 reset(); food.container=bag; pickup,book=cook(); pickup.fixtureDelay=true; pickup:perform()
 command=queue.queue[1]; command:start(); command:perform()
-assert(queue.queue[1].Type=='PJCK_SequenceWaitAction' and queue.queue[2].Type=='ISQueueActionsAction' and queue.queue[3]==book,'delayed ingredient transfer uses source wait/retry before tail')
+assert(queue.queue[1].Type=='PJCK_SequenceWaitAction' and queue.queue[2].Type=='ISQueueActionsAction'
+    and queue.queue[#queue.queue]==book,'delayed ingredient transfer uses source wait/retry before tail')
 wait=queue.queue[1]; operations.invalidate(wait.toolkitQueueOperation); wait:perform(); command=queue.queue[1]; command:start(); command:perform()
-assert(queue.queue[1]==book and consumed==2,'cancelled delayed ingredient retry cannot consume or return future items')
+advanceCookStepsUntil(book)
+assert(consumed==2,'cancelled delayed ingredient retry cannot consume or return future items')
 reset(); food.container=inventory; inventory.values={food}; panel.baseItemOriginalContainer=bag; panel.baseItem=food
-panel:returnBaseItemToOriginalContainer(); transfer=queue.queue[1]; unrelated=tail()
+panel:returnBaseItemToOriginalContainer(); transfer=advanceCookStepsUntil('ISInventoryTransferAction'); unrelated=tail()
 assert(definitions.inspect(transfer),'remembered base return callback has source ownership')
 operations.invalidate(transfer.toolkitQueueOperation); transfer:perform()
 assert(queue.queue[1]==unrelated and food.container==bag and consumed==2,'completed native return survives cancellation without late source effects')
@@ -1909,30 +1970,33 @@ do
     local function finalizer(value,container)
         reset(); now,notices=100,0; settings('return_source')
         panel.baseItem=value or item(inventory,21000)
+        inventory.values={panel.baseItem}
         panel.baseItemOriginalContainer=container or bag
         panel.pendingBaseItemReplacement=nil
         panel.inputGroupCache={Ingredient={none={usableItems={}}}}
         panel:addIngredients({{groupKey='none',panelType='Ingredient',recipeCompatible=true}},recipe,panel.baseItem)
-        assert(#queue.queue==2,'return-source setting appends one finalizer after the requested ingredient')
-        local first=queue.queue[1]
+        assert(#queue.queue==3,'return-source setting must append a dish return after ingredient cleanup')
+        local first,final=queue.queue[1],queue.queue[3]
         local later=tail()
         expand(first)
         assert(queue.queue[1].Type=='PJCK_SequenceWaitAction')
-        queue.queue[1]:perform()
-        assert(queue.queue[1].Type=='ISQueueActionsAction' and queue.queue[2]==later)
-        return queue.queue[1],later
+        advanceCookStepsUntil(final)
+        assert(queue.queue[2]==later)
+        return final,later
     end
     local function waitRetry(later)
-        assert(queue.queue[1].Type=='PJCK_SequenceWaitAction' and queue.queue[3]==later,
+        assert(queue.queue[1].Type=='PJCK_SequenceWaitAction' and queue.queue[2].Type=='ISQueueActionsAction'
+            and queue.queue[#queue.queue]==later,
             'a bounded return retry stays ahead of independent work')
         queue.queue[1]:perform()
         return queue.queue[1]
     end
     reset(); settings('return_source')
     panel.baseItem=item(inventory,21001); panel.baseItemOriginalContainer=bag
+    inventory.values={panel.baseItem}
     assert(panel:queueBaseItemReturn(bag),'new public Project Cook return producer queues its transfer')
     local direct=queue.queue[1]
-    assert(definitions.inspect(direct) and direct.destContainer==bag,'public return retains source ownership and exact destination')
+    assert(definitions.inspect(direct).deferred,'public return lost its checked source command')
     local config=PJCK_Config
     for _,name in ipairs({'get','getBaseItemHandling','shouldReturnBaseItemToSource','load','validate'}) do
         local callback=config[name]
@@ -1946,6 +2010,8 @@ do
     PJCK_Config=config
     settings('keep_inventory')
     assert(definitions.inspect(direct),'ordinary settings data changes preserve source method identity')
+    direct=advanceCookStepsUntil('ISInventoryTransferAction')
+    assert(direct.destContainer==bag,'public return changed the exact destination')
     direct:perform()
     assert(panel.baseItem==direct.item and direct.item.container==bag,'native return completion keeps the returned base selected')
 
@@ -1953,7 +2019,7 @@ do
     local base=panel.baseItem
     panel.baseItemOriginalContainer=foreign
     expand(finish)
-    local returned=queue.queue[1]
+    local returned=advanceCookStepsUntil('ISInventoryTransferAction')
     assert(returned.Type=='ISInventoryTransferAction' and returned.item==base and returned.destContainer==bag
         and definitions.inspect(returned),'automatic return uses the sequence-captured source and audited transfer')
     returned:perform()
@@ -1976,7 +2042,7 @@ do
     local replacement=item(inventory,stale.id)
     inventory.values={replacement}
     expand(finish)
-    returned=queue.queue[1]
+    returned=advanceCookStepsUntil('ISInventoryTransferAction')
     assert(returned.Type=='ISInventoryTransferAction' and returned.item==replacement and returned.destContainer==bag,
         'base return retry resolves the live inventory replacement instead of returning its stale proxy')
     returned:perform()
@@ -2012,7 +2078,7 @@ do
     reset(); settings('keep_inventory'); panel.baseItem=item(inventory,21003); panel.baseItemOriginalContainer=bag
     panel.inputGroupCache={Ingredient={none={usableItems={}}}}
     panel:addIngredients({{groupKey='none',panelType='Ingredient',recipeCompatible=true}},recipe,panel.baseItem)
-    assert(#queue.queue==1,'default keep-inventory setting does not append automatic return work')
+    assert(#queue.queue==2,'default keep-inventory adds ingredient cleanup without a dish return')
 
     -- Exercise the actual ingredient retry deadline independently of the return path.
     reset(); now,notices=100,0; food.container=bag; panel.baseItem=item(inventory,21004)
@@ -2021,9 +2087,9 @@ do
     local retry=queue.queue[1]
     expand(retry); retry=waitRetry(reader); now=5101
     expand(retry)
-    assert(queue.queue[1].Type=='PJCK_SequenceWaitAction' and queue.queue[2]==reader and notices==1,
+    assert(queue.queue[1].Type=='PJCK_SequenceWaitAction' and queue.queue[#queue.queue]==reader and notices==1,
         'ingredient retry expires at five seconds without consuming or clearing independent work')
-    queue.queue[1]:perform()
+    advanceCookStepsUntil(reader)
     assert(food.container==bag and consumed==2)
     reset(); now,notices=100,0; food.container=bag; panel.baseItem=item(inventory,21005)
     panel.inputGroupCache={Ingredient={[group]={usableItems={food}}}}
@@ -2032,15 +2098,16 @@ do
         expand(retry)
         if attempt<=20 then retry=waitRetry(reader)
         else
-            assert(queue.queue[1].Type=='PJCK_SequenceWaitAction' and queue.queue[2]==reader and notices==1,
+            assert(queue.queue[1].Type=='PJCK_SequenceWaitAction' and queue.queue[#queue.queue]==reader and notices==1,
                 'ingredient retries also stop after twenty attempts with one notice')
-            queue.queue[1]:perform()
+            advanceCookStepsUntil(reader)
         end
     end
     assert(queue.queue[1]==reader and food.container==bag and consumed==2)
     settings('keep_inventory'); getTimestampMs,HaloTextHelper=previousClock,previousHalo
     reset()
 end
+bag.isExistYet,bag.isInCharacterInventory,bag.isItemAllowed,bag.hasRoomFor=nil,nil,nil,nil
 local hooks={table.insert,ISTimedActionQueue.add,ISTimedActionQueue.addAfter,ISTimedActionQueue.queueActions,ISContextMenu.addOption}
 local old=NEQ_Dresser.resolve; NEQ_Dresser.resolve=function() error('changed producer') end
 assert(not pcall(function() NEQ_Dresser.wear(player,0,{}) end)); NEQ_Dresser.resolve=old
@@ -2407,7 +2474,7 @@ do
         assert(not selected.isInstalled('Project_Cook')and PJCK_CraftActionPanel==nil,
             'changed EvoPanel must not enable the cooking adapter')
         if changed then
-            assert(not selected.verifySources('Project_Cook',{{changed,changed:find('FrozenCooking',1,true)and 3756381974 or 222676723}}),
+            assert(not selected.verifySources('Project_Cook',{{changed,changed:find('FrozenCooking',1,true)and 3756381974 or 3165618111}}),
                 'changed recipe modifier source must remain unapproved')
             for module,path in pairs(modulePaths)do if path==changed then assert(not loadedHooks[module],'unapproved modifier was eagerly loaded')end end
         end

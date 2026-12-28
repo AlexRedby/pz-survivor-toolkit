@@ -34,7 +34,7 @@ def check_case(seed, authority, evidence, kind, native_stop=None, *, expected_ed
         issues.append('Tire pressure at preparation, handover or authoritative completion differs')
     for snapshot in (before, tail, after):
         if (snapshot['vehicleId'] != seed['vehicleId'] or snapshot['script'] != 'Base.CarNormal'
-                or snapshot['part'] != 'TireFrontLeft' or snapshot['engine']
+                or snapshot['part'] != seed['part'] or seed['part'] != 'TireFrontLeft' or snapshot['engine']
                 or snapshot['bagId'] != seed['bagId'] or not snapshot['bagWorn']
                 or any(snapshot[k] != before[k] for k in ('capacity', 'partCondition', 'tireId', 'tireType', 'wheelIndex'))):
             issues.append('Exact target tire, worn source bag or condition changed')
@@ -128,6 +128,7 @@ def check_adjacent(seed, evidence, kind, queued):
             or followup['menu'] != dict(callback='onInflateTire', enabled=True, part=tire['part'], playerNum=0)
             or not 0 < followup['firstDelta'] < 1):
         issues.append('The adjacent stock menu did not run during the first inflate')
+    issues.extend(check_move_guard(seed, evidence))
 
     approaches = followup['approaches']
     if (len(approaches) != 1 or approaches[0]['vehicleId'] != seed['vehicleId']
@@ -163,9 +164,11 @@ def check_adjacent(seed, evidence, kind, queued):
     after = evidence['after']
     for snapshot in (*pending, *(row['snapshot'] for row in returns), tail, after):
         if (snapshot['vehicleId'] != seed['vehicleId'] or snapshot['bagId'] != seed['bagId'] or not snapshot['bagWorn']
+                or any(snapshot[key] != initial[key]
+                       for key in ('part', 'capacity', 'partCondition', 'tireId', 'tireType', 'wheelIndex'))
                 or any(snapshot['adjacent'][key] != tire[key]
                        for key in ('part', 'capacity', 'partCondition', 'tireId', 'tireType', 'wheelIndex'))):
-            issues.append('Exact adjacent tire or worn pump source changed')
+            issues.append('Exact mounted tires or worn pump source changed')
     if after['adjacent']['pressure'] != target:
         issues.append('Adjacent tire did not reach exact final pressure on client and authority')
     # Host may start the earned return or reader while the final pressure
@@ -180,6 +183,32 @@ def check_adjacent(seed, evidence, kind, queued):
         if completed != [1, 2]:
             issues.append('Both native SP inflates must complete once in order')
     return issues
+
+
+def check_move_guard(seed, evidence):
+    followup = evidence['followup']
+    guard = followup.get('moveGuard')
+    if not evidence['editor']:
+        return [] if guard is False else ['Queue-disabled control attempted a protected edit']
+    if not isinstance(guard, dict):
+        return ['Protected tire move observation missing']
+    initial = seed['baseline']
+    expected = dict(case=seed['case'], reason='edit_unknown', vehicleId=seed['vehicleId'],
+                    firstPart=seed['part'], firstTireId=initial['tireId'], secondPart=seed['adjacentPart'],
+                    secondTireId=initial['adjacent']['tireId'], pumpId=seed['pumpId'], bookId=seed['bookId'],
+                    firstOwner=evidence['bodyOwner'], secondOwner=followup['body']['owner'],
+                    tailOwner=evidence['tailOwner'], queueAndStateUnchanged=True, snapshot=followup['submitted'])
+    if any(type(guard.get(key)) is not type(value) or guard[key] != value for key, value in expected.items()):
+        return ['Protected move changed exact tire, pump, reader or queue state']
+    positions = [guard.get(key) for key in ('currentIndex', 'approachIndex', 'pendingIndex', 'tailIndex', 'queueSize')]
+    current, approach, pending, tail, size = positions
+    delta = guard.get('firstDelta')
+    if (any(type(position) is not int for position in positions)
+            or not 1 == current < approach < pending < tail <= size
+            or guard['firstOwner'] == guard['secondOwner']
+            or type(delta) not in (int, float) or not 0 < delta < 1):
+        return ['Protected move missed the running inflate, pending approach/body or queued reader']
+    return []
 
 
 def check_stop(seed, evidence, kind, start, target):
@@ -242,6 +271,7 @@ def check_stop(seed, evidence, kind, start, target):
 
 def verify(root, selection, catalog):
     cases, issues, outcomes, streams = selection['cases'], [], [], {}
+    expected_editor = selection.get('mode', 'toolkit') == 'toolkit' and selection.get('options', {}).get('queue_editor_enabled', True)
     try:
         client = (Path(root) / 'client1-launch.log').read_text(errors='replace')
         authority = (Path(root) / 'server-launch.log').read_text(errors='replace') if selection['kind'] == 'mp' else client
@@ -254,6 +284,10 @@ def verify(root, selection, catalog):
         if [row.get('case') for row in native_stops] != expected_stops:
             issues.append('Native serverStop cases missing, duplicated or out of order')
         streams['NATIVE_STOP'] = native_stops
+        streams['FOLLOWUP_MOVE_GUARD'] = receipts.records(client, PREFIX, 'FOLLOWUP_MOVE_GUARD')
+        expected_guards = ['inflate-adjacent'] if 'inflate-adjacent' in cases and expected_editor else []
+        if [row.get('case') for row in streams['FOLLOWUP_MOVE_GUARD']] != expected_guards:
+            issues.append('Protected tire move observations missing, duplicated or unexpected')
         for event, log in [('PREPARED', authority), ('AUTHORITY', authority), ('EVIDENCE', client)]:
             entries = receipts.records(log, PREFIX, event)
             if [r.get('case') for r in entries] != cases:
@@ -262,7 +296,7 @@ def verify(root, selection, catalog):
     except (OSError, ValueError, TypeError) as error:
         issues.append(f'Cannot read native tire evidence: {error}')
     for case in cases:
-        data, problems = [], []
+        data, problems, outcome = [], [], {}
         for event in ('PREPARED', 'AUTHORITY', 'EVIDENCE'):
             rows = [r for r in streams.get(event, []) if r.get('case') == case]
             if len(rows) != 1:
@@ -274,9 +308,18 @@ def verify(root, selection, catalog):
                 stops = [row for row in streams.get('NATIVE_STOP', []) if row.get('case') == case]
                 native = stops[0] if len(stops) == 1 else False if selection['kind'] == 'mp' and case.startswith('inflate-stop-') else None
                 problems = check_case(*data, selection['kind'], native,
-                                      expected_editor=selection.get('options', {}).get('queue_editor_enabled', True))
+                                      expected_editor=expected_editor)
+                if case == 'inflate-adjacent':
+                    reported_guard = data[2]['followup']['moveGuard']
+                    guards = [row for row in streams['FOLLOWUP_MOVE_GUARD'] if row.get('case') == case]
+                    if guards != ([reported_guard] if expected_editor else []):
+                        problems.append('Protected tire move observation differs from the final case evidence')
+                    if not problems:
+                        outcome = dict(sharedPumpVerified=True, pumpReturnVerified=True,
+                                       protectedMoveVerified=expected_editor, serverAuthorityVerified=selection['kind'] == 'mp')
             except (KeyError, ValueError, TypeError, StopIteration) as error:
                 problems.append(f'Malformed native tire evidence: {error}')
         issues.extend(f'{case}: {problem}' for problem in problems)
-        outcomes.append(dict(actor='client1', case=case, status='failed' if problems else 'passed', reason='; '.join(problems)))
+        outcomes.append(dict(actor='client1', case=case, status='failed' if problems else 'passed',
+                             reason='; '.join(problems), outcome=outcome))
     return dict(issues=issues, outcomes=outcomes)

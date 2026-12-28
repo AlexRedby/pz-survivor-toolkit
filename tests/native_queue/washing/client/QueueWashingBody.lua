@@ -10,11 +10,14 @@ local function soaps(list,soap)
  for i=0,list:size()-1 do local item=list:get(i);r.items[#r.items+1]={id=item:getID(),kind=item:getFullType(),uses=item:getCurrentUses()}end;return r
 end
 local function remember(run,action)
- if run.seen[action]or action.Type~='ISWashYourself'or action.character~=run.player then return end
+ local modern=run.ids and run.ids.bodySource=='WMI_WashYourself'
+ if run.seen[action]or action.Type~=(modern and 'WMI_WashYourself'or 'ISWashYourself')or action.character~=run.player then return end
+ local body=modern and WMI_WashYourself or ISWashYourself
+ if modern then assert(getmetatable(action)==body,'foreign WashFix body class')end
  local contract,id=T.ActionQueueDefinitions.inspect(action)
  local row={kind=action.Type,actorId=action.character:getOnlineID(),duration=action:getDuration(),progress=false,behavior=id,sourceProof=contract~=nil,
   begin={perform=0,complete=0,stop=0},finish={perform=0,complete=0,stop=0},sharedFinish={perform=0,complete=0,stop=0},
-  sinkMatches=action.sink==run.state.sink,soaps=soaps(action.soaps,run.state.soap),requiredWater=ISWashYourself.GetRequiredWater(run.player),requiredSoap=ISWashYourself.GetRequiredSoap(run.player)}
+  sinkMatches=action.sink==run.state.sink,soaps=soaps(action.soaps,run.state.soap),requiredWater=body.GetRequiredWater(run.player),requiredSoap=body.GetRequiredSoap(run.player),waterLimit=action.waterLimit}
  local saved={};for _,name in ipairs(methods)do saved[name]=action[name]end
  run.seen[action]={row=row,methods=saved};run.records[#run.records+1]=row
  if run.reset then run.lateSourceActions=run.lateSourceActions+1 end
@@ -47,7 +50,7 @@ function M.observe(run)
  for action,entry in pairs(run.seen)do
   if current==action and action:isStarted()and action:getJobDelta()>0 and not entry.row.progress then
    entry.row.progress=true
-   if run.ids.case=='mixed-partial'then
+   if run.ids.bodySource=='WMI_WashYourself'or run.ids.case=='mixed-partial'then
     entry.row.durationModifier=action:adjustMaxTime(100)/100
     entry.row.nativeMaxTime=action.maxTime;entry.row.nativeTime=action.action:getTime()
    end
@@ -80,31 +83,90 @@ function M.track(player,state,ids,enabled)
  local run={body=true,player=player,state=state,ids=ids,enabled=enabled,seen={},records={},localDeferrals=0,tailIndependent=true,tailProgress=false,originalTailStarted=false,lateSourceActions=0,reset=false}
  active=run;return run
 end
+local function click(run,selected,index)
+ selected:setVisible(true);selected.mouseOver=index;selected:onMouseUp(0,0)
+ M.observe(run);assert(#run.records==1,'Yourself did not enqueue exactly one real native body action')
+ run.originalTail=read(run)
+ if run.enabled then
+  local token=run.originalTail.toolkitQueueOperation;assert(type(token)=='table','body reader has no independent token')
+  for action in pairs(run.seen)do assert(action.toolkitQueueOperation~=token,'body reader grouped with washing')end
+ end
+end
 function M.start(player,state,ids,enabled)
  local run=M.track(player,state,ids,enabled)
  assert(#queue(run).queue==0 and not player:hasTimedActions(),'body start requires real idle')
  assert(T.Settings.actionQueue()==enabled and T.ActionQueueCompat.isInstalled('WashFix'),'body source/setting proof absent')
  assert(T.ActionQueueCompat.verifySources('WashFix'),'selected WashFix source differs')
  local proof=require 'PZSurvivorToolkit/SourceProof'
- assert(proof.matches('media/lua/shared/TimedActions/ISWashYourself.lua',1510864116,nil,true),'native body source differs')
+ assert(proof.matches('media/lua/shared/TimedActions/ISWashYourself.lua',1510864116,nil,true)
+  and proof.matches('media/lua/shared/TimedActions/WMI_WashYourself.lua',3094612012,'WashFix',true),'body source differs')
  local menu=ISContextMenu.get(player:getPlayerNum(),20,20);WS.WMI_BuildWashMenu(menu,{state.sink},player,state.sink,menu)
  local selected,index,option=M.selectMenu(menu,player,state.sink,state.soap);assert(selected,'real WashFix Yourself menu missing')
  run.menu={method='WS.WMI_BuildWashMenu+ISContextMenu.onMouseUp',choice='yourself',exactArguments=true,callback=tostring(option.onSelect),
   actorMatches=true,sinkMatches=true,closeContextMatches=option.param3==menu,soapList=soaps(option.param2,state.soap)}
- selected:setVisible(true);selected.mouseOver=index;selected:onMouseUp(0,0)
- M.observe(run);assert(#run.records==1,'Yourself did not enqueue exactly one real native body action')
- run.originalTail=read(run)
- if enabled then
-  local token=run.originalTail.toolkitQueueOperation;assert(type(token)=='table','body reader has no independent token')
-  for action in pairs(run.seen)do assert(action.toolkitQueueOperation~=token,'body reader grouped with washing')end
- end
+ if ids.bodySoapTransition then
+  selected:setVisible(true)
+  run.bodySoapMenuOption={menu=selected,index=index,option=option,callback=option.onSelect,soaps=option.param2}
+  state.removedSoaps={menu=state.soap}
+ else click(run,selected,index)end
  return run
 end
-function M.tick(run)
+function M.receiveSoap(run,receipt)
+ assert(run and run.ids.bodySoapTransition and receipt.case==run.ids.case,'unexpected body soap receipt')
+ local field=receipt.stage=='menu'and'bodySoapMenu'or'bodySoapRunning'
+ assert(run.bodySoapRequested==receipt.stage and not run.state[field],'duplicate or reordered body soap receipt')
+ run.state[field]=receipt
+end
+local function tickSoap(run,request)
+ local Soap=require 'QueueWashingBodySoap'
+ local state=run.state
+ if run.bodySoapMenuOption then
+  if not run.bodySoapRequested then
+   run.bodySoapRequested='menu';request('ChangeBodySoap',{stage='menu',id=run.ids.soap.id})
+  end
+  if not Soap.observeChange(state,'menu',state.bodySoapMenu,state.removedSoaps.menu)then return false end
+  local pending=run.bodySoapMenuOption
+  assert(queue(run).current==nil and pending.menu.options[pending.index]==pending.option
+   and pending.option.onSelect==pending.callback and pending.option.param2==pending.soaps
+   and pending.soaps:size()==1 and pending.soaps:get(0)==state.removedSoaps.menu,
+   'original Yourself menu lost its stale selection before the click')
+  click(run,pending.menu,pending.index);run.bodySoapMenuOption=nil
+  local issued=state.bodySoapMenu.issued
+  for action in pairs(run.seen)do
+   run.bodySoapAction=action;run.bodySoapList=Soap.actionList(action,state,issued[1],issued[2])
+  end
+  assert(run.bodySoapList:get(0)==state.root:getItemWithID(issued[1].id)
+   and run.bodySoapList:get(1)==state.root:getItemWithID(issued[2].id),
+   'client body captured detached soap after clicking the original menu')
+  run.bodySoapReserve=run.bodySoapList:get(1)
+  run.bodySoapClick={retainedMenuId=run.ids.soap.id,bodyIds={issued[1].id,issued[2].id},sameMenu=true}
+ end
+ if run.bodySoapActive then return true end
+ local action=assert(run.bodySoapAction)
+ if queue(run).current~=action or not action:isStarted()or action:getJobDelta()<=0 then
+  assert(queue(run):indexOf(action)~=-1,'native body drained before active soap rotation was observed')
+  return false
+ end
+ local progress=action:getJobDelta()
+ assert(progress<1 and action.soaps==run.bodySoapList and not run.originalTail:isStarted(),
+  'soap rotation missed the active body or waiting original reader')
+ if run.bodySoapRequested~='running'then
+  local removed=run.bodySoapList:get(0);state.removedSoaps.running=removed
+  run.bodySoapRequested='running';run.bodySoapProgress=progress
+  request('ChangeBodySoap',{stage='running',id=removed:getID(),action=not isClient() and action or nil})
+ end
+ if not Soap.observeChange(state,'running',state.bodySoapRunning,state.removedSoaps.running)then return false end
+ assert(run.bodySoapList:get(0)==state.removedSoaps.running,'active body no longer retains the removed soap reference')
+ run.bodySoapActive={progress=progress,requestProgress=run.bodySoapProgress,staleId=state.removedSoaps.running:getID(),
+  originalTailWaiting=true}
+ return true
+end
+function M.tick(run,request)
  M.observe(run)
+ if run.ids.bodySoapTransition then return tickSoap(run,request)end
  if run.ids.case~='body-cancel'or run.reset then return end
  local current=queue(run).current
- if not current or current.Type~='ISWashYourself'or not current:isStarted()or current:getJobDelta()<=0 then return end
+ if not current or current.Type~=(run.ids.bodySource or 'ISWashYourself')or not current:isStarted()or current:getJobDelta()<=0 then return end
  local progress=current:getJobDelta();assert(progress<.25,'body reset missed early native progress')
  assert(queue(run):indexOf(run.originalTail)~=-1 and not run.originalTail:isStarted(),'body old reader already ran')
  local generation=queue(run).toolkitOperationGeneration or 0;local token=current.toolkitQueueOperation;local oldTail=run.originalTail.toolkitQueueOperation
@@ -124,8 +186,13 @@ function M.finish(run,authority,F)
  end
  local row={event='case',id=run.ids.case,status='passed',menu=run.menu,records=run.records,sourceMethodsUnchanged=unchanged,nativeSourceVerified=true,
   localDeferrals=run.localDeferrals,tailProgress=run.tailProgress,tailIndependent=run.tailIndependent,originalTailStarted=run.originalTailStarted,
-  reset=run.reset,resetProof=run.resetProof,lateSourceActions=run.lateSourceActions,lateObservedMs=run.resetAt and getTimestampMs()-run.resetAt or 0,
-  actualResources=assert(B.verify({player=run.player,root=run.state.root,case=run.ids.case,ids=run.ids,sink=run.state.sink},F))}
+  reset=run.reset,resetProof=run.resetProof,bodySource=run.ids.bodySource,lateSourceActions=run.lateSourceActions,lateObservedMs=run.resetAt and getTimestampMs()-run.resetAt or 0,
+  actualResources=assert(B.verify({player=run.player,root=run.state.root,case=run.ids.case,ids=run.ids,sink=run.state.sink,
+   bodySoapMenu=run.state.bodySoapMenu,bodySoapRunning=run.state.bodySoapRunning,removedSoaps=run.state.removedSoaps,
+   soapBodyAction=run.bodySoapAction,soapBodyList=run.bodySoapList,soapReserve=run.bodySoapReserve},F))}
+ if run.ids.bodySoapTransition then
+  row.bodySoapClick=assert(run.bodySoapClick);row.bodySoapActive=assert(run.bodySoapActive)
+ end
  for k,v in pairs(authority)do if k~='case'then row[k]=v end end
  active=nil;return row
 end

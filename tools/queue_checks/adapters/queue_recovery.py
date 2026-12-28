@@ -9,24 +9,45 @@ from .recovery_selection import validate as validate_recovery_selection
 from .tv_controls import MODS, _close, _duration, _ids, _number
 
 CASES = ('movement-cancel', 'clear-queue')
+CONSUMPTION = 'untouched-consumption'
+HANDCRAFT = 'untouched-handcraft'
+HANDCRAFT_INVENTORY_MENU = 'handcraft_inventory_menu'
+ITEM_CASES = (CONSUMPTION, HANDCRAFT)
 PREFIX = '[QUEUE_RECOVERY] '
 ORIGINAL = ['front', 'volume', 'tail']
 PHYSICAL = ['front', 'approach', 'volume', 'tail']
 STARTS = ['prefix', 'front', 'restoredFront', 'restoredVolume', 'restoredTail']
 
 
+def _item_scenario(case, scope):
+    return dict(scope=scope, mods=list(MODS), checks={
+        'cancel-active': {case: dict(effectsVerified=True, tailCompleted=True)},
+        'server-authority': {case: dict(effectsVerified=True, serverAuthorityVerified=True)},
+    })
+
+
 def definitions():
     checks = {name: {case: {'effectsVerified': True, 'serverAuthorityVerified': True} for case in CASES}
               for name in ('success-queued', 'server-authority')}
     return {'queue-recovery': {'status': 'ready', 'clients': 1, 'default_mods': list(MODS),
-        'scenario_actions': {'cancelled-remainder': {'mods': list(MODS), 'checks': checks,
+        'scenario_actions': {
+            CONSUMPTION: _item_scenario(CONSUMPTION, 'Clear during an active meal. Only untouched carried cereal, water and an independent reader may resume once. Native control stops without Restore.'),
+            HANDCRAFT: dict(_item_scenario(HANDCRAFT, 'Clear during an active meal. Only the untouched root Sheet, SheetRope recipe and an independent reader may resume once. Native control stops without Restore.'),
+                            option_flags={HANDCRAFT_INVENTORY_MENU: False}),
+            'cancelled-remainder': {'mods': list(MODS), 'checks': checks,
             'scope': 'Two ordered full-selected-pack fresh macOS SP/menu-Host cases: public native StopAllActionQueueWalking and native ISTimedActionQueue.clear. Restore a progressed native skill reader plus untouched TV volume and independent reader once through the public Toolkit recovery API, after actual Java drain. Completed TV prefix never repeats. Queue-off controls retain cancellation with no recovery history. Exact inventory/pages/device identities, unchanged native durations and ordered native Host control receipts. Programmatic entrypoints; no physical-key, mouse or rendering claim.'}},
         'cases': [dict(id=case, producer='fixture', capability='effect', kinds=['sp', 'mp'],
-                       modes=['native', 'toolkit'], languages=['EN']) for case in CASES]}}
+                       modes=['native', 'toolkit'], languages=['EN']) for case in (*CASES, *ITEM_CASES)]}}
 
 
 def validate(selection):
-    validate_recovery_selection(selection, suite='queue-recovery', cases=CASES, mods=MODS)
+    selected = selection.get('cases')
+    cases = selected if selected in ([CONSUMPTION], [HANDCRAFT]) else CASES
+    validate_recovery_selection(selection, suite='queue-recovery', cases=cases, mods=MODS)
+    options = selection.get('options', {})
+    menu = options.get(HANDCRAFT_INVENTORY_MENU, False)
+    if type(menu) is not bool or menu and (selected != [HANDCRAFT] or options.get('seed_run')):
+        raise ValueError('Inventory menu craft observation requires an explicit fresh untouched-handcraft run')
 
 
 def sources(project, selection):
@@ -293,6 +314,176 @@ def check_case(row, case, selection, prepared, authority_baseline, verified, ack
     return errors
 
 
+CONSUMABLE_TYPES = dict(active='Base.Cereal', food='Base.Cereal', decoy='Base.Cereal',
+                        drink='Base.WaterBottle', tail='Base.BookCooking1')
+CONSUMABLE_ACTIONS = dict(active='ISEatFoodAction', food='ISEatFoodAction',
+                          drink='ISDrinkFluidAction', tail='ISReadABook')
+CRAFT_TYPES = dict(active='Base.Cereal', craft='Base.Sheet', decoy='Base.Sheet', tail='Base.BookCooking1')
+CRAFT_ACTIONS = dict(active='ISEatFoodAction', craft='ISHandcraftAction', tail='ISReadABook')
+PORTION = .25
+
+
+def _item_snapshot(snapshot, identities, case, crafted=False):
+    fields = {'case', 'carried', 'hands', 'items'}
+    if case == HANDCRAFT:
+        fields.add('output')
+    if (set(snapshot) != fields or snapshot['case'] != case or not _ids(snapshot['carried'])
+            or set(snapshot['hands']) != {'primary', 'secondary'}
+            or any(value is not False and (type(value) is not int or value not in snapshot['carried'])
+                   for value in snapshot['hands'].values()) or set(snapshot['items']) != set(identities)):
+        return False
+    if crafted:
+        output = snapshot['output']
+        if (not isinstance(output, dict) or set(output) != {'id', 'type'} or type(output['id']) is not int
+                or output['type'] != 'Base.SheetRope' or output['id'] not in snapshot['carried']):
+            return False
+    elif case == HANDCRAFT and snapshot['output'] is not False:
+        return False
+    for name, item in snapshot['items'].items():
+        identity = identities[name]
+        if crafted and name == 'craft':
+            if item is not False or identity['id'] in snapshot['carried']:
+                return False
+            continue
+        if (type(item.get('id')) is not int or item['id'] != identity['id'] or item['type'] != identity['type']
+                or item['id'] not in snapshot['carried'] or type(item['favorite']) is not bool):
+            return False
+        item_fields = {'id', 'type', 'favorite'}
+        if name == 'drink':
+            item_fields |= {'amount', 'capacity'}
+            if (not _number(item['amount']) or not _number(item['capacity'])
+                    or not 0 < item['amount'] <= item['capacity']):
+                return False
+        elif name == 'tail':
+            item_fields |= {'pages', 'total', 'characterPages'}
+            if (any(type(item[key]) is not int for key in ('pages', 'total', 'characterPages'))
+                    or not 0 < item['pages'] <= item['total'] or item['characterPages'] != item['pages']):
+                return False
+        elif item['type'] == 'Base.Cereal':
+            item_fields |= {'remaining', 'base'}
+            if not _number(item['remaining']) or not _number(item['base']) or not item['base'] <= item['remaining'] < 0:
+                return False
+        if set(item) != item_fields:
+            return False
+    return True
+
+
+def check_inventory_menu(menu, sheet_id):
+    if not isinstance(menu, dict) or set(menu) != {'pending', 'cleanup', 'recoveryCrafts'}:
+        return False
+    pending = menu['pending']
+    if not isinstance(pending, dict):
+        return False
+    expected = dict(method='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp', cleanUI=True,
+                    builderLine=3830, completionLine=3946, recipe='Base.CraftSheetRope', sheetId=sheet_id,
+                    nativeTime=250, exactOwner=True, waiting=True, rootSelection=True, protectedReason='unsupported',
+                    independentTail=True)
+    if any(pending.get(key) != value or type(pending[key]) is not type(value) for key, value in expected.items()):
+        return False
+    if (set(pending) != set(expected) | {'producer', 'actualSlot'} or pending['producer'] not in
+            ('TorchRefillReturn.lua', 'ISInventoryPaneContextMenu.lua')
+            or type(pending['actualSlot']) is not int or pending['actualSlot'] <= 0):
+        return False
+    cleanup = menu['cleanup']
+    return (isinstance(cleanup, dict) and set(cleanup) == {
+                'oldOwnerInactive', 'oldOwnerSlotCleared', 'oldOwnerRetired', 'originalBodyUnallocated'}
+            and all(value is True for value in cleanup.values())
+            and type(menu['recoveryCrafts']) is int and menu['recoveryCrafts'] == 0)
+
+
+def check_item_recovery(row, case, selection, prepared, authority_baseline, verified, acks):
+    errors = []
+    enabled = selection['mode'] == 'toolkit'
+    craft = case == HANDCRAFT
+    inventory_menu = craft and selection.get('options', {}).get(HANDCRAFT_INVENTORY_MENU) is True
+    crafted = craft and enabled and not inventory_menu
+    item_types, action_types = (CRAFT_TYPES, CRAFT_ACTIONS) if craft else (CONSUMABLE_TYPES, CONSUMABLE_ACTIONS)
+    try:
+        if (row['ids'] != prepared or prepared['case'] != case or prepared['mode'] != selection['mode']
+                or set(prepared['items']) != set(item_types)
+                or any(set(item) != {'id', 'type'} or type(item['id']) is not int or item['type'] != item_types[name]
+                       for name, item in prepared['items'].items())
+                or len({item['id'] for item in prepared['items'].values()}) != len(item_types)):
+            return ['Missing exact authoritative item identities']
+        placement.validate(row['clientPlacement'], prepared['origin'], 'local')
+        placement.validate(prepared['placementProof'], prepared['origin'], 'replica' if selection['kind'] == 'mp' else 'local')
+        initial, baseline, final = prepared['input'], row['baseline'], row['client']
+        identities = prepared['items']
+        if inventory_menu:
+            if not check_inventory_menu(row.get('inventoryMenu'), identities['craft']['id']):
+                errors.append('Missing actual CleanUI choice, exact waiting owner and old owner cleanup')
+        elif 'inventoryMenu' in row:
+            errors.append('Inventory menu evidence belongs to the explicit observation variant')
+        if (not all(_item_snapshot(snapshot, identities, case) for snapshot in (initial, baseline, authority_baseline))
+                or not all(_item_snapshot(snapshot, identities, case, crafted) for snapshot in (final, verified))):
+            return ['Missing exact item snapshots']
+        expected_carried = list(initial['carried'])
+        if crafted:
+            output_id = final['output']['id']
+            if output_id in expected_carried:
+                errors.append('Craft output reused an original inventory ID')
+            expected_carried.remove(identities['craft']['id'])
+            expected_carried.append(output_id)
+            expected_carried.sort()
+        if (baseline != authority_baseline or final != verified or row['server'] != verified
+                or baseline['carried'] != initial['carried'] or final['carried'] != expected_carried
+                or baseline['hands'] != initial['hands'] or final['hands'] != initial['hands']
+                or craft and any(value is not False for value in final['hands'].values())):
+            errors.append('Client/authority snapshots, carried identities or hands differ')
+        start, middle, end = (snapshot['items'] for snapshot in (initial, baseline, final))
+        if (any(not _close(item['remaining'], item['base']) for item in start.values() if item['type'] == 'Base.Cereal')
+                or not craft and not _close(start['drink']['amount'], .5 * start['drink']['capacity'])
+                or start['tail']['pages'] != start['tail']['total'] - 1
+                or any(middle[name] != start[name] for name in start if name != 'active')
+                or middle['active']['base'] != start['active']['base']
+                or middle['active']['favorite'] is not start['active']['favorite']):
+            errors.append('Untouched inputs changed before Restore')
+        expected = {name: dict(item) for name, item in middle.items()}
+        if enabled:
+            if crafted:
+                expected['craft'] = False
+            elif not craft:
+                expected['food']['remaining'] -= PORTION * middle['food']['base']
+                expected['drink']['amount'] *= 1 - PORTION
+            expected['tail'].update(pages=middle['tail']['total'], characterPages=middle['tail']['total'])
+        for name, physical in end.items():
+            wanted = expected[name]
+            same = physical is False if wanted is False else all(
+                _close(physical[key], value) if key in ('remaining', 'amount') else physical[key] == value
+                for key, value in wanted.items())
+            if not same:
+                errors.append('Wrong exact final effects for ' + name)
+        cancellation = row['cancellation']
+        if (row.get('status') != 'passed' or row.get('queueIdle') is not True or cancellation['drained'] is not True
+                or cancellation['entrypoint'] != 'ISTimedActionQueue.clear'
+                or not _number(cancellation['nativeProgress']) or not .2 <= cancellation['nativeProgress'] < .9):
+            errors.append('Missing active native stop and settlement')
+        recovery = row['recovery']
+        expected_recovery = dict(available=enabled, restored=enabled, historyAbsent=True)
+        if enabled:
+            skipped = 2 if inventory_menu else 1
+            expected_recovery.update(duplicateRejected=True, skipped=skipped, count=len(action_types)-skipped)
+        if set(recovery) != set(expected_recovery) or any(
+                type(recovery[key]) is not type(value) or recovery[key] != value for key, value in expected_recovery.items()):
+            errors.append('Public one-shot recovery result differs')
+        names = ['active', 'tail'] if inventory_menu and enabled else list(action_types) if enabled else ['active']
+        if len(row['order']) != len(names):
+            errors.append('Wrong number of native action starts')
+        else:
+            for entry, name in zip(row['order'], names):
+                if (set(entry) != {'name', 'id', 'type', 'portion', 'duration', 'progress'}
+                        or entry['name'] != name or type(entry['id']) is not int or entry['id'] != identities[name]['id']
+                        or entry['type'] != action_types[name] or entry['progress'] is not True
+                        or not _number(entry['duration']) or entry['duration'] <= 1
+                        or (entry['portion'] is not False if name in ('craft', 'tail') else entry['portion'] != PORTION)):
+                    errors.append('Wrong native start for ' + name)
+        if acks:
+            errors.append('Unexpected radio acknowledgement in item recovery')
+    except (KeyError, ValueError, TypeError, AttributeError) as error:
+        errors.append('Malformed item recovery evidence: ' + str(error))
+    return errors
+
+
 def verify(root, selection, catalog):
     root = Path(root); issues, outcomes = [], []
     try:
@@ -301,36 +492,54 @@ def verify(root, selection, catalog):
         events = [r for r in report.events(text) if r.get('suite') == 'queue-recovery']
         setups = [r for r in events if r.get('event') == 'setup']; rows = [r for r in events if r.get('event') == 'case']
         completed = [r for r in events if r.get('event') == 'complete']
-        if (len(setups) != 1 or setups[0].get('cases') != list(CASES) or setups[0].get('nativeDurations') is not True
+        cases = selection['cases']
+        inventory_menu = selection.get('options', {}).get(HANDCRAFT_INVENTORY_MENU) is True
+        if inventory_menu:
+            menu = rows[0].get('inventoryMenu') if len(rows) == 1 else None
+            pending, cleaned = (_raw(text, marker) for marker in ('MENU_PENDING', 'MENU_OWNER_CLEANED'))
+            if (not isinstance(menu, dict) or pending != [menu.get('pending')] or cleaned != [menu.get('cleanup')]
+                    or not 0 <= text.find(PREFIX + 'MENU_PENDING ') < text.find(PREFIX + 'MENU_OWNER_CLEANED ')):
+                issues.append('Missing or unordered separate menu selection and original-owner cleanup receipts')
+        if len(cases) == 1 and cases[0] in ITEM_CASES:
+            markers = [authority.find(PREFIX + marker + ' ') for marker in ('PREPARED', 'BASELINE', 'VERIFIED')]
+            if not 0 <= markers[0] < markers[1] < markers[2]:
+                issues.append('Missing or unordered independent authority receipts')
+        if (len(setups) != 1 or setups[0].get('cases') != cases or setups[0].get('nativeDurations') is not True
                 or setups[0].get('queueEnabled') is not (selection['mode'] == 'toolkit')
-                or len(completed) != 1 or completed[0].get('cases') != list(CASES) or completed[0].get('performed') != 2
+                or len(completed) != 1 or completed[0].get('cases') != cases or completed[0].get('performed') != len(cases)
                 or completed[0].get('failed') != 0 or completed[0].get('skipped') != 0):
             issues.append('Missing exact recovery setup/completion gate')
         prepared, baseline, verified = (_raw(authority, marker) for marker in ('PREPARED', 'BASELINE', 'VERIFIED'))
         acks = _raw(text, 'ACK')
         client_placements = _raw(text, 'CLIENT_PLACEMENT')
-        if ([r.get('id') for r in rows] != list(CASES)
-                or [r.get('case') for r in client_placements] != list(CASES)
-                or any([r.get('case') for r in values] != list(CASES) for values in (prepared, baseline, verified))):
+        if ([r.get('id') for r in rows] != cases
+                or [r.get('case') for r in client_placements] != cases
+                or any([r.get('case') for r in values] != cases for values in (prepared, baseline, verified))):
             issues.append('Case/authority evidence missing, duplicated or out of order')
-        for i, case in enumerate(CASES):
+        for i, case in enumerate(cases):
             row = rows[i] if i < len(rows) else {}
-            errors = check_case(row, case, selection, prepared[i] if i < len(prepared) else None,
-                                baseline[i] if i < len(baseline) else None, verified[i] if i < len(verified) else None,
-                                [a for a in acks if a.get('case') == case])
+            arguments = (selection, prepared[i] if i < len(prepared) else None,
+                         baseline[i] if i < len(baseline) else None, verified[i] if i < len(verified) else None,
+                         [a for a in acks if a.get('case') == case])
+            errors = (check_item_recovery if case in ITEM_CASES else check_case)(row, case, *arguments)
             local_receipt = client_placements[i] if i < len(client_placements) else {}
             if (set(local_receipt) != {'case', 'proof'} or local_receipt.get('proof') != row.get('clientPlacement')):
                 errors.append('Independent raw owning-client placement differs')
             if row.get('actor') != 'client1' or row.get('kind') != selection['kind'] or row.get('mode') != selection['mode']:
                 errors.append('Recovery actor/kind/mode differs')
             issues += [case + ': ' + error for error in errors]
+            outcome = dict(effectsVerified=not errors, serverAuthorityVerified=not errors,
+                           tailCompleted=not errors and selection['mode']=='toolkit')
+            if inventory_menu:
+                outcome.update(inventoryMenuObserved=not errors, craftRecoveryUnavailable=not errors)
             outcomes.append(dict(actor='client1', case=case, status='failed' if errors else 'passed', reason='; '.join(errors),
-                                 outcome=dict(effectsVerified=not errors, serverAuthorityVerified=not errors, tailCompleted=not errors and selection['mode']=='toolkit')))
-        if any(a.get('case') not in CASES for a in acks): issues.append('Unknown-case native receipt')
+                                 outcome=outcome))
+        if any(a.get('case') not in cases for a in acks): issues.append('Unknown-case native receipt')
         if not complete(selection, 'client1', text): issues.append('Missing unique recovery completion marker')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
         issues.append('Recovery verifier ' + type(error).__name__ + ': ' + str(error))
     return dict(issues=issues, outcomes=outcomes, evidence={'limits': [
         'Programmatic native movement-stop/full-clear entrypoints; no physical keyboard/mouse or rendering claim.',
         'Idle recovery preview observes natural UI callbacks without replacing action lifecycles; Wishlist uses public requests, native collapse/title-hover callbacks and first-post-draw freshness. Operation counts are not CPU/FPS timing or large-inventory native stress; no second-player revocation coverage is implied.',
-        'Fresh one-client selected-pack macOS SP/menu Host, adjacent powered TV, root skill books only.']})
+        'Fresh one-client selected-pack macOS SP/menu Host, adjacent powered TV and root skill books in the original bank.',
+        'Untouched item banks use root native singletons, exact clean-water and ordinary food doses or manual stock sheet-rope crafting, an active cancelled meal and a root book tail. Scope excludes cutlery, crafting UI callbacks, bag/floor preparation and partial replay.']})

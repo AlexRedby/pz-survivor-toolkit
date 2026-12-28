@@ -354,7 +354,7 @@
     {
       "id": "washfix-returns-sp",
       "suite": "washing",
-      "case": "borrowed-batch,borrowed-single-soap,cancel-after-pickup,mixed-all,mixed-reset-after-body",
+      "case": "borrowed-batch,borrowed-single-soap,cancel-after-pickup,mixed-all,all-reset-after-first",
       "kind": "sp",
       "mode": "toolkit",
       "timeout": 900,
@@ -368,7 +368,7 @@
     {
       "id": "washfix-returns-host",
       "suite": "washing",
-      "case": "borrowed-batch,borrowed-single-soap,cancel-after-pickup,mixed-all,mixed-reset-after-body",
+      "case": "borrowed-batch,borrowed-single-soap,cancel-after-pickup,mixed-all,all-reset-after-first",
       "kind": "mp",
       "mode": "toolkit",
       "timeout": 900,

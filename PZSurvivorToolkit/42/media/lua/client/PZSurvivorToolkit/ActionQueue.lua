@@ -64,7 +64,8 @@ end
 -- as begin/tick, so the first native begin cannot invalidate their own receipt.
 Queue.updateOperationState = updateOperationState
 
-local completed = ISTimedActionQueue.onCompleted
+local magazineOwner = Toolkit.ActionQueueMagazine
+local completed, missingMagazine = ISTimedActionQueue.onCompleted, magazineOwner and magazineOwner.skipUnavailable
 local begin = ISBaseTimedAction.begin
 ISBaseTimedAction.begin = function(action)
     if Toolkit.ActionQueueRecovery then Toolkit.ActionQueueRecovery.started(action) end
@@ -318,6 +319,16 @@ ISTimedActionQueue.onCompleted = function(queue, action)
     if equipment then equipment.skipDisplacedWear(queue, action) end
     local restoration = Toolkit.ActionQueueRestoration
     if restoration and restoration.skipMissingNativeReturns then restoration.skipMissingNativeReturns(queue, action) end
+    if missingMagazine and action.toolkitMagazineUnloadGuard and #queue.queue == 3
+        and queue.queue[2].toolkitMagazineUnloadGuard and queue.queue[3].toolkitMagazineUnloadGuard then
+        local unavailable = missingMagazine(queue, action)
+        if unavailable then
+            Operations.invalidate(unavailable.toolkitQueueOperation)
+            queue:removeFromQueue(unavailable)
+        end
+        if protectCompletion and (ISTimedActionQueue.queues[queue.character]~=queue or queue.queue~=completionList
+            or queue.current~=action or queue.queue[1]~=action)then return end
+    end
     local firearms = Toolkit.BulkFirearms
     if firearms and firearms.skipRedundantEquip
         and (action.toolkitFirearmUnloadGuard or action.toolkitMagazineUnloadGuard) then

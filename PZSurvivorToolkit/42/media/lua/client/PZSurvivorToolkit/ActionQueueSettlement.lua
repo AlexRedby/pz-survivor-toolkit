@@ -566,6 +566,23 @@ function Settlement.rejectedPickupUntouched(action, members)
     return true
 end
 
+-- A pending Grab owner may contain its reviewed approach and one transfer.
+function Settlement.pendingRejectedPickupGrab(queue, action, approach)
+    local record = operation(action.character, action.toolkitQueueOperation)
+    if not record or record.queue ~= queue or record.phase ~= "prepare"
+        or record.generation ~= (queue.toolkitOperationGeneration or 0)
+        or record.settlement or record.preparationScope or #record.borrowings ~= 0
+        or #record.steps ~= (approach and 2 or 1) then return false end
+    local function pending(member, index)
+        local step = record.actions[member]
+        return step ~= nil and record.steps[index] == step and step.action == member
+            and step.phase == "body" and step.state == "pending" and not step.started
+            and not step.required and not step.receipt and not step.preparation and not step.returning
+            and (not step.prerequisites or #step.prerequisites == 0)
+    end
+    return pending(action, approach and 2 or 1) and (not approach or pending(approach, 1))
+end
+
 -- Value-only diagnostics. Callers cannot mutate proof, renew it after reset or
 -- turn an enqueue claim into an authoritative result.
 function Settlement.operationState(action)

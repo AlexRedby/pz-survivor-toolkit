@@ -195,8 +195,10 @@ assert(queueAPI.moveReason(q, fix, reading) == 'unavailable')
 print('Repair native reorder: independent book/TV/preparation groups, dynamic/global donor types, merged batches, stable IDs and unknown outputs protected.')
 
 enabled = true
-local vehicle={}
-local vehiclePart={getInventoryItem=function() return target end, getVehicle=function() return vehicle end}
+local vehicle={class='BaseVehicle'}
+local vehiclePart={class='VehiclePart',getInventoryItem=function() return target end,
+    getVehicle=function() return vehicle end,getId=function() return 'EngineDoor' end}
+vehicle.getPartById=function(_,id) if id=='EngineDoor' then return vehiclePart end end
 local vehicleRepair=ISFixVehiclePartAction:new(player,vehiclePart,0,0)
 vehicleRepair.toolkitQueueOperation={}
 assert(craft.supports(vehicleRepair) and craft.repairInputs(vehicleRepair)['Base.Shotgun'])

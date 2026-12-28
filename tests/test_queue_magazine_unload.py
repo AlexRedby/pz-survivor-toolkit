@@ -173,6 +173,61 @@ def evidence(kind='mp', mode='toolkit', case='direct', lifecycle_mode=None, *, b
 
 
 class MagazineUnloadTests(unittest.TestCase):
+    def test_missing_owned_magazine_controls_require_exact_unsubmitted_loss(self):
+        from queue_checks.adapters import magazine_unload_missing_verifier as missing
+
+        for kind in ('sp','mp'):
+            for mode in ('native','toolkit'):
+                with self.subTest(kind=kind,mode=mode):
+                    enabled = mode == 'toolkit'
+                    original, selection, ids, _ = evidence(kind,mode,'bulk')
+                    initial = original['input']
+                    a.validate(dict(selection, cases=['bulk'], languages=['EN'], clients=1, mods=a.MODS,
+                                    options=dict(unload_missing_pending=True,mp_host=kind=='mp')))
+                    paid = copy.deepcopy(initial)
+                    paid['magazines']['front']['loaded'] -= 1
+                    paid['ammo'].append(ammo_record(100))
+                    totals(paid)
+                    final = copy.deepcopy(initial)
+                    final['magazines']['front']['loaded'] = 0
+                    if enabled:
+                        final['magazines']['tail']['loaded'] = 0
+                    targets = ('front','target','tail')
+                    front, target, tail = [ids['magazines'][name]['id'] for name in targets]
+                    final['magazines'].pop('target')
+                    final['ammo'] += [ammo_record(100+index) for index in range(a.LOADS['front']+(a.LOADS['tail'] if enabled else 0))]
+                    totals(final)
+                    final['magazines']['target'] = dict(id=target,present=False,type=False,loaded=-1,maxAmmo=-1,
+                        ammoType=False,factoryCount=-1,condition=-1,actorCount=0,rootCount=0,equipped=False,favorite=False,
+                        **{'class':False})
+                    withdrawn = dict(case='bulk',target=target,loaded=a.LOADS['target'],paid=1,before=paid)
+                    absence = dict(front=front,target=target,tail=tail,targetPending=True,tailPending=True,targetAbsent=True)
+                    commands = []
+                    for index, name in enumerate(targets):
+                        native_episode = index+1
+                        lifecycle = []
+                        if name=='front' or name=='tail' and enabled:
+                            sequence = index*4+1
+                            lifecycle = [dict(event='admission',phase=False,sequence=sequence,nativeEpisode=False),
+                                dict(event='finish',phase='perform',sequence=sequence+1,nativeEpisode=native_episode,
+                                     nativeClass='LuaTimedActionNew',startAmmo=a.LOADS[name],loaded=0,succeeded=True)]
+                            if kind=='sp':
+                                lifecycle.append(dict(event='finish',phase='complete',nativeEpisode=native_episode,succeeded=True))
+                        commands.append(dict(name=name,item=ids['magazines'][name]['id'],callbacksUntouched=True,lifecycle=lifecycle))
+                    row = dict(id='bulk',actor='client1',kind=kind,mode=mode,status='passed',queueIdle=True,settleMilliseconds=1000,
+                               ids=ids,input=initial,withdrawn=withdrawn,absence=absence,client=final,server=final,
+                               commands=commands,clientPlacement=original['clientPlacement'])
+                    self.assertIs(missing.check_case(row,selection,ids,withdrawn,final,absence)['tailCompleted'],enabled)
+                    for name, change in (
+                        ('native B episode',lambda value:value['commands'][1]['lifecycle'].append({'event':'admission'})),
+                        ('B loss not observed before admission',lambda value:value['absence'].update(targetPending=False)),
+                        ('authority output mismatch',lambda value:value['client']['ammo'].pop()),
+                    ):
+                        invalid = copy.deepcopy(row)
+                        change(invalid)
+                        with self.subTest(invalid=name),self.assertRaises(ValueError):
+                            missing.check_case(invalid,selection,ids,withdrawn,final,absence)
+
     def test_selected_audit_uses_engine_layer_without_future_or_common_shadow(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

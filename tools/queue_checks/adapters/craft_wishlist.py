@@ -379,27 +379,27 @@ def _verify_session(root, selection, catalog):
                          "visual_review": "Screenshots must be inspected separately; callback success does not certify pixels."}}
 
 
-def _world_units(cache, name):
+def _world_units(cache, name, *, sandbox=False):
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in (".", ".."):
         raise ValueError("Invalid wishlist seed server name")
-    raw = str(cache / "Saves/Multiplayer" / name).encode("utf-16-be")
+    raw = str(cache / "Saves" / ("Sandbox" if sandbox else "Multiplayer") / name).encode("utf-16-be")
     units = [int.from_bytes(raw[i:i + 2], "big") for i in range(0, len(raw), 2)]
     if not 0 < len(units) <= 512:
         raise ValueError("Wishlist save identity exceeds supported length")
     return units
 
 
-def _store_prefix(cache, name):
+def _store_prefix(cache, name, *, sandbox=False):
     # Match StorageIdentity on Java UTF-16 units, not Python code points or UTF-8 bytes.
-    units, first, second = _world_units(cache, name), 0, 1
+    units, first, second = _world_units(cache, name, sandbox=sandbox), 0, 1
     for unit in units:
         first = (first * 33 + unit) % 2147483647
         second = (second * 65599 + unit) % 2147483629
     return cache / "Lua/PZSurvivorWishlist/v3" / f"{len(units)}-{first}-{second}"
 
 
-def _legacy_store_prefix(cache, name):
-    encoded = "".join(f"{unit:04x}" for unit in _world_units(cache, name))
+def _legacy_store_prefix(cache, name, *, sandbox=False):
+    encoded = "".join(f"{unit:04x}" for unit in _world_units(cache, name, sandbox=sandbox))
     return cache / "Lua/PZSurvivorWishlist" / Path(*[encoded[i:i + 80] for i in range(0, len(encoded), 80)])
 
 

@@ -23,6 +23,9 @@ def validate(selection):
     if selection['kind'] == 'sp' and selection.get('options', {}).get('world_template'):
         raise ValueError('Startup SP creates a fresh world; restored SP worlds are unsupported')
     options = selection.get('options', {})
+    if 'queue_registry' in options and (options['queue_registry'] is not True
+            or selection['mode'] != 'toolkit' or 'PZSurvivorToolkit' not in selection.get('mods', [])):
+        raise ValueError('queue_registry requires the Toolkit queue')
     if 'startup_recovery_probe' in options:
         if (options['startup_recovery_probe'] is not True or selection['mode'] != 'toolkit'
                 or not {'PZSurvivorToolkit', 'PeekAView', 'SaucedCarts'}.issubset(selection.get('mods', []))):
@@ -50,8 +53,12 @@ def validate(selection):
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     result = sorted((root / 'startup').rglob('*.lua'))
+    if selection.get('options', {}).get('startup_world') or selection.get('options', {}).get('queue_registry'):
+        result.append(root / 'health/shared/QueueHealthEvents.lua')
     if selection.get('options', {}).get('startup_world'):
-        result += [root / 'support/QueueStartupWorld.lua', root / 'health/shared/QueueHealthEvents.lua']
+        result.append(root / 'support/QueueStartupWorld.lua')
+    if selection.get('options', {}).get('queue_registry'):
+        result.append(root / 'support/QueueStartupRegistry.lua')
     if selection.get('options', {}).get('startup_recovery_probe'):
         result += [root / 'support/QueueStartupRecoverySeed.lua', root / 'support/QueueStartupRecovery.lua']
     return result
@@ -60,11 +67,16 @@ def sources(project, selection):
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     runtime.setdefault('fixture', {})['server_ready'] = '[STARTUP_TEST] SERVER_READY'
-    if selection.get('options', {}).get('startup_world'):
+    if selection.get('options', {}).get('startup_world') or selection.get('options', {}).get('queue_registry'):
         destination = Path(runtime['roles']['client1']['cache']) / 'mods/ActionQueueTest/42/media/lua/shared'
         destination.mkdir(parents=True, exist_ok=True)
         root = Path(project) / 'tests/native_queue'
-        for source in (root / 'support/QueueStartupWorld.lua', root / 'health/shared/QueueHealthEvents.lua'):
+        shared = [root / 'health/shared/QueueHealthEvents.lua']
+        if selection['options'].get('queue_registry'):
+            shared.append(root / 'support/QueueStartupRegistry.lua')
+        if selection['options'].get('startup_world'):
+            shared.append(root / 'support/QueueStartupWorld.lua')
+        for source in shared:
             shutil.copy2(source, destination / source.name)
     if selection.get('options', {}).get('startup_recovery_probe'):
         from ..native import _lua
@@ -129,8 +141,30 @@ def complete(selection, role, text):
     return role == 'client1' and len(re.findall(r'\[STARTUP_TEST\] COMPLETE case=loaded(?:\s|$)', text)) == 1
 
 
+def queue_registry(text, positions):
+    entries = list(re.finditer(r'\[STARTUP_TEST\] QUEUE_ADAPTER ([^\r\n]+)', text))
+    totals = list(re.finditer(r'\[STARTUP_TEST\] QUEUE_REGISTRY count=(\d+)(?:\s|$)', text))
+    if (len(positions) != 5 or not entries or len(totals) != 1 or int(totals[0][1]) != len(entries)
+            or not positions[-2] < entries[0].start() < entries[-1].end() < totals[0].start() < positions[-1]):
+        raise ValueError('Incomplete or misplaced queue registry snapshot')
+    adapters = {}
+    for match in entries:
+        row = json.loads(match[1])
+        if not isinstance(row, dict) or set(row) != {'id', 'types', 'matches', 'inspect'}:
+            raise ValueError('Invalid registry adapter fields')
+        name, kinds = row['id'], row['types']
+        if (not isinstance(name, str) or not name or name in adapters or not isinstance(kinds, list) or not kinds
+                or not all(isinstance(kind, str) and kind for kind in kinds) or len(set(kinds)) != len(kinds)
+                or any(src is not False and (not isinstance(src, str) or not re.fullmatch(r'[^/\\\r\n]+\.lua', src))
+                       for src in (row['matches'], row['inspect']))):
+            raise ValueError('Invalid queue adapter or duplicate registration')
+        adapters[name] = row
+    return adapters
+
+
 def verify(root, selection, catalog):
     issues, positions, witness = [], [], None
+    registry = {}
     try:
         text = (Path(root) / 'client1-launch.log').read_text(errors='replace')
         patterns = [r'\[QUEUE_TEST\] ' + ('NATIVE_CONNECTED' if selection['kind'] == 'mp' else 'TRUE_SP') + r'(?:\s|$)',
@@ -148,6 +182,13 @@ def verify(root, selection, catalog):
             issues.append('Startup readiness preceded preflight or native game start')
         if '[QUEUE_TEST] FAIL ' in text:
             issues.append('Startup bootstrap/preflight failed')
+        if selection.get('options', {}).get('queue_registry'):
+            try:
+                registry = queue_registry(text, positions)
+            except ValueError as error:
+                issues.append(str(error))
+        elif '[STARTUP_TEST] QUEUE_' in text:
+            issues.append('Unexpected queue registry snapshot')
         if selection.get('options', {}).get('startup_recovery_probe'):
             rows = list(re.finditer(r'\[STARTUP_TEST\] RECOVERY_READY preferences=true java=true cart=true(?:\s|$)', text))
             if len(rows) != 1 or len(positions) != len(patterns) or not positions[-2] < rows[0].start() < positions[-1]:
@@ -178,6 +219,6 @@ def verify(root, selection, catalog):
     return {'issues': issues, 'outcomes': [{'actor': 'client1', 'case': 'loaded',
             'status': 'failed' if issues else 'passed', 'reason': '; '.join(issues),
             'outcome': {'loaded': not issues}}],
-            'evidence': {'world_witness': witness, 'limits': [
+            'evidence': {'world_witness': witness, **({'queue_registry': registry} if registry else {}), 'limits': [
                 'Read-only character/inventory identity capture; no gameplay behavior is exercised.' if witness
                 else 'Load-only player/square readiness; no gameplay behavior is exercised.']}}

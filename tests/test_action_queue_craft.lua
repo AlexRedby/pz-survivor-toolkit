@@ -226,7 +226,7 @@ elseif TestCoverage then
     TestCoverage('neat-callbacks','skipped','Requires Neat Crafting sources.')
 end
 
--- Missing manual inputs are pure ID checks over native containers, never recipe predicates.
+-- Inspect exact IDs and live quantities without executing the recipe.
 do
     ResourceType, ItemType = {Item='Item'}, {CONTAINER='Container'}
     local function script(kind)
@@ -250,7 +250,8 @@ do
         isAcceptsAnyItem=function() return false end,getConsumeFromItemScript=function() end,
         getPossibleInputItems=function() return list(script('Base.Plank')) end,
         getCreateToItemScript=function() end,isReplace=function() return false end,
-        getIntAmount=function() return 1 end,isVariableAmount=function() return false end}
+        getIntAmount=function() return 1 end,isVariableAmount=function() return false end,
+        isItemCount=function() return false end,getRelativeScale=function() return 1 end}
     local kept={};for key,value in pairs(input) do kept[key]=value end
     local output={class='OutputScript',getResourceType=function() return ResourceType.Item end,
         getCreateToItemScript=function() end,getPossibleResultItems=function() return list(script('Base.WoodenStick2')) end}
@@ -327,6 +328,67 @@ do
     manualRecipe.getScriptLines=lines
     candidate=manual();candidate.logic={canPerformCurrentRecipe=function() calls=calls+1;error('must not execute') end}
     assert(craft.canSkip(candidate) and calls==0,'missing-input inspection does not execute recipe logic')
+
+    do
+        local scripts=NativeActionRoot..'/../scripts/generated/'
+        local sew=assert(read(scripts..'recipes/recipes_tailoring.txt'):match('craftRecipe SewHeadwrap%s*(%b{})'))
+        local thread=assert(read(scripts..'items/drainable.txt'):match('item Thread%s*(%b{})'))
+        local threadInput=assert(sew:match('item 2 tags%[base:thread;base:twine%],'))
+        local burlapAmount=assert(tonumber(sew:match('item 5 %[Base.RippedSheets;(%d+):Base.BurlapPiece%]')))
+        local usesPerSkein=assert(tonumber(thread:match('UseDelta%s*=%s*([%d.]+)')))
+        assert(thread:find('ItemType = base:drainable',1,true) and thread:find('Tags = base:thread',1,true)
+            and thread:find('ConsolidateOption = ContextMenu_Merge',1,true))
+        native('shared/TimedActions/ISConsolidateDrainable.lua')
+
+        local function inputCount(amount)
+            local slot={};for key,value in pairs(input) do slot[key]=value end
+            slot.getIntAmount=function() return amount end
+            return slot
+        end
+        local needle,cloth,skeins=inputCount(1),inputCount(5),inputCount(tonumber(threadInput:match('item (%d+)')))
+        local recipeInputs={needle,cloth,skeins}
+        local sewRecipe=setmetatable({getScriptLines=function() return list(sew) end,
+            getInputs=function() return list(unpack(recipeInputs)) end,
+            getIndexForIO=function(_,slot)
+                for index,value in ipairs(recipeInputs) do if value==slot then return index-1 end end
+            end,getIOForIndex=function(_,index) return recipeInputs[index+1] end},{__index=manualRecipe})
+        local function useable(id,kind)
+            local value=supply(id);value.kind=kind;root.items[id]=value
+            return value
+        end
+        local stitcher=useable(301,'Base.SewingNeedle')
+        local pieces={}
+        for id=302,306 do pieces[#pieces+1]=useable(id,'Base.RippedSheets') end
+        local function skein(id)
+            local value=useable(id,'Base.Thread')
+            value.delta=usesPerSkein
+            value.getCurrentUsesFloat=function(self) return self.delta end
+            value.getCurrentUses=function(self) return math.floor(self.delta/usesPerSkein+.5) end
+            value.setUsedDelta=function(self,delta) self.delta=delta end
+            value.setJobDelta=function() end
+            value.UseAndSync=function() root.items[id]=nil end
+            return value
+        end
+        local from,into=skein(307),skein(308)
+        local pending=ISHandcraftAction:new(actor,sewRecipe,list(root),nil,nil,
+            {[0]=list(stitcher),[1]=list(unpack(pieces)),[2]=list(from,into)})
+        assert(not craft.canSkip(pending),'two current thread uses satisfy the selected recipe')
+        local consolidate=ISConsolidateDrainable:new(actor,from,into)
+        consolidate.getJobDelta=function() return 1 end
+        consolidate:update()
+        assert(consolidate:complete() and not root.items[307] and into:getCurrentUses()==2)
+        assert(not craft.canSkip(pending),'native consolidation leaves two live uses under one selected ID')
+        into:setUsedDelta(usesPerSkein)
+        assert(craft.canSkip(pending),'one live unscaled use is insufficient for the exact selection')
+
+        into:setUsedDelta(2*usesPerSkein)
+        root.items[302]=nil
+        assert(craft.canSkip(pending),'an actually missing independent unscaled cloth input still prevents admission')
+        for i=2,#pieces do pieces[i].kind='Base.BurlapPiece' end
+        cloth.getRelativeScale=function(_,kind) return kind=='Base.BurlapPiece' and burlapAmount/5 or 1 end
+        assert(not craft.canSkip(pending),'a deficit in scaled cloth cannot be proved by counting live IDs')
+        for id=301,308 do root.items[id]=nil end
+    end
 
     -- Native batch actions share the whole input pool after earlier members were consumed.
     ItemType.DRAINABLE,ItemType.FOOD='Drainable','Food'

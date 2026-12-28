@@ -52,6 +52,9 @@ COOK_BALANCE_SOURCES = (
     Source('NativeCookViewportSource', 'client/Project_Cook/PJCK_Viewport.lua'),
     Source('NativeCookFrozenSource', 'shared/Project_Cook/PJCK_FrozenCooking.lua'),
     Source('NativeCookActionOverridesSource', 'client/Project_Cook/EvolvedRecipePanel/OverrideFoodRelatedAction.lua'),
+    Source('NativeCookReturnSource', 'client/Project_Cook/PJCK_ReturnToWorld.lua'),
+    Source('NativeCookPlacedReturnSource', 'shared/Project_Cook/PJCK_ReturnPlacedItemAction.lua'),
+    Source('NativeCookUiHelperSource', 'client/Project_Cook/CommonUnit/PJCK_UIHelper.lua'),
 )
 COOK_EVOLVED_SOURCES = COOK_BALANCE_SOURCES + (
     Source('NativeCookEvoPanelSource', 'client/Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel.lua'),
@@ -60,6 +63,7 @@ COOK_EVOLVED_SOURCES = COOK_BALANCE_SOURCES + (
     Source('NativeCookEligibilitySource', 'client/Project_Cook/PJCK_CookingEligibility.lua'),
     Source('NativeCookCompatSource', 'client/Project_Cook/Compatibility/PJCK_Compat.lua'),
     Source('NativeCookSpiceSource', 'shared/Project_Cook/PJCK_EvolvedSpiceGuard.lua'),
+    Source('NativeCookSpiceServerSource', 'server/Project_Cook/PJCK_EvolvedSpiceGuardServer.lua'),
 )
 NEAT_CRAFT_PANEL = Source('NativeNeatCraftPanelSource', 'client/Neat_Crafting/NC_CraftActionPanel.lua')
 NEAT_BATCH_SOURCES = (
@@ -180,11 +184,15 @@ INTEGRATIONS = {
                            'test_action_queue_vehicle_fuel_restoration.lua', 'test_action_queue_wring.lua',
                            'test_action_queue_vro_special.lua', 'test_action_queue_vro_materials.lua', 'test_action_queue_vso_paid.lua',
                            'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_clean_restoration.lua', 'test_action_queue_ground_restoration.lua',
-                           'test_action_queue_inventory_repair_pending.lua'),
+                           'test_action_queue_inventory_repair_pending.lua', 'test_action_queue_vehicle_repair.lua'),
         'tests': {
             'test_action_queue_inventory_repair_pending.lua': (
                 Source('CleanUIRepairContextSource', 'ISUI/ISInventoryPaneContextMenu.lua'),
                 Source('CleanUIRepairActionSource', '../shared/TimedActions/ISFixAction.lua'),
+                Source('CleanUIRepairHelperSource', '../shared/CleanUI/CleanUI_FixingHelper.lua')),
+            'test_action_queue_vehicle_repair.lua': (
+                Source('CleanUIRepairContextSource', 'ISUI/ISInventoryPaneContextMenu.lua'),
+                Source('CleanUIVehicleRepairActionSource', '../shared/Vehicles/TimedActions/ISFixVehiclePartAction.lua'),
                 Source('CleanUIRepairHelperSource', '../shared/CleanUI/CleanUI_FixingHelper.lua')),
             'test_action_queue_fire.lua': (CLEAN_CONTEXT,),
             'test_action_queue_generators.lua': (CLEAN_CONTEXT,),
@@ -234,6 +242,7 @@ INTEGRATIONS = {
         },
         'game_inputs': {
             'test_action_queue_inventory_repair_pending.lua': ('native_action_root',),
+            'test_action_queue_vehicle_repair.lua': ('native_action_root',),
             **{test: ('native_inventory_pane',) for test in ('test_inventory_tags.lua', 'test_inventory_filter.lua',
                                                            'test_inventory_layout.lua', 'test_inventory_interaction.lua',
                                                            'test_inventory_category_groups.lua')},

@@ -38,22 +38,39 @@ local function cancelRejected(list, row, reason, decision)
         at = getTimestampMs and getTimestampMs()}
     local details = decision and Toolkit.ActionQueueLabels.decisionDetails(decision)
     if details then list.cancelFeedback.text = list.cancelFeedback.text .. " <LINE> " .. details end
-    list.previewText = nil
+    list.previewText, list.previousDropText = nil, nil
 end
 
 -- Keep only short-lived display text, never a permission, resource or snapshot.
 -- The clock refreshes hints for external state changes without repeating their
 -- dependency analysis at render frequency. Press/release always evaluate live.
+local function currentHint(saved, now, queue, kind, action, whole)
+    return now and saved and now >= saved.at and now - saved.at < 250
+        and saved.queue == queue and saved.current == queue.current and saved.count == #queue.queue
+        and saved.generation == queue.toolkitOperationGeneration
+        and saved.cancel == queue.toolkitCancel and saved.groupCancel == queue.toolkitGroupCancel
+        and saved.kind == kind and saved.action == action and saved.whole == whole
+end
+
 local function preview(list, kind, action, target, after, whole)
     local queue = list.parent.queue
     local now = getTimestampMs and getTimestampMs()
     local saved = list.previewText
-    if now and saved and now >= saved.at and now - saved.at < 250
-        and saved.queue == queue and saved.current == queue.current and saved.count == #queue.queue
-        and saved.generation == queue.toolkitOperationGeneration
-        and saved.cancel == queue.toolkitCancel and saved.groupCancel == queue.toolkitGroupCancel
-        and saved.kind == kind and saved.action == action and saved.target == target
-        and saved.after == after and saved.whole == whole then return saved end
+    local current = currentHint(saved, now, queue, kind, action, whole)
+    if current and saved.target == target and saved.after == after then return saved end
+    -- Crossing a row boundary can alternate between two drop hints every
+    -- draw. Reuse each only during this drag and never refresh its timestamp.
+    local previous = list.previousDropText
+    if kind == "move" and list.dragging and list.dragAction == action and target then
+        list.previousDropText = current and saved.target and saved or nil
+        if currentHint(previous, now, queue, kind, action, whole)
+            and previous.target == target and previous.after == after then
+            list.previewText = previous
+            return previous
+        end
+    else
+        list.previousDropText = nil
+    end
     local result = kind == "move" and moveDecision(queue, action, target, after)
         or cancelDecision(queue, action, whole)
     local text = {reason = result.reason, details = Toolkit.ActionQueueLabels.decisionDetails(result)}
@@ -131,7 +148,7 @@ function List:clearGesture()
     self.pressedPendingReturn, self.dragPendingReturn = nil, nil
     self.pressedOperation = nil
     self.dropRow = nil
-    self.previewText = nil
+    self.previewText, self.previousDropText = nil, nil
 end
 
 function List:onMouseDown(x, y)

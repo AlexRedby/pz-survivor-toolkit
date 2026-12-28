@@ -5,6 +5,7 @@ function D.observe(player,item)
  local P=require 'PZSurvivorToolkit/SourceProof'
  local R=require 'PZSurvivorToolkit/ActionQueueHandEventRecipes'
  local E=require 'PZSurvivorToolkit/ActionQueueHandEvents'
+ local F=require 'PZSurvivorToolkit/ActionQueueHandEffectFacts'
  local result={sources={},facts={},state={},callbacks={}}
  local function fact(name,callback,recipe)
   local value=toolkitLuaCaptureFactsMatch(callback,recipe)
@@ -19,7 +20,6 @@ function D.observe(player,item)
   durability=WPANC.BowDurability,contract=WPANC.ArcheryContract,bowReload=WPANC.BowReload,radio=ISRadioWindow})do plain(name,value)end
  result.state.hideEquipped=NEQ_State.hideEquipped
  local managers=0;for _ in pairs(Fishing.ManagerInstances)do managers=managers+1 end;result.state.managers=managers
- result.state.trackingAbsent=E.archeryTrackingAbsent(player)
  fact('heavy',isForceDropHeavyItem,R.isForceDropHeavyItem())
  fact('forceDrop',forceDropHeavyItems,R.forceDropGuard(SaucedCarts.isCart))
  fact('cartClassifier',SaucedCarts.isCart,R.cartsIsCart(type))
@@ -33,6 +33,10 @@ function D.observe(player,item)
  fact('reloadBow',WPANC.BowReload.isPrimitiveBow,R.bowReloadPrimitiveBow(WPANC.ArcheryContract))
  fact('durabilityBow',WPANC.BowDurability.isBow,R.bowDurabilityIsBow(WPANC.ArcheryContract))
  local snapshot=E.registeredCallbacks()
+ local observed=snapshot and F.observe(player,snapshot)
+ for _,row in ipairs(observed and observed.callbacks or{})do
+  if row.profile=='archery'and row.facts then result.state.trackingAbsent=row.facts.trackingAbsent;break end
+ end
  for _,phase in ipairs({'primary','secondary'})do
   for index,callback in ipairs(snapshot and snapshot[phase]or{})do
    local name=phase..index;local file=getFilenameOfClosure(callback):gsub('\\','/'):match('([^/]+)$')

@@ -17,7 +17,7 @@ local function reader(text)
         local line=text:sub(position,boundary-1);position=boundary+1;return line
     end}
 end
-local function setup(changed,binding,loadQueue,lightSwitch)
+local function setup(changed,binding,loadQueue,lightSwitch,loadCraft)
     local f=assert(loadfile(ProjectRoot..'/tests/support/action_queue_native.lua'))()
     f.native('shared/TimedActions/ISTransferAction.lua');f.native('shared/TimedActions/ISEatFoodAction.lua')
     f.native('shared/TimedActions/ISDrinkFluidAction.lua');f.native('shared/RadioCom/ISRadioAction.lua')
@@ -46,7 +46,12 @@ local function setup(changed,binding,loadQueue,lightSwitch)
     getSandboxOptions=function()return {getOptionByName=function()return {getValue=function()return 2 end}end}end
     getGameTime=function()return {getMinutesPerDay=function()return 60 end}end
     CharacterTrait={DEXTROUS=1,ALL_THUMBS=2,ILLITERATE=3,FAST_READER=4,SLOW_READER=5}
-    ItemTag={FAST_READ='fastread'};ItemBodyLocation={EYES=1}
+    ItemTag={FAST_READ='fastread',SMOKABLE='smokable',SPOON='spoon',FORK='fork'};ItemBodyLocation={EYES=1}
+    MoodleType={FOOD_EATEN=1};Fluid={Water={}}
+    isDebugEnabled=function()return false end
+    f.player.getMoodles=function(self)return {getMoodleLevel=function()return self.fullness or 0 end}end
+    f.player.getBodyDamage=function()return {getHealthFromFoodTimer=function()return 0 end,
+        getStandardHealthFromFoodTime=function()return 1800 end}end
     SkillBook={Woodwork={perk=1,maxMultiplier1=3}}
     local state={writes=0,items={},nextId=0,squares={},itemVisits=0,lookups=0}
     f.player.class='IsoPlayer';f.player.getVehicle=function(self)return self.vehicle end
@@ -59,7 +64,7 @@ local function setup(changed,binding,loadQueue,lightSwitch)
     local originalInstanceof=instanceof
     instanceof=function(value,kind)
         return originalInstanceof(value,kind)or type(value)=='table'and
-            (kind=='InventoryItem'and(value.class=='Literature'or value.class=='ComboItem'or value.class=='InventoryContainer')
+            (kind=='InventoryItem'and(value.class=='Literature'or value.class=='ComboItem'or value.class=='Food'or value.class=='InventoryContainer')
                 or kind=='IsoGameCharacter'and value.class=='IsoPlayer')
     end
     getClassSimpleName=function(value)
@@ -86,6 +91,7 @@ local function setup(changed,binding,loadQueue,lightSwitch)
         c.getCapacityWeight=function(self)return self.load end;c.getEffectiveCapacity=function(self)return self.capacity end
         c.getMaxWeight=function(self)return self.capacity end
         c.contains=function(self,item)return item.container==self end
+        c.getFirstTagEvalRecurse=function()end;c.getFirstTypeEvalRecurse=function()end
         c.getItemById=function(self,id)
             state.lookups=state.lookups+1
             local values=self:getItems()
@@ -131,6 +137,44 @@ local function setup(changed,binding,loadQueue,lightSwitch)
         state.items[#state.items+1]=value
         return value
     end
+    local function food(where)
+        local value=item('Base.Cereal',where)
+        value.class,value.hunger,value.base='Food',-.26,-.26
+        value.getEatType=function(self)return self.eatType or 'EatBox'end
+        value.getHungChange=function(self)return self.hunger end;value.getHungerChange=value.getHungChange
+        value.getBaseHunger=function(self)return self.base end
+        value.getEatTime=function()return 0 end;value.getUses=function()return 1 end
+        value.isDisappearOnUse=function()return true end
+        for _,name in ipairs({'getCustomEatSound','getReplaceOnUse','getOnEat','getOnCooked','getReplaceOnCooked',
+            'getReplaceOnRotten','getRequireInHandOrInventory','getCustomMenuOption'})do value[name]=function()end end
+        for _,name in ipairs({'isCooked','isCookable','haveExtraItems','isKeepOnDeplete','isTainted','isAlcoholic',
+            'isBurnt','isRotten','isbDangerousUncooked'})do value[name]=function()return false end end
+        value.getPoisonPower=function()return 0 end;value.getReduceInfectionPower=function()return 0 end
+        local script={isCantEat=function()return false end,getOpeningRecipe=function()end,getOnBreak=function()end,
+            getReplaceOnUse=function()end,getReplaceOnDeplete=function()end}
+        value.getScriptItem=function()return script end
+        return value
+    end
+    local function water(where)
+        local value=item('Base.WaterBottle',where)
+        local properties={getThirstChange=function()return -.1 end}
+        for _,name in ipairs({'getFatigueChange','getHungerChange','getStressChange','getUnhappyChange',
+            'getCalories','getCarbohydrates','getLipids','getProteins','getAlcohol','getPoison',
+            'getFluReduction','getPainReduction','getEnduranceChange','getFoodSicknessChange'})do
+            properties[name]=function()return 0 end
+        end
+        local fluid={class='FluidContainer',amount=.5,capacity=1}
+        fluid.getOwner=function()return value end;fluid.getAmount=function(self)return self.amount end
+        fluid.getCapacity=function(self)return self.capacity end;fluid.getFilledRatio=function(self)return self.amount/self.capacity end
+        fluid.isEmpty=function(self)return self.amount==0 end
+        fluid.isPureFluid=function(self,kind)return kind==Fluid.Water and not self.mixed end
+        fluid.isTainted=function(self)return self.tainted or false end
+        fluid.isPoisonous=function()return false end
+        fluid.getProperties=function()return properties end;fluid.getCustomDrinkSound=function()return ''end
+        value.getFluidContainer=function()return fluid end;value.getEatType=function()return 'bottle'end
+        value.syncItemFields=function()end
+        return value,fluid
+    end
     local function tv(kind)
         local s=square(1)
         local d={class='DeviceData',on=true,power=1,volume=0.5,channel=200,mic=false,media=false,playing=false}
@@ -155,6 +199,12 @@ local function setup(changed,binding,loadQueue,lightSwitch)
     local definitions=f.project('ActionQueueDefinitions')
     local operations=f.project('ActionQueueOperations')
     local radio=f.project('ActionQueueEditAdapters')
+    local drinkRepair=f.project('DrinkFluidCompletion')
+    local requireRepair=require
+    require=function(module)
+        if module=='PZSurvivorToolkit/DrinkFluidCompletion'then return drinkRepair end
+        return requireRepair(module)
+    end
     local itemAdapters=f.project('ActionQueueItemEditAdapters')
     local weights=PZSurvivorToolkit.ActionQueueWeights or f.project('ActionQueueWeights')
     local savedRequire=require
@@ -163,6 +213,19 @@ local function setup(changed,binding,loadQueue,lightSwitch)
         if module=='PZSurvivorToolkit/ActionQueueEditAdapters'then return radio end
         if module=='PZSurvivorToolkit/ActionQueueWeights'then return weights end
         return savedRequire(module)
+    end
+    if loadCraft then
+        f.native('shared/TimedActions/ISFixAction.lua')
+        f.native('shared/TimedActions/ISCraftAction.lua')
+        f.native('shared/Entity/TimedActions/ISHandcraftAction.lua')
+        convertToPZNetTable=function(value)return value end
+        HandcraftLogic={new=function()error('preview must not allocate craft logic')end}
+        Actions={addOrDropItem=function()error('preview must not add craft output')end}
+        log=function()end;DebugType={CraftLogic='CraftLogic'}
+        f.player.hasAwkwardHands=function()return false end
+        f.player.getPrimaryHandItem=function(self)return self.primary end
+        f.player.getSecondaryHandItem=function(self)return self.secondary end
+        f.project('ActionQueueCraft')
     end
     f.project('ActionQueueEditModel')
     local policy=f.project('ActionQueuePolicy');policy.installContracts()
@@ -188,13 +251,164 @@ local function setup(changed,binding,loadQueue,lightSwitch)
         return action,b
     end
     return {f=f,recovery=recovery,operations=operations,state=state,root=root,world=world,item=item,tv=tv,square=square,
-        radio=radioAction,media=mediaAction,book=book,itemAdapters=itemAdapters,container=container}
+        radio=radioAction,media=mediaAction,book=book,itemAdapters=itemAdapters,container=container,food=food,water=water}
 end
 local function capture(s,action,active)
     local record,reason=s.recovery.capture(action,active)
     assert(record,reason or 'capture failed')
     assert(record.action==nil and record.toolkitQueueOperation==nil and record.receipt==nil)
     return record
+end
+
+-- Untouched supported bodies require their exact live input and execute through
+-- a fresh native constructor. Preview and Restore planning pay nothing.
+for _,client in ipairs({false,true})do
+    local s=setup();isClient=function()return client end
+    local player=s.f.player
+    local cereal=s.food();local bottle,fluid=s.water()
+    local eat=ISEatFoodAction:new(player,cereal,.25)
+    local drink=ISDrinkFluidAction:new(player,bottle,.5)
+    local foodIntent,drinkIntent=capture(s,eat),capture(s,drink)
+    local function plan(...)return s.recovery.plan({...},player)end
+    assert(foodIntent.kind=='food'and foodIntent.portion==.25 and foodIntent.singleton)
+    assert(drinkIntent.kind=='drink'and drinkIntent.fluidAmount==.5 and drinkIntent.singleton)
+    assert(not s.recovery.capture(eat,true)and not s.recovery.capture(drink,true))
+    eat.toolkitQueueOperation={toolkitStarted=true};assert(not s.recovery.capture(eat));eat.toolkitQueueOperation=nil
+    drink.action={};assert(not s.recovery.capture(drink));drink.action=nil
+    assert(not plan(foodIntent,foodIntent)and not plan(drinkIntent,drinkIntent),'unproved repeated doses stay unavailable')
+    local planned=assert(plan(foodIntent,drinkIntent))
+    assert(planned[1].Type=='ISQueueActionsAction'and planned[2].Type=='ISQueueActionsAction')
+    local recaptured=capture(s,planned[1]);assert(recaptured.itemId==foodIntent.itemId and recaptured.portion==.25)
+    local adds={}
+    ISTimedActionQueue.add=function(action)adds[#adds+1]=action end
+    player.Eat=function(_,item,portion,withTool)
+        assert(item==cereal and portion==.25 and not withTool)
+        s.state.writes=s.state.writes+1
+    end
+    player.DrinkFluid=function(_,item,portion,withTool)
+        assert(item==bottle and portion==.5 and not withTool)
+        s.state.writes=s.state.writes+1
+        fluid.amount=fluid.amount*(1-portion)
+    end
+    local execute=function(command)command.addActionsFunction(player,unpack(command.args))end
+    assert(s.state.writes==0)
+    execute(planned[1]);execute(planned[2]);assert(#adds==2 and s.state.writes==0)
+    assert(adds[1]~=eat and adds[1].item==cereal and adds[1].percentage==.25)
+    assert(adds[2]~=drink and adds[2].item==bottle and adds[2].startRatio==.5 and adds[2].endRatio==.25)
+    assert(adds[1]:complete() and adds[2]:complete() and s.state.writes==2 and fluid.amount==.25)
+
+    local current=ISDrinkFluidAction:new(player,bottle,.5)
+    fluid.amount=.125
+    assert(not s.recovery.capture(current),'a pending drink prepared against an older fill is not rebased')
+    assert(not plan(drinkIntent),'changed water amount blocks restore')
+    fluid.amount=.5;fluid.tainted=true;assert(not plan(drinkIntent));fluid.tainted=false
+    cereal.hunger=-.18;assert(not plan(foodIntent),'changed food quantity blocks restore');cereal.hunger=cereal.base
+    cereal.container=s.world;assert(not plan(foodIntent));cereal.container=s.root
+    player.fullness=3;assert(not plan(foodIntent));player.fullness=0
+    local duplicate=s.food();duplicate.id=cereal.id;assert(not plan(foodIntent),'ambiguous live ID blocks restore')
+    duplicate.container=nil
+    cereal.eatType='2hand';assert(not plan(foodIntent));cereal.eatType=nil
+    local changed=assert(plan(foodIntent));cereal.container=nil
+    execute(changed[1]);assert(#adds==2,'execution skips an input lost after Restore')
+    cereal.container=s.root
+    local fresh=s.food();fresh.id=cereal.id;cereal.container=nil
+    execute(assert(plan(foodIntent))[1]);assert(#adds==3 and adds[3].item==fresh,'matching live replica is selected by ID')
+    local modified=assert(plan(foodIntent))
+    ISEatFoodAction.new=function()error('unknown constructor must not run')end
+    assert(not plan(foodIntent));execute(modified[1]);assert(#adds==3)
+end
+
+-- Stock sheet rope is an exact single-item handcraft. Replay only the
+-- immutable recipe intent and the selected sheet's live ID.
+do
+    local s=setup(nil,nil,nil,nil,true)
+    local player=s.f.player
+    local function list(...)
+        local values={...}
+        return {class='List',size=function()return #values end,get=function(_,i)return values[i+1]end,
+            add=function(_,item)values[#values+1]=item end}
+    end
+    ArrayList={new=list}
+    local script={class='Item',getItemType=function()return 'base:normal'end,getReplaceOnUse=function()end,
+        getReplaceOnDeplete=function()end,getOnBreak=function()end,hasComponents=function()return false end}
+    local function sheet()
+        local value=s.item('Base.Sheet')
+        value.getCurrentUses=function()return 1 end
+        value.getScriptItem=function()return script end;value.isBroken=function()return false end
+        return value
+    end
+    local material=sheet()
+    local input={containsItem=function(_,value)return value==script end}
+    local body=[[craftRecipe CraftSheetRope {
+        timedAction = Making,
+        time = 50,
+        Tags = InHandCraft;CanBeDoneInDark,
+        inputs {item 1 [Base.Sheet],} outputs {item 1 Base.SheetRope,}
+    }]]
+    local actionScript={}
+    local recipe={class='CraftRecipe',getScriptObjectFullType=function()return 'Base.CraftSheetRope'end,
+        getLoadedScriptBodies=function()return list('pz-vanilla',body)end,getTime=function()return 50 end,
+        getTags=function()end,getTimedActionScript=function()return actionScript end,
+        isCanBeDoneFromFloor=function()return false end,isAnySurfaceCraft=function()return false end,
+        getInputs=function()return list(input)end,getIndexForIO=function(_,value)assert(value==input);return 0 end,
+        getIOForIndex=function(_,index)if index==0 then return input end end}
+    local resolved=recipe
+    getScriptManager=function()return {getCraftRecipe=function(_,name)assert(name=='CraftSheetRope');return resolved end}end
+    local function native(item,containers)
+        return ISHandcraftAction:new(player,recipe,containers or list(s.root),nil,nil,{[0]=list(item)},list(item),nil,1,0)
+    end
+    local old=native(material)
+    local intent=capture(s,old)
+    assert(intent.kind=='handcraft' and intent.itemId==material.id and intent.singleton and not intent.craftRecipe)
+    assert(not s.recovery.capture(old,true))
+    old.actionScript={};assert(not s.recovery.capture(old),'a replaced timed action script cannot be reconstructed')
+    old.actionScript=nil;assert(not s.recovery.capture(old),'a removed timed action script cannot be reconstructed')
+    old.actionScript=actionScript
+    old.craftStarted=true;assert(not s.recovery.capture(old));old.craftStarted=false
+    old.onCompleteFunc=function()error('UI completion must stay with cancelled owner')end
+    assert(not s.recovery.capture(old));old.onCompleteFunc=nil
+    assert(not s.recovery.capture(native(material,list(s.root,s.world))))
+    local automatic=native(material);automatic.manualInputs=nil;assert(not s.recovery.capture(automatic))
+    local function plan(...)return s.recovery.plan({...},player)end
+    assert(not plan(intent,intent),'cannot consume the same craft input twice')
+    local commands=assert(plan(intent))
+    assert(s.state.writes==0)
+    local adds={}
+    ISTimedActionQueue.add=function(action)adds[#adds+1]=action end
+    local function execute(command)command.addActionsFunction(player,unpack(command.args))end
+    local replica=sheet();replica.id=material.id;material.container=nil
+    execute(commands[1])
+    local fresh=assert(adds[1])
+    assert(fresh~=old and fresh.craftRecipe==recipe and fresh.actionScript==actionScript and fresh.manualInputs~=old.manualInputs
+        and fresh.manualInputs[0]:get(0)==replica and fresh.containers:get(0)==s.root and not fresh.onCompleteFunc)
+    local deferred=assert(plan(intent))[1]
+    player.primary=s.item('Base.Nails');execute(deferred);assert(#adds==1 and not plan(intent));player.primary=nil
+    replica.container=s.world;assert(not plan(intent));replica.container=s.root
+    local oldBody=body
+    body=body:gsub('Base.SheetRope','Base.Twine')
+    assert(not plan(intent));execute(deferred);assert(#adds==1)
+    body=oldBody
+    local untouched=native(replica)
+    assert(capture(s,untouched).itemId==intent.itemId)
+    local function assertChangedMethod(owner,name)
+        local original=rawget(owner,name)
+        owner[name]=function()error('foreign craft method must never execute: '..name)end
+        assert(not s.recovery.capture(untouched),'capture must reject changed craft method: '..name)
+        assert(not plan(intent),'restore must reject changed craft method: '..name)
+        execute(deferred);assert(#adds==1,'deferred restore must skip changed craft method: '..name)
+        owner[name]=original
+    end
+    assertChangedMethod(ISHandcraftAction,'isValidStart')
+    assertChangedMethod(ISHandcraftAction,'forceComplete')
+    assertChangedMethod(ISBaseTimedAction,'isValidStart')
+    assertChangedMethod(ISBaseTimedAction,'perform')
+    local constructor=ISHandcraftAction.new
+    ISHandcraftAction.new=function()error('foreign craft constructor must never execute')end
+    assert(not plan(intent));execute(deferred);assert(#adds==1)
+    ISHandcraftAction.new=constructor
+    HandcraftLogic.new=function()error('replaced craft logic must never execute')end
+    assert(not plan(intent));execute(deferred);assert(#adds==1)
+    resolved=nil;assert(not plan(intent))
 end
 
 -- Preview scans the live inventory once, independent of the number of records,

@@ -98,6 +98,38 @@ class ScenarioTests(unittest.TestCase):
         del self.suite['scenario_actions']
         self.assertEqual(report.matrix(self.catalog)['scenarios'][0]['status'], 'unmapped')
 
+    def test_opt_in_and_default_cannot_supply_each_others_evidence(self):
+        actions = self.suite['scenario_actions']
+        actions['variant'] = dict(actions['equip-hands'], option_flags={'different_input': True})
+        actions['equip-hands']['option_flags'] = {'different_input': False}
+        regular = self.recorded(independentMoveVerified=True)
+        variant = self.recorded(independentMoveVerified=False)
+        variant['selection']['options'] = {'different_input': True}
+        self.assertEqual(self.row(regular, variant)['status'], 'passed')
+        self.assertEqual(self.row(regular, action='variant')['status'], 'not-run')
+        self.assertEqual(self.row(regular, variant, action='variant')['status'], 'missing-evidence')
+        self.assertEqual(self.row(variant)['status'], 'not-run')
+        for value in (1, 'true', None):
+            variant['selection']['options']['different_input'] = value
+            for name in ('variant', 'equip-hands'):
+                self.assertEqual(self.row(variant, action=name)['status'], 'not-run')
+        job = dict(id='alternate', suite='equipment', kind='sp', actions='variant', scenarios='move-independent')
+        with self.assertRaisesRegex(ValueError, 'different_input'):
+            cli.batch_selection({}, job, self.catalog, Path('/tmp/plan.json'), {})
+        job['options'] = {'different_input': True}
+        self.assertEqual(cli.batch_selection({}, job, self.catalog, Path('/tmp/plan.json'), {})['cases'], ['hands-chain'])
+        actions['variant']['modes'] = ['native']
+        self.assertEqual(self.row(regular, action='variant')['status'], 'not-applicable')
+        with self.assertRaisesRegex(ValueError, 'no toolkit'):
+            cli.batch_selection({}, job, self.catalog, Path('/tmp/plan.json'), {})
+        actions['variant']['modes'] = ['unsupported']
+        with self.assertRaisesRegex(ValueError, 'Scenario modes'):
+            scenarios.validate(self.suite)
+        del actions['variant']['modes']
+        actions['variant']['option_flags'] = {'different_input': 1}
+        with self.assertRaisesRegex(ValueError, 'option_flags'):
+            scenarios.validate(self.suite)
+
     def test_batch_scenario_selection_keeps_control_cases_and_rejects_ambiguous_options(self):
         base = dict(id='equipment', suite='equipment', kind='mp', actions='equip-hands',
                     scenarios='cancel-waiting,success-queued')

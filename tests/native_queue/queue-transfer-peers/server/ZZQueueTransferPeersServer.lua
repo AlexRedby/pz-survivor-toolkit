@@ -4,6 +4,7 @@ local F=require 'QueueTransferPeers';local P=require 'QueueEnergyPlacement'
 local players,ready,body,results,closed={},{},{},{},false
 local state,index,since,pending,applied,released,partial=nil,1,0,nil,nil,nil,nil
 local layout,placing,arrivals,proofs=nil,false,{},{}
+local contention=config.options and config.options.peer_contention_cost==true
 local function now()return getTimestampMs()end
 local function both(t)return t.client1 and t.client2 end
 local function broadcast(command,row)for _,role in ipairs(F.roles)do if players[role]then sendServerCommand(players[role],F.module,command,row)end end end
@@ -22,6 +23,18 @@ local function seed()
  local ids=F.seed(state,config.cases[index],index,layout,proofs)
  placing=false;since=now();F.emit('SEED',ids);broadcast('Seeded',ids)
 end
+local function armContention(seed)
+ local first,second=seed.actors[1],seed.actors[2]
+ local _,where1,count1=F.find(state,first.front.id)
+ local _,where2,count2=F.find(state,second.front.id)
+ assert(count1==1 and count2==1 and state.stores[where1]and state.stores[where2],
+  'contention measurement shelf identity differs')
+ assert(type(queuePeersContentionArm)=='function'and type(queuePeersContentionTake)=='function',
+  'native authority contention exports missing after manager update')
+ assert(queuePeersContentionArm(seed.case,seed.token,index,players[first.role],first.front.id,state.stores[where1],
+   players[second.role],second.front.id,state.stores[where2]),'native authority contention measurement could not bind its exact sources and actors')
+end
+
 Events.OnClientCommand.Add(function(module,command,player,args)
  if module~=F.module or closed then return end
  local ok,problem=pcall(function()
@@ -49,6 +62,7 @@ Events.OnClientCommand.Add(function(module,command,player,args)
    if both(ready)then
     F.checkPlacement(players,layout,proofs)
     if current.case=='partial-accepted'then F.partialArm(state)end
+    if contention then armContention(current)end
     F.emit('RELEASE',{case=current.case,token=current.token,index=index});broadcast('Go',{case=current.case,token=current.token,index=index})
    end
   elseif command=='BodyReady'then
@@ -108,6 +122,7 @@ Events.OnTick.Add(function()
   if both(results)and pending~='release'then
    for _,role in ipairs(F.roles)do if state.players[role]:hasTimedActions()or not state.players[role]:getCharacterActions():isEmpty()then return end end
    local snapshot=F.snapshot(state);snapshot.clients=results
+   if contention then F.emit('CONTENTION_COST',assert(queuePeersContentionTake(state.seed.token),'native authority contention sample missing'))end
    F.emit('RESULT',snapshot);released=snapshot;F.release(state);pending='release';ready={}
    broadcast('Released',{case=snapshot.case,token=snapshot.token,index=index})
   end

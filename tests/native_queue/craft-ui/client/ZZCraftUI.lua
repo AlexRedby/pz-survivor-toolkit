@@ -500,8 +500,10 @@ local function openUI(player,recipe)
    owner:setOutputDestination('inventory')
    local proof=require 'PZSurvivorToolkit/SourceProof'
    local prefix='media/lua/client/Neat_Crafting/'
-   assert(proof.matches(prefix..'NC_CraftActionPanel.lua',1329549922,'Neat_Crafting',true)
-      and proof.matches(prefix..'NC_VanillaInputTransfer.lua',1623575564,'Neat_Crafting',true),'Neat stock sources differ')
+   assert(proof.matches(prefix..'NC_CraftActionPanel.lua',4110353009,'Neat_Crafting',true)
+      and proof.matches(prefix..'NC_VanillaInputTransfer.lua',2310616250,'Neat_Crafting',true)
+      and proof.matches(prefix..'NC_BatchInputSelection.lua',2354531807,'Neat_Crafting',true)
+      and proof.matches(prefix..'NC_InputUseFilter.lua',3553695535,'Neat_Crafting',true),'Neat stock sources differ')
    assert(not getActivatedMods():contains('P4TidyUpMeister')and not neatTransfers.isDirectCraftEnabled(),
     'Neat stock control requires vanilla-style transfers without P4')
    if ids.placement then

@@ -12,6 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from queue_checks.adapters import craft_ui
+from queue_checks import scenarios
 
 
 class CraftUIAdapterTests(unittest.TestCase):
@@ -21,6 +22,72 @@ class CraftUIAdapterTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.selection = dict(suite='craft-ui', cases=list(craft_ui.SUCCESS_CASES), kind='sp', mode='toolkit',
                               languages=['EN'], mods=list(craft_ui.MODS), clients=1, options={})
+
+    def assert_scenario_outcome(self, action, result):
+        self.assertEqual([], result['issues'])
+        observed = {row['case']: row['outcome'] for row in result['outcomes']}
+        definition = craft_ui.definitions()['craft-ui']['scenario_actions'][action]
+        for checks in definition['checks'].values():
+            for case, fields in checks.items():
+                self.assertEqual(fields, {key: observed[case].get(key) for key in fields})
+
+    def test_scenario_profiles_choose_their_exact_case_mode_and_options(self):
+        suite = craft_ui.definitions()['craft-ui']
+        stock = dict(neat_stock_returns=True)
+        cancel = dict(mp_host=True, cook_strict_cancel_pending=True)
+        normal = dict(mp_host=True, cook_strict_cancel_pending=False)
+        for action, scenario, case, kind, mode, options in (
+            ('neat-batch-returns', 'return-items', 'neat-batch', 'sp', 'toolkit', {}),
+            ('neat-stock-batch-control', 'return-items', 'neat-batch', 'sp', 'native', stock),
+            ('neat-waiting-batch-move', 'move-independent', craft_ui.MOVE_BATCH_WAITING_CASE, 'mp', 'toolkit', stock),
+            ('neat-waiting-cancel', 'cancel-waiting', craft_ui.WAITING_CASE, 'sp', 'toolkit', stock),
+            ('neat-all-later-cancel', 'cancel-after-effect', craft_ui.BATCH_ALL_CASE, 'mp', 'toolkit', stock),
+            ('project-cook-evolved-return', 'return-items', craft_ui.EVOLVED_CASE, 'sp', 'native', {}),
+            ('project-cook-strict-ingredient', 'server-authority', craft_ui.STRICT_EVOLVED_CASE, 'mp', 'native', normal),
+            ('project-cook-strict-cancel', 'cancel-waiting', craft_ui.STRICT_EVOLVED_CASE, 'mp', 'toolkit', cancel),
+        ):
+            with self.subTest(action=action):
+                picked, _ = scenarios.select(suite, scenario, action, kind, mode, options)
+                self.assertEqual([case], picked)
+                craft_ui.validate(dict(self.selection, cases=picked, kind=kind, mode=mode, options=options))
+        for action, scenario, kind, mode, options in (
+            ('neat-batch-returns', 'return-items', 'sp', 'native', stock),
+            ('neat-stock-batch-control', 'return-items', 'sp', 'toolkit', stock),
+            ('neat-stock-batch-control', 'return-items', 'sp', 'native', {}),
+            ('neat-waiting-batch-move', 'move-independent', 'sp', 'toolkit', {}),
+            ('project-cook-strict-ingredient', 'server-authority', 'mp', 'toolkit', cancel),
+            ('project-cook-strict-cancel', 'server-authority', 'mp', 'native', cancel),
+            ('project-cook-strict-cancel', 'cancel-waiting', 'mp', 'toolkit', normal),
+        ):
+            with self.subTest(action=action, options=options), self.assertRaises(ValueError):
+                scenarios.select(suite, scenario, action, kind, mode, options)
+        for options in (dict(mp_host=True, cook_strict_cancel_pending=1),
+                        dict(mp_host=True, cook_strict_cancel_pending='true')):
+            with self.assertRaises(ValueError):
+                craft_ui.validate(dict(self.selection, cases=[craft_ui.STRICT_EVOLVED_CASE], kind='mp', options=options))
+        neat_order = [craft_ui.MOVE_BATCH_WAITING_CASE, craft_ui.WAITING_CASE, craft_ui.BATCH_ALL_CASE]
+        craft_ui.validate(dict(self.selection, cases=neat_order, options=stock))
+        with self.assertRaises(ValueError):
+            craft_ui.validate(dict(self.selection, cases=list(reversed(neat_order)), options=stock))
+        cook_order = [craft_ui.EVOLVED_CASE, craft_ui.STRICT_EVOLVED_CASE]
+        craft_ui.validate(dict(self.selection, cases=cook_order, kind='mp', options=normal))
+        with self.assertRaises(ValueError):
+            craft_ui.validate(dict(self.selection, cases=cook_order, kind='mp', options=cancel))
+
+    def test_neat_batch_return_evidence_names_the_stock_control_only_with_opt_in(self):
+        self.selection.update(cases=['neat-batch'])
+        ordinary = self.verify()
+        self.assert_scenario_outcome('neat-batch-returns', ordinary)
+        self.assertNotIn('stock', ordinary['outcomes'][0]['outcome'])
+
+        self.selection.update(mode='native', options={'neat_stock_returns': True})
+        rows, raw = self.evidence()
+        tools = [item['id'] for item in raw[0][1]['toolMeta']]
+        rows[1].update(stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True),
+                       pickupIds=tools, returnIds=tools)
+        self.assert_scenario_outcome('neat-stock-batch-control', self.verify((rows, raw)))
+        rows[1]['stock']['p4Absent'] = False
+        self.assertTrue(self.verify((rows, raw))['issues'])
 
     def test_neat_preparation_edit_is_a_narrow_toolkit_stock_profile(self):
         selection = dict(self.selection, cases=[craft_ui.PREPARATION_CASE],
@@ -828,6 +895,50 @@ class CraftUIAdapterTests(unittest.TestCase):
                                 changed[0][1]['outcomeTrace'] = trace
                                 self.assertTrue(self.verify(changed)['issues'])
 
+    def test_neat_all_later_scenario_preserves_both_paid_iterations(self):
+        case = craft_ui.BATCH_ALL_CASE
+        self.selection.update(cases=[case], options={'neat_stock_returns': True})
+        for kind in ('sp', 'mp'):
+            self.selection['kind'] = kind
+            evidence = self.evidence()
+            row, prep, receipt = evidence[0][1], evidence[1][0][1], evidence[1][1][1]
+            previous, active, unused = prep['materials']
+            for material in prep['materialMeta'][1:]:
+                material['kind'] = 'Base.TreeBranch2'
+            tools = sorted(meta['id'] for meta in prep['toolMeta'])
+            receipt.update(consumed=2, outputs=2, outputIds=[5010, 5011],
+                           materialStates=[dict(meta, state='surviving' if meta['id'] == unused else 'spent')
+                                           for meta in prep['materialMeta']])
+            row.update({key: copy.deepcopy(value) for key, value in receipt.items() if key != 'case'})
+            row.update(actions=2, progressIds=[1, 2], sharedPerformCount=2, sharedCompleteCount=2 * int(kind == 'sp'),
+                       pickupIds=tools, returnIds=tools, returnsBeforeRead=False, tokenCancelled=False,
+                       stock=dict(p4Absent=True, progressive=True, direct=False, all=True, returnWorker=True),
+                       preparation=dict(groupToken='group', pickupTokens=[dict(id=i, token='group') for i in tools],
+                                        waitToken='group', tailToken='reader', completedPickupIds=tools,
+                                        waitCurrent=True, waitType='NC_InputTransferWait', bodyAbsent=True,
+                                        bodyToken='group', cancelAllowed=True, panelCleared=True,
+                                        batch=dict(activeMaterial=active, inputIds=sorted([active] + tools), progress=.1,
+                                                   nativeContinued=True, performFinish=1, completeFinish=int(kind == 'sp'),
+                                                   succeeded=True, tailPending=True, canonicalInputsAtRoot=True, outputMode='inventory',
+                                                   operationClick=craft_ui._operation_click(header=False), iteration=2,
+                                                   sameOperation=True, readerEnqueuedWhileSecondCurrent=True,
+                                                   previous=dict(material=previous, inputIds=sorted([previous] + tools),
+                                                                 progress=.1, performFinish=1, completeFinish=int(kind == 'sp'),
+                                                                 succeeded=True, consumedBeforeCancel=True, outputId=5010),
+                                                   all=dict(allButtonNative=True, selectedTypeCount=1, compatibleCount=3,
+                                                            initialMaterial=previous, preferredType='Base.Plank', selectedRemaining=0,
+                                                            activeType='Base.TreeBranch2', unusedMaterial=unused, queuedCrafts=2,
+                                                            allocatedCrafts=2, thirdAbsent=True, originalTail=True, tailStarts=1,
+                                                            tailFinish=1, tailSucceeded=True))))
+            if kind == 'mp':
+                row['outcomeTrace'][1]['state'] = 'completed'
+                row['outcomeTrace'] += [dict(entry, transaction=entry['transaction'] + 1,
+                                            token='12345678-1234-1234-1234-000000000099') for entry in row['outcomeTrace']]
+            with self.subTest(kind=kind):
+                self.assert_scenario_outcome('neat-all-later-cancel', self.verify(evidence))
+                row['preparation']['batch']['all']['thirdAbsent'] = False
+                self.assertTrue(self.verify(evidence)['issues'])
+
     def test_neat_waiting_cancellation_keeps_started_reader_and_unallocated_preparation(self):
         self.selection.update(cases=[craft_ui.WAITING_CASE], options={'neat_stock_returns': True})
         for kind in ('sp', 'mp'):
@@ -835,7 +946,7 @@ class CraftUIAdapterTests(unittest.TestCase):
             craft_ui.validate(self.selection)
             evidence = self.evidence()
             with self.subTest(kind=kind):
-                self.assertEqual([], self.verify(evidence)['issues'])
+                self.assert_scenario_outcome('neat-waiting-cancel', self.verify(evidence))
                 # No approach row is required when the native route has nothing to walk to.
                 without_approach = copy.deepcopy(evidence)
                 members = without_approach[0][1]['preparation']['pendingMembers']
@@ -1095,7 +1206,10 @@ class CraftUIAdapterTests(unittest.TestCase):
                                                            selectedTypeCount=1 if enabled_all else len(iterations),
                                                            compatibleCount=len(iterations), iterations=iterations,
                                                            readerStarts=1, readerFinish=1, readerSucceeded=True, allCraftsBeforeReader=True)))
-                    self.assertEqual([], self.verify(evidence)['issues'])
+                    result = self.verify(evidence)
+                    self.assertEqual([], result['issues'])
+                    if case == craft_ui.MOVE_BATCH_WAITING_CASE:
+                        self.assert_scenario_outcome('neat-waiting-batch-move', result)
                     for field, value in (('all', not enabled_all), ('allButtonNative', not enabled_all),
                                          ('selectedTypeCount', 0), ('compatibleCount', 0), ('readerStarts', 2),
                                          ('readerFinish', 0), ('readerSucceeded', False), ('allCraftsBeforeReader', False),
@@ -2271,7 +2385,7 @@ print('server role barrier passed')
                 with self.subTest(kind=kind, mode=mode):
                     craft_ui.validate(self.selection)
                     result = self.verify()
-                    self.assertEqual([], result['issues'])
+                    self.assert_scenario_outcome('project-cook-evolved-return', result)
                     self.assertEqual(self.selection['cases'], [row['case'] for row in result['outcomes']])
         with self.assertRaises(ValueError):
             craft_ui.validate(dict(self.selection, cases=[craft_ui.EVOLVED_CASE, 'cook-batch']))
@@ -2328,7 +2442,7 @@ print('server role barrier passed')
     def test_expanded_slot_requires_same_physical_id_through_request_and_authority(self):
         self.selection.update(kind='mp', cases=[craft_ui.STRICT_EVOLVED_CASE], options={'mp_host': True})
         craft_ui.validate(self.selection)
-        self.assertEqual(self.verify()['issues'], [])
+        self.assert_scenario_outcome('project-cook-strict-ingredient', self.verify())
         for change in ('logical-request', 'wrong-physical-id', 'rival-spent', 'rival-not-returned'):
             rows, raw = self.evidence()
             row, receipt = rows[1], raw[1][1]
@@ -2346,7 +2460,7 @@ print('server role barrier passed')
         self.selection.update(kind='mp', cases=[craft_ui.STRICT_EVOLVED_CASE],
                               options={'mp_host': True, 'cook_strict_cancel_pending': True})
         craft_ui.validate(self.selection)
-        self.assertEqual(self.verify()['issues'], [])
+        self.assert_scenario_outcome('project-cook-strict-cancel', self.verify())
         for field in ('pending', 'operationRetired', 'tailRetained'):
             rows, raw = self.evidence()
             rows[1]['cancelProof'][field] = False

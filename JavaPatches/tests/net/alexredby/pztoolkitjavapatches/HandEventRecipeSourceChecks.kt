@@ -18,9 +18,11 @@ import se.krka.kahlua.vm.JavaFunction
 import se.krka.kahlua.vm.LuaClosure
 import se.krka.kahlua.vm.Prototype
 import se.krka.kahlua.vm.UpValue
+import sun.misc.Unsafe
 import zombie.Lua.KahluaNumberConverter
 import zombie.Lua.LuaManager
 import zombie.Lua.LuaEventManager
+import zombie.characters.IsoPlayer
 
 /** Full selected sources are compiled, never copied snippets. Capture-cell
  * fixtures below use their actual prototypes; they do not execute mod startup.
@@ -165,7 +167,7 @@ object HandEventRecipeSourceChecks {
         val modulePath = project.resolve("PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueHandEventRecipes.lua")
         val recipes = thread.call(LuaClosure(compile(Files.readString(modulePath), "ActionQueueHandEventRecipes.lua"), LuaManager.env), noArgs) as KahluaTableImpl
         fun factory(name: String, vararg values: Any?): Any? = thread.call(recipes.delegate[name], values)
-        fun match(callback: LuaClosure, recipe: Any?): Any? = thread.call(LuaManager.env.rawget("toolkitLuaCaptureFactsMatch"), arrayOf(callback, recipe))
+        fun match(callbacks: Any?, recipe: Any?): Any? = thread.call(LuaManager.env.rawget("toolkitLuaCaptureFactsMatch"), arrayOf(callbacks, recipe))
         fun cell(value: Any?) = UpValue(null, 0).apply { setValue(value) }
         fun captured(prototype: Prototype, vararg values: Any?): LuaClosure {
             check(prototype.numUpvalues == values.size)
@@ -403,6 +405,33 @@ object HandEventRecipeSourceChecks {
         onArcheryPrimary.upvalues[4].setValue(onArcherySecondary)
         check(match(onArcheryPrimary, factory("archeryPrimary", contract, reloadModule)) != true)
         onArcheryPrimary.upvalues[4].setValue(markedRefresh)
+        val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
+        val bowPlayer = unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer
+        val markUpdated = captured(archeryState.prototypes[3], table(), table())
+        val tracking = onArcheryPrimary.upvalues[3]
+        onArcherySecondary.upvalues[3] = tracking
+        markUpdated.upvalues[0] = tracking
+        val bowRoots = table().apply {
+            delegate[1.0] = onArcheryPrimary
+            delegate[2.0] = onArcherySecondary
+            delegate[3.0] = markUpdated
+        }
+        val trackingRecipe = factory("archeryTracking", bowPlayer)
+        val effectRecipe = factory("archeryTracking", bowPlayer, factory("archeryPrimary", contract, reloadModule),
+            factory("archerySecondary", contract, reloadModule))
+        check(match(bowRoots, trackingRecipe) == true && match(bowRoots, effectRecipe) == true)
+        onArcherySecondary.upvalues[2].setValue(table())
+        check(match(bowRoots, trackingRecipe) == true && match(bowRoots, effectRecipe) == false) {
+            "The tracking diagnostic was treated as the complete callback effect"
+        }
+        onArcherySecondary.upvalues[2].setValue(reloadModule)
+        val live = tracking.getValue() as KahluaTableImpl
+        live.delegate[bowPlayer] = true
+        check(match(bowRoots, effectRecipe) == false)
+        tracking.setValue(table())
+        check(match(bowRoots, effectRecipe) == true)
+        markUpdated.upvalues[0] = cell(tracking.getValue())
+        check(match(bowRoots, trackingRecipe) == null && match(bowRoots, effectRecipe) == null)
         check(match(captured(archeryContract.prototypes[0]), factory("archeryPlayerCharacter")) == true)
         check(match(captured(bowReload.prototypes[0], contract), factory("bowReloadPrimitiveBow", contract)) == true)
         val nativeTostring = LuaManager.env.rawget("tostring")

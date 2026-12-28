@@ -602,6 +602,64 @@ local function gunEngine(s,started)
  s.actor.StartAction=function(_,handle)started[#started+1]=handle.body end
  ISLogSystem={logAction=function()end}
 end
+-- Only an exact source-owned, private-ledger pending singleton can be
+-- retired after the preceding paid magazine. Other lifecycle paths stay native.
+for _,case in ipairs({'native','toolkit','host','present','alias','linked','group','foreign','started','world','reentrant','nested-source','c-foreign','c-linked','c-missing','suffix'})do
+ local s=setup(nil,nil,true)
+ local player=s.actor
+ local first=s.action(s.magazine(1),true)
+ local selection=s.magazine(3)
+ if case=='nested-source'then selection.container={}end
+ local missing=s.action(selection,true)
+ local tail=s.action(s.magazine(2),true)
+ local q=s.f.queue(first,missing,tail)
+ if case=='suffix'then q.queue[4]=s.action(s.magazine(2),true)end
+ local started,warnings={},0
+ PZSurvivorToolkit.Settings.actionQueue=function()return case~='native'end
+ s.mode(case=='host',false)
+ player.isEquipped=function()return false end
+ missing.magazine.getWorldItem=function()return case=='world'and {}or nil end
+ DebugType={Action={warn=function()warnings=warnings+1 end}};gunEngine(s,started)
+ local settlement=PZSurvivorToolkit.ActionQueueSettlement
+ if case=='group'then tail.toolkitQueueOperation=missing.toolkitQueueOperation end
+ if case~='native'then assert(settlement.track(missing,'body')and settlement.track(tail,'body'))end
+ first.action=gunHandle(first);first.toolkitQueueOperation.toolkitStarted=true
+ first:start()
+ if case=='host'then first.magazine.count=0 else first:animEvent('RemoveBullet')end
+ first:animEvent('unloadFinished');first:update();assert(first:complete())
+ local paid=s.counts();assert(first.magazine.count==0 and paid==(case=='host'and 0 or 1))
+ local id=missing.magazine:getID()
+ if case~='present'then table.remove(s.root.items,2);missing.magazine.container=nil end
+ if case=='alias'then local replica=s.magazine(3);replica.id=id end
+ if case=='linked'then missing.toolkitQueueLinked=true end
+ if case=='foreign'then missing.isValidStart=function()error('unknown start guard invoked')end end
+ if case=='started'then missing.action=gunHandle(missing)end
+ if case=='c-foreign'then tail.isValidStart=function()error('unknown tail guard invoked')end end
+ if case=='c-linked'then tail.toolkitQueueLinked=true end
+ if case=='c-missing'then table.remove(s.root.items,2);tail.magazine.container=nil end
+ if case=='reentrant'then
+  local original=s.root.getItemById
+  s.root.getItemById=function(self,value)
+   if value==id then q.queue[2],q.queue[3]=q.queue[3],q.queue[2]end
+   return original(self,value)
+  end
+ end
+ if case=='native'or case=='toolkit'or case=='host'then
+  first:perform()
+  if case=='native'then
+   assert(not q.current and #q.queue==0 and #started==0 and warnings==1,'stock missing admission did not reset the tail')
+  else
+   assert(q.current==tail and #q.queue==1 and #started==1 and started[1]==tail and warnings==0,
+    case..': the exact missing owned magazine discarded the independent tail')
+   assert(missing.toolkitQueueOperation.toolkitCancelled and not tail.toolkitQueueOperation.toolkitCancelled)
+  end
+  assert(not missing.action and first.magazine.count==0 and s.counts()==paid and tail.magazine.count==2)
+ else
+  assert(not s.adapter.skipUnavailable(q,first),case..': unsupported successor was selected for retirement')
+  assert(not missing.toolkitQueueOperation.toolkitCancelled and s.counts()==paid)
+ end
+end
+
 -- Native validation rejects an already-held bulk target before begin.
 -- Even if forced through, the redundant equip reports a failed complete.
 for _,enabled in ipairs({true,false})do
@@ -768,16 +826,29 @@ end
 
 -- A full native reset stops immediately. The queue editor instead waits for
 -- the running unload to finish before discarding the remainder of its group.
-for _,scenario in ipairs({'reset','complete','walk','pressed','unowned','run-stop','all-at-once','host-walk','host-replaced'})do
+for _,scenario in ipairs({'reset','complete','equipped','walk','pressed','unowned','run-stop','all-at-once','host-walk','host-replaced'})do
  local s=setup(nil,nil,true);local gun=s.firearm(2)
  local client=scenario=='host-walk'or scenario=='host-replaced'
  s.mode(client,false)
  local all=scenario=='all-at-once'
  gun.isInsertAllBulletsReload=function()return all end
- local first=s.action(gun,true);local skipped=s.action(s.magazine(),true);local tail=s.action(s.magazine(),true)
+ local first,equip
+ if scenario=='equipped'then
+  first,equip=firearmPairs(s,gun)()
+  first.toolkitQueueOperation={};equip.toolkitQueueOperation=first.toolkitQueueOperation
+ else first=s.action(gun,true)end
+ local skipped=s.action(s.magazine(),true);local tail=s.action(s.magazine(),true)
  skipped.toolkitQueueOperation=first.toolkitQueueOperation
- local q=s.f.queue(first,skipped,tail)
+ local q=equip and s.f.queue(equip,first,skipped,tail)or s.f.queue(first,skipped,tail)
  local started={};gunEngine(s,started)
+ if equip then
+  assert(s.bulk.firearmUnloadBinding(first,equip),'native unload lacks its exact equip receipt')
+  getText=function(key)return key end;s.actor.reportEvent=function()end
+  equip.action=gunHandle(equip)
+  assert(equip:isValidStart());equip:start();s.actor.primary,s.actor.secondary=gun,gun
+  q:onCompleted(equip)
+  assert(q.current==first and table.remove(started,1)==first,'native equip did not advance to its unload')
+ end
  first.action=gunHandle(first);first.toolkitQueueOperation.toolkitStarted=true
  first:start();first:animEvent('playReloadSound')
  if client then gun.count=1 end -- replicated payment, no client item creation

@@ -24,8 +24,10 @@ end
 
 function Bag.pickup(origin, action)
     local item = action.item
+    -- All recomputes noSoap from the live water plan before making its pickup.
     if not garment(item) or action.character ~= origin.character or action.destContainer ~= origin.root
-        or action.wmiWillTransform or action.wmiNoSoap ~= origin.noSoap then return end
+        or action.wmiWillTransform or type(action.wmiNoSoap) ~= "boolean"
+        or not origin.aggregate and action.wmiNoSoap ~= origin.noSoap then return end
     local expected = origin.inputs[item:getID()]
     if not expected or item ~= expected.item or item:getFullType() ~= expected.fullType
         or action.srcContainer ~= expected.source or action.wmiOriginalContainer ~= expected.source then return end

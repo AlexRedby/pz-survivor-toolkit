@@ -589,6 +589,9 @@ def evidence_errors(row, ids, selection):
     except (KeyError, TypeError, ValueError): return ['Invalid medical producer evidence']
 
 def verify(root, selection, catalog):
+    if selection['cases'] == ['animal-milk-peers']:
+        from .animal_restoration_verifier import verify_milk_peers
+        return verify_milk_peers(root, selection)
     if selection['cases'] == ['animal-care-peers']:
         from .animal_restoration_verifier import verify_peers
         return verify_peers(root)

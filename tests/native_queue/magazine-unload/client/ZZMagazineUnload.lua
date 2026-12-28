@@ -1,4 +1,7 @@
 local selectedEquipEdit=require 'QueueTestSelection'
+if selectedEquipEdit.options and selectedEquipEdit.options.unload_missing_pending==true then
+ require('QueueMagazineMissing').client(selectedEquipEdit);return
+end
 if selectedEquipEdit.cases[1]=='equip-edit'then require 'QueueEquipEditClient';return end
 require 'PZSurvivorToolkit/ActionQueuePanel'
 require 'PZSurvivorToolkit/BulkFirearms'

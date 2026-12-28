@@ -28,8 +28,13 @@ object LuaCaptureFactsChecks {
     @JvmStatic fun foreign(a: Any?, b: Any?): Boolean = error("foreign invoker executed")
     private class Bomb {
         var armed = false
+        var equalityCalls = 0
+            private set
         override fun hashCode(): Int { check(!armed) { "foreign hashCode executed" }; return "safe".hashCode() }
-        override fun equals(other: Any?): Boolean = error("foreign equals executed")
+        override fun equals(other: Any?): Boolean {
+            equalityCalls++
+            error("foreign equals executed")
+        }
         override fun toString(): String = error("foreign toString executed")
     }
 
@@ -75,9 +80,15 @@ object LuaCaptureFactsChecks {
         val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
         val player = unsafe.allocateInstance(IsoPlayer::class.java) as IsoPlayer
         val absent = recipe(inner, rule(stateSlot, "absent-entry", "key" to player))
-        check(read(spec = absent) == true)
+        val playerAbsent = recipe(inner, rule(stateSlot, "absent-entry", "key" to player, "keyKind" to "player"))
+        check(read(spec = absent) == true && read(spec = playerAbsent) == true)
+        check(read(spec = recipe(inner, rule(stateSlot, "absent-entry", "key" to marker, "keyKind" to "player"))) == null)
+        check(read(spec = recipe(inner, rule(stateSlot, "absent-entry", "key" to player, "keyKind" to "unknown"))) == null)
+        val foreignKeyKind = Bomb()
+        check(read(spec = recipe(inner, rule(stateSlot, "absent-entry", "key" to player, "keyKind" to foreignKeyKind))) == null)
+        check(foreignKeyKind.equalityCalls == 0)
         state.delegate[player] = false
-        check(read(spec = empty) == false && read(spec = absent) == false)
+        check(read(spec = empty) == false && read(spec = absent) == false && read(spec = playerAbsent) == false)
         state.delegate[player] = null
         check(read(spec = absent) == false) { "Explicit malformed null map entry was treated as absent" }
         state.delegate.remove(player)
@@ -210,9 +221,29 @@ object LuaCaptureFactsChecks {
             rule(secondSlot,"closure","recipe" to recipe(second,rule(0,"empty-table",label to "state"))))
         check(read(aliasRoot,aliasRecipe("bind")) == true)
         check(read(aliasRoot,aliasRecipe("cell")) == false)
+        val rootInputs = array(first, second)
+        val firstRoot = recipe(first, rule(0, "empty-table", "cell" to "state"))
+        val secondRoot = recipe(second, rule(0, "cell", "cell" to "state"))
+        fun group(vararg roots: Any?) = table("roots" to array(*roots))
+        val shared = group(firstRoot, secondRoot)
+        check(read(rootInputs, shared) == null) { "Equal captured tables passed the cross-root cell guard" }
         val separate = second.upvalues[0]
         second.upvalues[0] = first.upvalues[0]
         check(read(aliasRoot,aliasRecipe("cell")) == true)
+        check(read(rootInputs, shared) == true)
+        val sharedState = first.upvalues[0].getValue()
+        first.upvalues[0].setValue(table("present" to true))
+        check(read(rootInputs, shared) == false)
+        check(read(rootInputs, group(firstRoot, recipe(second, rule(0, "cell")))) == null)
+        check(read(array(first, null), shared) == null)
+        check(read(array(first), group(firstRoot)) == null)
+        check(read(rootInputs, group(firstRoot)) == null)
+        check(read(rootInputs, table("roots" to table(2.0 to secondRoot, 3.0 to firstRoot))) == null)
+        check(read(rootInputs, shared.apply { delegate["extra"] = true }) == null)
+        shared.delegate.remove("extra")
+        val reverseInsertion = table(2.0 to second, 1.0 to first)
+        check(read(reverseInsertion, table("roots" to table(2.0 to secondRoot, 1.0 to firstRoot))) == false)
+        first.upvalues[0].setValue(sharedState)
         second.upvalues[0] = separate
         separate.setValue(table())
         check(read(aliasRoot,aliasRecipe("bind")) == false)

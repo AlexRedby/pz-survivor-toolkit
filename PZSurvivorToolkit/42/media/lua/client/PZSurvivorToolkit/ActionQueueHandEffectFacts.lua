@@ -11,12 +11,14 @@ local meta=toolkitLuaMetatableMatches
 local native,api=toolkitLuaCaptureFactsMatch,toolkitLuaCaptureFactsApiMatches
 local capture,closure,matches=Proof.captureBindings,Proof.closure,Proof.matches
 local registryMatch=HandEvents.registeredCallbacksMatch
-local archery=HandEvents.archeryTrackingAbsent
+local archeryCallbacks=HandEvents.archeryCallbacks
 local sourceFactory=Recipes.source
 local factories={snow=Recipes.snow,neat=Recipes.neat,neatRefresh=Recipes.neatRefresh,
-    carts=Recipes.cartsHoldersEmpty,fishing=Recipes.fishing,fishingHandle=Recipes.fishingHandle,fishingValid=Recipes.fishingValid}
+    carts=Recipes.cartsHoldersEmpty,fishing=Recipes.fishing,fishingHandle=Recipes.fishingHandle,fishingValid=Recipes.fishingValid,
+    archeryTracking=Recipes.archeryTracking}
 local sources,sourceTrusted={},{}
 for _,name in array({'snow','neat','carts','fishing'})do sources[name]=sourceFactory(name)end
+sources.archery=sourceFactory('archeryState')
 local observe
 local function plain(value)return kind(value)=='table'and kind(meta)=='function'and meta(value,nil)end
 local function bootstrap()
@@ -26,7 +28,7 @@ local function bootstrap()
         or kind(native)~='function'or kind(api)~='function'or not api(native)
         or Proof.captureBindings~=capture or Proof.closure~=closure or Proof.matches~=matches
         or Recipes.source~=sourceFactory or HandEvents.registeredCallbacksMatch~=registryMatch
-        or HandEvents.archeryTrackingAbsent~=archery then return end
+        or HandEvents.archeryCallbacks~=archeryCallbacks then return end
     for name,callback in each(factories)do
         local field=name=='carts'and'cartsHoldersEmpty'or name
         if Recipes[field]~=callback or not closure(callback,'ActionQueueHandEventRecipes.lua')then return end
@@ -35,7 +37,7 @@ local function bootstrap()
             'toolkitLuaCaptureFactsApiMatches','Fishing','NEQ_State','NEQ_HideEquipped','WPANC','getModFileReader','getGameFilesInput'}},
         {owner=Toolkit,keys={'ActionQueueHandEffectFacts','ActionQueueHandEvents'}},{owner=Facts,keys={'observe'}},
         {owner=Proof,keys={'captureBindings','closure','matches'}},{owner=Recipes,exact=true},
-        {owner=HandEvents,keys={'registeredCallbacksMatch','archeryTrackingAbsent'}}})
+        {owner=HandEvents,keys={'registeredCallbacksMatch','archeryCallbacks'}}})
 end
 local function empty(value)
     if not plain(value)then return end
@@ -72,19 +74,26 @@ local function inspect(actor,snapshot)
             for name,source in each(sources)do
                 if closure(callback,source.filename)then profile=name;break end
             end
-            if not profile and closure(callback,'R5_AimState.lua')then profile='archery';needsArchery=true end
+            if profile=='archery'then needsArchery=true end
             selected[#selected+1]=row(phase,callback,profile or 'unknown')
-            if profile and sources[profile]and sourceTrusted[profile]==nil then
-                local source=sources[profile]
-                sourceTrusted[profile]=matches(source.path,source.adler,source.mod,true)
-            end
         end
     end
-    if needsArchery then archery(actor)end -- discard the cold source observation
-    if not watch()or not publicWatch()or registryMatch(snapshot)~=true then return end
+    local bowCallbacks,bowWatch
+    if needsArchery and kind(archeryCallbacks)=='function'then bowCallbacks,bowWatch=archeryCallbacks()end
+    for _,entry in array(selected)do
+        local profile=entry.profile
+        local source=sources[profile]
+        if source and sourceTrusted[profile]==nil then
+            sourceTrusted[profile]=matches(source.path,source.adler,source.mod,true)
+        end
+    end
+    if not watch()or not publicWatch()or (bowWatch and not bowWatch())or registryMatch(snapshot)~=true then return end
+    local archeryValue
+    if bowCallbacks and sourceTrusted.archery then
+        archeryValue=check(bowCallbacks,factories.archeryTracking(actor))
+    end
     local partial=false
     local factCache={}
-    local archeryQueried,archeryValue=false,nil
     for _,entry in array(selected)do
         local profile,callback=entry.profile,entry.callback
         local values
@@ -112,16 +121,9 @@ local function inspect(actor,snapshot)
                     values={callbackBindingMatch=linked,callbackSourceMatch=callbackShape,
                         handleSourceMatch=handleShape,validSourceMatch=validShape,managerTableEmpty=managers}
                 end
-            end
-        elseif profile=='archery'then
-            -- The existing observer proves shared public callback captures. This
-            -- row also has to be that exact exported callback for its phase.
-            local owner=WPANC
-            local state=plain(owner)and owner.BowState
-            local callbackName=entry.phase=='primary'and'onEquipPrimary'or'onEquipSecondary'
-            if plain(state)and equal(callback,state[callbackName])then
-                if not archeryQueried then archeryValue=archery(actor);archeryQueried=true end
-                if kind(archeryValue)=='boolean'then values={trackingAbsent=archeryValue}end
+            elseif profile=='archery'and archeryValue~=nil
+                and equal(callback,bowCallbacks[entry.phase=='primary'and 1 or 2])then
+                values={trackingAbsent=archeryValue}
             end
         end
         -- The same private handler often appears in both events. Reuse its
@@ -131,7 +133,7 @@ local function inspect(actor,snapshot)
         if values then entry.status,entry.reason,entry.facts='observed',nil,values
         else partial=true end
     end
-    if not watch()or not publicWatch()or registryMatch(snapshot)~=true then return end
+    if not watch()or not publicWatch()or (bowWatch and not bowWatch())or registryMatch(snapshot)~=true then return end
     return {status=partial and'partial'or'observed',version=1,callbacks=selected,
         effectComplete=false,scope='current-source-state-only'}
 end

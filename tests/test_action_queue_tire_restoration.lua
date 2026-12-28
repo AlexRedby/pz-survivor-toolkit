@@ -5,6 +5,7 @@ if not NativeActionRoot then
     return
 end
 local create=assert(loadfile(ProjectRoot..'/tests/support/borrowing_composition.lua'))()
+local checks=assert(loadfile(ProjectRoot..'/tests/native_queue/support/QueueScenarioChecks.lua'))()
 local function fixture(options)
     options=options or {}
     local f=create(options.client,{p4=false,carried=true,queue=options.editor~=false,
@@ -338,6 +339,11 @@ local function adjacent(client,editor,variant)
     f.nextBody=body
     f.env.ISInventoryPaneContextMenu.readItem(f.book(2405,f.inventory),0)
     local tail=rows[#rows]
+    if editor and not variant then
+        local toolkit=f.env.PZSurvivorToolkit
+        assert(f.queue.current==f.body and not approach.action and not body.action and tail.Type=='ISReadABook')
+        checks.deniedMove(f.queue,toolkit.ActionQueue,toolkit.ActionQueuePolicy,body,f.body,false,'edit_unknown')
+    end
     local start=second.amount
     local removed=variant=='removed' or variant=='late-removed'
     if variant=='late-removed' then

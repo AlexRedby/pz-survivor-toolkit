@@ -61,3 +61,68 @@ This bank does not qualify WAN behavior, late replies after byte reuse, arbitrar
 batch recovery or every queue action family. The controlled partial case qualifies
 conservation and protected failure handling, not automatic batch recovery.
 The signed/zero/reused-byte allocator regressions live in `NativeTransferRequestsChecks`.
+
+## Independent Grab after a contested pickup
+
+Use `{"mp_host": true, "peer_independent_grab": true}` as suite options for
+`--cases contested-pickup` in both modes. Keep the same selected pack,
+candidate sources and other runner options. Use fresh output directories.
+
+```sh
+python3 tools/check_action_queue.py run "$NATIVE" \
+  --suite queue-transfer-peers --kind mp --mode native --mods selected \
+  --cases contested-pickup --pack-lock "$PACK_LOCK" --config "$CONFIG" \
+  --game "$PZ_GAME" --jdk "$PZ_JDK" --workshop "$PZ_WORKSHOP"
+python3 tools/check_action_queue.py run "$TOOLKIT" \
+  --suite queue-transfer-peers --kind mp --mode toolkit --mods selected --control "$NATIVE" \
+  --cases contested-pickup --pack-lock "$PACK_LOCK" --config "$CONFIG" \
+  --game "$PZ_GAME" --jdk "$PZ_JDK" --workshop "$PZ_WORKSHOP"
+```
+
+Both actors request the same front book from the first shelf. Each follows
+with the reviewed CleanUI Grab of its own book on the second shelf. The
+winner completes the original borrowed-book chain and the independent Grab in
+both runs. With Toolkit enabled, the loser preserves the independent Grab
+after the exact singleton rejection. The native control clears the loser's
+tail and leaves that actor's second book on its original shelf. The server
+checks exact ownership, untouched original inventory, unchanged tail book
+pages and the absence of spurious returns.
+
+The permission covers the reviewed adjacent storage helper's no-route branch
+and a single transfer with its own operation token. The transfer still uses
+ordinary native capacity and transaction checks. The cost profile requires a
+separate run.
+
+## Exclusive Host contention measurement
+
+Add `"peer_contention_cost": true` next to `"mp_host": true` in the same full-pack
+configuration used for both runs. Use fresh output directories and the same
+locked candidate sources and runner options.
+
+```sh
+python3 tools/check_action_queue.py run "$NATIVE" \
+  --suite queue-transfer-peers --kind mp --mode native --mods selected --exclusive \
+  --cases disjoint-returns,shared-capacity,contested-pickup \
+  --pack-lock "$PACK_LOCK" --config "$CONFIG" --game "$PZ_GAME" --jdk "$PZ_JDK" --workshop "$PZ_WORKSHOP"
+python3 tools/check_action_queue.py run "$TOOLKIT" \
+  --suite queue-transfer-peers --kind mp --mode toolkit --mods selected --exclusive --control "$NATIVE" \
+  --cases disjoint-returns,shared-capacity,contested-pickup \
+  --pack-lock "$PACK_LOCK" --config "$CONFIG" --game "$PZ_GAME" --jdk "$PZ_JDK" --workshop "$PZ_WORKSHOP"
+python3 -m tools.queue_checks.adapters.queue_peers_costs "$TOOLKIT/report.json" "$NATIVE/report.json"
+```
+
+The cost profile uses ordinary singleton requests and rejects combinations with
+the two fault cases. It requires the second contested request to reach the Host
+while the first accepted request is outstanding. The disjoint case acts as a
+control and still records arrival separation. The paired output requires
+matching native transfer work and terminal outcomes. Each run also checks its
+own reader-tail outcome, which differs by mode after a rejected pickup.
+
+The probe reports elapsed nanoseconds inside the client native transaction
+constructor and the Host Request handler, plus the count and payload bytes the
+native transfer serializer wrote by Request/Accept/Done/Reject. The Host overlap
+window ends at the earlier request's terminal encoding. Measurements use
+monotonic clocks local to each process and include the attached probe's overhead.
+Payload counts cover the measured transfer messages. Packet framing, inventory
+replication, retransmission, aggregate transport load, WAN delay and frame cost
+are outside this sample.

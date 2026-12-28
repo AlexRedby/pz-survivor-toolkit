@@ -11,15 +11,15 @@ object WashFixSource {
             WASHING ->
                 reviewedWorkshopEdit(
                     source,
-                    "ecd02603518fffb881b9b99de57584d6a9d2d69d936062166b97c4b877124759",
-                    "bbb1b401723113cc0e7e95a05b9c7635c64524b9351f3c3298da58b2eeae9c23",
+                    "f163e05746b24b446504931a1a8b6cd2db044ac7c1de9d3b866efcbb16c2173b",
+                    "36860795d7eb4d20b259d6e7d9512de8720828997af40819f9c41711628a146f",
                     ::washing,
                 )
             BANDAGES ->
                 reviewedWorkshopEdit(
                     source,
-                    "da386ecf8835c0ca894f561614cc63eca7a75b50f6e3d0c632d8243ccc783417",
-                    "e3bba15ae21b226428a4679cb2f8ac36ea55e37f355aa647f75fc5f3a5e05865",
+                    "965a9e30aa079c51e79e528733afe8b529fcf37fea9d30a88efa0e52e3ad83a8",
+                    "c5a16b6eef74f23b947a24b66a59d621f2c0a839a77521018cd7421be024624f",
                     ::bandages,
                 )
             else -> source
@@ -43,12 +43,10 @@ object WashFixSource {
             )
         result =
             result.replaceSection(
-                "                -- Snapshot main inventory ids before transfer",
-                "                local xfer = ISInventoryTransferAction:new",
-                "",
+                "                -- Capture IDs immediately before this transfer",
+                "                xfer:setOnComplete",
+                "                xfer.wmiSelectedId = item:getID()\n\n",
             ) ?: return null
-        result =
-            result.replace("xfer.wmiBeforeInvIds = beforeIds", "xfer.wmiSelectedId = item:getID()")
         return result
     }
 

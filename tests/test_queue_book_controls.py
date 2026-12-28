@@ -671,7 +671,7 @@ os.exit(0)
         if not lua:self.skipTest('LuaJIT not installed')
         source=r"""
 local file=assert(io.open(arg[1]));local text=file:read('*a');file:close()
-local first=assert(text:find('local function performanceAtBoundary()',1,true))
+local first=assert(text:find('local function performanceEntries(q,panel)',1,true))
 local last=assert(text:find('\nlocal function atBoundary()',first,true))
 local body=text:sub(first,last-1)..'\nreturn performanceAtBoundary'
 config={options={}}
@@ -1077,6 +1077,57 @@ os.exit(0)
             with self.assertRaises(ValueError):
                 adapter.validate({**selection, **change})
 
+    def test_priority_lifetime_requires_real_earlier_setter_and_distinct_decision_paths(self):
+        selection = self.selection('mp')
+        selection.update(cases=['world.move-volume'])
+        selection['options'].update(priority_lifetime=True, precise_timing=True)
+        adapter.validate(selection)
+        for key, value in (('priority_lifetime', 1), ('precise_timing', False), ('panel_frames', True),
+                           ('cold_gesture', True), ('native_binding_probe', True)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                adapter.validate({**selection, 'options': {**selection['options'], key: value}})
+        sample = dict(wallMs=.2, cpuMs=.1, bytes=4500, collections=0, collectionMs=0)
+        volume = 'ISRadioAction 0x102'
+        power = 'ISRadioAction 0x103'
+        metrics = [dict(name=name, first=sample, samples=[sample]*20, reason='edit_required_state', blocker=volume)
+                   for name in ('priorityIntent', 'evaluatePriority')]
+        timing = dict(queueCount=6, probe32=dict(restored=True, temporary=[
+            dict(actionRef=f'ISRadioAction 0x{i+40}') for i in range(26)]))
+        cases = [dict(records=[dict(role='volume', mode='SetVolume', actionRef=volume+'{changed=true}')])]
+        receipt = dict(case='world.move-volume', scope='blocked-same-tv-decisions', volume=volume, original=6,
+                       restored=True, cycles=8, banks=[dict(queueCount=n, action=power, metrics=metrics) for n in (7, 32)],
+                       power=dict(actionRef=power, mode='ToggleOnOff', on=True, powered=True, powerable=True,
+                                  mains=True, unexecuted=True),
+                       attached=dict(actions=26, groups=26, panels=8, collections=50),
+                       afterDrain=dict(actions=0, groups=0, panels=0, collections=52))
+
+        def verify(row):
+            return a.priority_lifetime(adapter.PREFIX+'PRIORITY_LIFETIME '+json.dumps(row), [timing], cases)
+
+        self.assertTrue(verify(receipt)['allReleased'])
+        for change in (lambda r: r['banks'][1].update(action=volume),
+                       lambda r: r['power'].update(actionRef=volume),
+                       lambda r: r['power'].update(actionRef='ISRadioAction 0x40'),
+                       lambda r: r['power'].update(mode='SetVolume'),
+                       lambda r: r['power'].update(on=False),
+                       lambda r: r['power'].update(unexecuted=False),
+                       lambda r: r.update(restored=False),
+                       lambda r: r['banks'][0]['metrics'][0].update(reason='move_dependent'),
+                       lambda r: r['banks'][1]['metrics'][1].update(blocker='ISRadioAction 0x65'),
+                       lambda r: [m.update(blocker='ISRadioAction 0x40') for m in r['banks'][1]['metrics']],
+                       lambda r: [m.update(reason='unavailable') for m in r['banks'][0]['metrics']],
+                       lambda r: r['banks'][0]['metrics'][0].update(reason='unavailable'),
+                       lambda r: r['banks'][0]['metrics'][1]['samples'].pop(),
+                       lambda r: r['banks'][1]['metrics'][0]['first'].update(bytes=True),
+                       lambda r: r['attached'].update(panels=7),
+                       lambda r: r['afterDrain'].update(collections=49)):
+            changed = json.loads(json.dumps(receipt))
+            change(changed)
+            with self.assertRaises(ValueError):
+                verify(changed)
+        receipt['afterDrain'].update(panels=1, collections=50)
+        self.assertFalse(verify(receipt)['allReleased'])
+
     def test_panel_draws_preserve_frame_gaps_denials_and_cache_hits(self):
         selection, client, _ = self.log_bank(kind='sp', precise=True, cases=['world.move-volume'])
         selection['options']['panel_frames'] = True
@@ -1118,7 +1169,25 @@ os.exit(0)
             self.assertEqual(evidence['summary']['cancel']['previewCalls'], 2)
             self.assertEqual(evidence['summary']['changing']['deniedCalls'], 8)
             self.assertEqual(evidence['summary']['drag']['medianPreviewMs'], 2)
+            self.assertEqual(evidence['summary']['idle']['cacheHits'], 0)
+            self.assertEqual(evidence['summary']['drag']['cacheHits'], 30)
+            self.assertEqual(evidence['summary']['changing']['frameMs']['p99'], 5)
             self.assertFalse(evidence['displayLatencyMeasured'])
+            with self.assertRaises(ValueError):
+                a.panel_frames(insert(frames), [bank], costs=True)
+            counted = copy.deepcopy(frames)
+            for sample in counted['samples']:
+                sample['cost'] = dict(threadCpuNs=200000, threadBytes=1024, jvmCollections=0, jvmCollectionMs=0)
+            counted['samples'][0]['cost'].update(jvmCollections=1, jvmCollectionMs=3)
+            report = a.panel_frames(insert(counted), [bank], costs=True)['summary']
+            self.assertEqual(report['idle']['duringDraw']['jvmCollectionMs'], 3)
+            self.assertEqual(report['drag']['duringDraw']['threadCpuMs']['p50'], .2)
+            self.assertEqual(report['changing']['duringDraw']['threadBytes']['maximum'], 1024)
+            with self.assertRaises(ValueError):
+                a.panel_frames(insert(counted), [bank])
+            counted['samples'][1]['cost']['threadBytes'] = True
+            with self.assertRaises(ValueError):
+                a.panel_frames(insert(counted), [bank], costs=True)
             selection['options']['panel_frames'] = False
             self.assertTrue(a.verify(directory, selection, {})['issues'])
             selection['options']['panel_frames'] = True
@@ -1128,7 +1197,8 @@ os.exit(0)
         for change in (lambda r: r.update(restored=False), lambda r: r['samples'].pop(),
                        lambda r: r['samples'][1].update(frame=1), lambda r: r['samples'][0].update(frameMs=True),
                        lambda r: r['samples'][16].update(calls=0), lambda r: r['samples'][17].update(hint='wrong'),
-                       lambda r: r['samples'][32].update(previewMs=4), lambda r: r['samples'][48].update(target='reader')):
+                       lambda r: r['samples'][32].update(previewMs=4), lambda r: r['samples'][48].update(target='reader'),
+                       lambda r: r['samples'][80].update(calls=0, method=False, reason=False, previewMs=0)):
             changed = copy.deepcopy(frames)
             change(changed)
             with self.assertRaises(ValueError):
@@ -3039,7 +3109,10 @@ os.exit(0)
         self.assertIn(Path(adapter.__file__).with_name('tv_controls.py'), paths)
         self.assertNotIn(ROOT / 'tests/test_queue_book_controls.py', paths)
         verifier_paths = adapter.verifier_sources(ROOT, self.selection())
-        self.assertEqual(verifier_paths, [Path(a.__file__), ROOT / 'tools/queue_checks/placement.py', ROOT / 'tests/test_queue_book_controls.py'])
+        self.assertEqual(verifier_paths, [Path(a.__file__), ROOT / 'tools/queue_checks/placement.py',
+            ROOT / 'tools/queue_checks/adapters/book_binding_probe.py', ROOT / 'tools/queue_checks/adapters/book_equipment_profile.py',
+            ROOT / 'tests/test_queue_book_controls.py',
+            ROOT / 'tests/test_queue_book_binding_probe.py'])
         self.assertTrue(all(path.is_file() for path in verifier_paths))
         self.assertFalse(set(paths) & set(verifier_paths))
         probe_source=ROOT / 'tests/native_queue/book-controls/java/Main.java'

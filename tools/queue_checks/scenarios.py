@@ -68,6 +68,14 @@ def validate(suite):
         mods = action.get('mods', [])
         if not isinstance(mods, list) or any(not isinstance(mod, str) or not mod for mod in mods):
             raise ValueError('Scenario mods must be a list of Mod IDs')
+        flags = action.get('option_flags', {})
+        if not isinstance(flags, dict) or any(not isinstance(k, str) or not k or type(v) is not bool
+                                              for k, v in flags.items()):
+            raise ValueError('Scenario option_flags must map opt-in option names to booleans')
+        modes = action.get('modes', ['native', 'toolkit'])
+        if (not isinstance(modes, list) or not modes or any(m not in ('native', 'toolkit') for m in modes)
+                or len(modes) != len(set(modes))):
+            raise ValueError('Scenario modes must name distinct supported queue modes')
         for scenario, bindings in checks.items():
             if not isinstance(bindings, dict) or not bindings or set(bindings) - cases.keys():
                 raise ValueError('Scenario bindings require known native cases: ' + name + '/' + scenario)
@@ -76,7 +84,13 @@ def validate(suite):
     return actions
 
 
-def select(suite, requested, actions, kind, mode):
+def _matches_flags(options, flags):
+    # These are opt-ins. An omitted flag selects the ordinary case. A string
+    # or integer is neither mode, even when it compares equal to a boolean.
+    return isinstance(options, dict) and all(options.get(key, False) is value for key, value in flags)
+
+
+def select(suite, requested, actions, kind, mode, options=None):
     definitions = validate(suite)
     chosen = identifiers(actions, definitions, 'actions') if actions is not None else list(definitions)
     scenarios = identifiers(requested, SCENARIOS, 'scenarios')
@@ -85,6 +99,11 @@ def select(suite, requested, actions, kind, mode):
     selected = set()
     for name in chosen:
         definition = definitions[name]
+        if mode not in definition.get('modes', ('native', 'toolkit')):
+            raise ValueError(f'{name} has no {mode} scenario implementation')
+        flags = definition.get('option_flags', {})
+        if not _matches_flags(options if options is not None else {}, flags.items()):
+            raise ValueError(f'{name} requires suite options {flags}')
         for scenario in scenarios:
             if scenario in MP_ONLY and kind != 'mp':
                 raise ValueError(scenario + ' requires MP')
@@ -109,16 +128,23 @@ def matrix(catalog, reports, case_matrix):
                              reason='Action contracts have not been audited for this suite'))
         for name, action in actions.items():
             mods = tuple(sorted(action.get('mods', [])))
-            eligible = [r for r in reports if set(mods) <= set(r.get('selection', {}).get('mods', []))]
-            if mods not in cache:
-                cache[mods] = {(r['suite'], r.get('case'), r.get('kind'), r.get('mode')): r
-                               for r in case_matrix(catalog, eligible)['rows']}
+            flags = tuple(sorted(action.get('option_flags', {}).items()))
+            eligible = [r for r in reports if set(mods) <= set(r.get('selection', {}).get('mods', []))
+                        and _matches_flags(r.get('selection', {}).get('options', {}), flags)]
+            key = mods, flags
+            if key not in cache:
+                cache[key] = {(r['suite'], r.get('case'), r.get('kind'), r.get('mode')): r
+                              for r in case_matrix(catalog, eligible)['rows']}
             for scenario, description in SCENARIOS.items():
                 for kind in ('sp', 'mp'):
                     for mode in ('toolkit', 'native'):
                         row = dict(suite=suite, action=name, scope=action['scope'], scenario=scenario,
                                    description=description, kind=kind, mode=mode, status='unimplemented')
+                        if flags:
+                            row['option_flags'] = dict(flags)
                         reason = action.get('not_applicable', {}).get(scenario)
+                        if mode not in action.get('modes', ('native', 'toolkit')):
+                            reason = 'This fixture variant is unavailable in this queue mode'
                         if scenario in MP_ONLY and kind == 'sp':
                             reason = 'Requires networked execution'
                         if (scenario in QUEUE_ONLY or scenario in action.get('toolkit_only', [])) and mode == 'native':
@@ -127,7 +153,7 @@ def matrix(catalog, reports, case_matrix):
                         if reason:
                             row.update(status='not-applicable', reason=reason)
                         elif bindings:
-                            matches = [cache[mods].get((suite, case, kind, mode), {'status': 'unsupported'}) for case in bindings]
+                            matches = [cache[key].get((suite, case, kind, mode), {'status': 'unsupported'}) for case in bindings]
                             statuses = {match['status'] for match in matches}
                             row.update(cases=list(bindings), required_mods=list(mods), evidence=matches)
                             row['status'] = next((s for s in ('failed', 'unsupported', 'partial', 'not-run', 'skipped', 'captured') if s in statuses), 'passed')

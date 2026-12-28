@@ -215,4 +215,29 @@ function Snapshot.capture(actor,request,limits)
     end
     return result
 end
+-- Development-only routing experiment. Use the first ordinary query's
+-- *actual* non-exact bound. No extra inventory walk to guess whether an
+-- affected item exists. There must still be overlapping ancestor requests
+-- left after the first result, in their original leaf-to-root order.
+function Snapshot.remainingAncestors(actor,containers,upper,lower)
+    if not finite(upper) or not finite(lower) or upper<=lower or lower<0
+        or not plain(containers) or #containers<3 or array(containers,defaults.depth)~=#containers
+        or not instanceof(actor,'IsoPlayer') or not method(actor,'getInventory')
+        or not rawequal(containers[#containers],actor:getInventory()) then return end
+    local remaining,seen={},{}
+    for i,container in ipairs(containers)do
+        if not instanceof(container,'ItemContainer') or seen[container]then return end
+        seen[container]=true
+        if i<#containers then
+            if not method(container,'getParent') or container:getParent()~=nil
+                or not method(container,'getContainingItem')then return end
+            local owner=container:getContainingItem()
+            if not instanceof(owner,'InventoryContainer') or not method(owner,'getInventory')
+                or not rawequal(owner:getInventory(),container) or not method(owner,'getContainer')
+                or not rawequal(owner:getContainer(),containers[i+1])then return end
+        end
+        if i>1 then remaining[i-1]=container end
+    end
+    return {containers=remaining}
+end
 return Snapshot

@@ -1,3 +1,4 @@
+if require('QueueTestSelection').cases[1]=='animal-milk-peers' then require 'QueueAnimalMilkPeerClient';return end
 require 'PZSurvivorToolkit/ActionQueuePanel'
 require 'ISUI/ISInventoryPaneContextMenu'
 local F=require 'QueueModToolRestoration'

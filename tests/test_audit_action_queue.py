@@ -1,5 +1,7 @@
 """Small source-census checks; no installed game or Workshop is required."""
 from pathlib import Path
+import hashlib
+import json
 import sys
 import tempfile
 import unittest
@@ -9,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from tests.support.game_version import write_game_jar
 from tools import audit_action_queue as audit
+from tools.queue_checks import action_ledger as ledger
 
 
 class ActionQueueAuditTests(unittest.TestCase):
@@ -127,6 +130,106 @@ Widget = ISPanel:derive("Widget")
         self.assertEqual(result["errors"], [])
         self.assertGreaterEqual(result["registry_types"], 278)
         self.assertTrue(all(row["game_mp"] == "not-run" for row in result["actions"]))
+
+    def test_declaration_hints_only_include_literal_types(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueFixture.lua'
+            self.write(path, """local x = {types = {"Left", pendingType, 'Right'}, prototypes = {"Wrong"}}
+                for _, name in ipairs({'First', "Last"}) do registerNative(name) end""")
+            self.assertEqual(audit.declared_behavior(root), {'Left', 'Right', 'First', 'Last'})
+
+    def test_scoped_ledger_keeps_unregistered_and_unreviewed_routes(self):
+        data = ledger.build(ROOT, {'actions': [{'type': 'SourceOnly'}]}, {'LabelOnly': {}}, {'HintOnly'}, [])
+        group = data['groups']['no-run']
+        for kind in ('SourceOnly', 'HintOnly', 'LabelOnly'):
+            self.assertEqual(group['actions'][kind]['review'], 'review-required')
+            self.assertEqual(group['actions'][kind]['registrations'], {'sp': None, 'mp': None})
+        self.assertTrue(group['actions']['HintOnly']['declaration_hint'])
+        for scope in data['scopes'].values():
+            for name in scope['scenarios']:
+                self.assertIn(name, group['scenario_evidence'])
+            for name in scope['focused_tests']:
+                self.assertTrue((ROOT / 'tests' / (name + '.lua')).is_file(), name)
+        checks = group['scenario_evidence']['queue-recovery/untouched-consumption']['scenarios']
+        self.assertEqual(checks['cancel-active']['sp/toolkit'], 'not-run')
+        self.assertEqual(checks['cancel-active']['sp/native'], 'not-applicable')
+
+    def test_observed_route_is_not_permission_or_gameplay_coverage(self):
+        def capture(kind, ids, clean=True):
+            return dict(selection=dict(suite='startup', kind=kind, mode='toolkit', cases=['loaded'],
+                                       options=dict(queue_registry=True)),
+                        functional=dict(evidence=dict(queue_registry={k: dict(types=['RuntimeOnly']) for k in ids})),
+                        settings_fingerprint='example', status='passed' if clean else 'failed')
+        runs = [capture('sp', ['left', 'right']), capture('mp', ['foreign'], False)]
+        with patch.object(ledger, '_clean', side_effect=lambda r: r['status'] == 'passed'):
+            observed = ledger.group({'suites': {}}, runs, {'SourceOnly'}, {}, set())
+            unknown = observed['actions']['RuntimeOnly']
+            self.assertEqual(unknown['registrations'], dict(sp=['left', 'right'], mp=None))
+            self.assertEqual(unknown['review'], 'review-required')
+            self.assertEqual(observed['actions']['SourceOnly']['registrations']['sp'], [])
+            self.assertFalse(observed['scenario_evidence'])
+            with self.assertRaisesRegex(ValueError, 'conflicting'):
+                ledger.group({'suites': {}}, runs+[capture('sp', ['different'])], set(), {}, set())
+
+    def test_distinct_pack_files_cannot_complete_each_others_control_matrix(self):
+        with patch.object(ledger, 'read_run', side_effect=[('one', 1), ('two', 2)]), \
+                patch.object(ledger, 'group', side_effect=lambda catalog, runs, *rest: runs):
+            value = ledger.build(ROOT, {'actions': []}, {}, set(), ['first', 'second', 'first'])
+        self.assertEqual(value['groups'], {'one': [1], 'two': [2]})
+
+    def test_pass_requires_menu_host_clean_runtime_and_exact_verified_outcomes(self):
+        from tools.queue_checks.adapters import food_cooling as cooling
+        catalog = {'suites': cooling.definitions()}
+        selected = dict(kind='mp', mode='toolkit', suite=cooling.SUITE, mods=cooling.MODS,
+                        cases=[cooling.REPLACEMENT], options={'mp_host': True})
+        case = dict(kind='mp', mode='toolkit', actor='client1', suite=cooling.SUITE, case=cooling.REPLACEMENT,
+                    status='passed', outcome=dict(effectsVerified=True, tailCompleted=True, pendingEditsVerified=True))
+        value = dict(status='passed', selection=selected, functional=dict(status='passed'), coverage=[case],
+                     provenance=dict(verified=True), runtime=dict(status='clean'), execution_issues=[], execution={}, run='/')
+        def scenarios():
+            return ledger._evidence(catalog, [value])['food-cooling/world-food-replacement']['scenarios']
+        with patch.object(ledger.report, 'execution_issues', return_value=[]):
+            self.assertEqual(scenarios()['replaced-target']['mp/toolkit'], 'passed')
+            self.assertEqual(scenarios()['return-items']['mp/native'], 'not-run')
+            self.assertEqual(scenarios()['move-dependent']['mp/native'], 'not-applicable')
+            self.assertEqual(scenarios()['server-authority']['mp/toolkit'], 'missing-evidence')
+            case['outcome']['tailCompleted'] = 1
+            self.assertEqual(scenarios()['replaced-target']['mp/toolkit'], 'missing-evidence')
+            value['runtime']['status'] = 'background-only'
+            self.assertEqual(scenarios()['move-dependent']['mp/toolkit'], 'needs-review')
+            value['runtime']['status'] = 'clean'
+            selected['options']['mp_host'] = False
+            self.assertEqual(scenarios()['move-dependent']['mp/toolkit'], 'needs-review')
+
+    def test_report_cannot_add_routes_or_outcomes_to_a_sealed_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            selection = dict(suite='startup', kind='sp', mode='toolkit', mods=['PZSurvivorToolkit'],
+                             options={'queue_registry': True})
+            inputs = dict(mods={}, game_inputs=dict(trees={}))
+            fingerprint = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+            files = {'selection.json': selection, 'settings-fingerprint.json': dict(inputs=inputs, sha256=fingerprint)}
+            for name, value in files.items():
+                self.write(root/name, json.dumps(value))
+            self.write(root/'snapshot-hashes.json', json.dumps({f: ledger.provenance.digest(root/f) for f in files}))
+            self.write(root/'execution.json', '{}')
+            observed = dict(status='passed', evidence={'queue_registry': {'original': {'types': ['A']}}})
+            run = dict(run=str(root), selection=selection, execution={}, settings_fingerprint=fingerprint,
+                       functional=observed, coverage=[dict(verified=True)])
+            path = root/'report.json'
+            self.write(path, json.dumps(run))
+            with patch.object(ledger.provenance, 'observation_issues', return_value=[]), \
+                    patch.object(ledger, '_clean', return_value=True), \
+                    patch.object(ledger.report, 'audit_logs', return_value={}), \
+                    patch.object(ledger.report, 'functional', return_value=(observed, run['coverage'])):
+                self.assertEqual(ledger.read_run(path, {})[1], run)
+                for change in (dict(coverage=[dict(verified=1)]),
+                               dict(functional=dict(status='passed', evidence={'queue_registry': {}})),
+                               dict(execution={'changed': True})):
+                    self.write(path, json.dumps({**run, **change}))
+                    with self.assertRaises(ValueError):
+                        ledger.read_run(path, {})
 
 
 if __name__ == "__main__":

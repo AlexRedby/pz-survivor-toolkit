@@ -39,8 +39,10 @@ local Membership = require "PZSurvivorToolkit/ActionQueueMembership"
 local lifecycle = {"new", "isValid", "isValidStart", "waitToStart", "start", "update", "stop", "perform",
     "complete", "getDuration", "serverStart", "serverStop", "animEvent", "forceStop", "forceCancel"}
 local projectCookActionSources = {
-    {"client/Project_Cook/EvolvedRecipePanel/OverrideFoodRelatedAction.lua", 222676723},
+    {"client/Project_Cook/EvolvedRecipePanel/OverrideFoodRelatedAction.lua", 3165618111},
     {"shared/Project_Cook/PJCK_FrozenCooking.lua", 3756381974},
+    {"client/Project_Cook/PJCK_ReturnToWorld.lua", 248295951},
+    {"shared/Project_Cook/PJCK_ReturnPlacedItemAction.lua", 2604865484},
 }
 -- The current panel retains its native start/stop imbalance, independently of
 -- the evolved-recipe selection protocol. This proof grants only that repair.
@@ -66,9 +68,10 @@ local sourceFiles = {
         {"client/SaucedCarts/CartState/VisualUpdateQueue.lua", 2627823607},
     },
     WashFix = {
-        {"client/ISUI/WMI_WashingSubmenus.lua", 1917747221},
-        {"client/ISUI/WMI_CleanBandagesContext.lua", 2564019136},
-        {"shared/TimedActions/WMI_PatchWashClothing.lua", 2935848012},
+        {"client/ISUI/WMI_WashingSubmenus.lua", 2188929112},
+        {"client/ISUI/WMI_CleanBandagesContext.lua", 403218804},
+        {"shared/TimedActions/WMI_PatchWashClothing.lua", 1510927675},
+        {"shared/TimedActions/WMI_WashYourself.lua", 3094612012},
     },
     NeatUI_Equipment = {
         {"client/NeatEquipment/NEQ_Dresser.lua", 859961585},
@@ -83,14 +86,17 @@ local sourceFiles = {
     Neat_Crafting = {{"client/Neat_Crafting/NC_CraftActionPanel.lua", 2203522815}},
     Project_Cook = {
         -- Evolved producers are independent of the HandCraftPanel edit contract.
-        {"client/Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel.lua", 541547440},
+        {"client/Project_Cook/EvolvedRecipePanel/PJCK_EvoPanel.lua", 1594367022},
         {"client/Project_Cook/PJCK_Config.lua", 1297387998},
         {"client/Project_Cook/PJCK_Viewport.lua", 2709113929},
         {"client/Project_Cook/PJCK_CookingEligibility.lua", 1236437746},
         {"client/Project_Cook/Compatibility/PJCK_Compat.lua", 1142525278},
         projectCookActionSources[1],
         projectCookActionSources[2],
+        projectCookActionSources[3],
+        projectCookActionSources[4],
         {"shared/Project_Cook/PJCK_EvolvedSpiceGuard.lua", 2430144672},
+        {"server/Project_Cook/PJCK_EvolvedSpiceGuardServer.lua", 4268829052},
     },
     MPFastForward = {{"server/MPFastForward_ReadFix.lua", 598888215}},
     SaucedCarts = {
@@ -430,7 +436,8 @@ local function ownerUnchanged(id)
         end
     end
     if id == "WashFix" and washWalkHelper then
-        if luautils ~= washWalkHelper.owner or luautils.walkAdj ~= washWalkHelper.callback then return false end
+        if luautils ~= washWalkHelper.owner or luautils.walkAdj ~= washWalkHelper.walkAdj
+            or luautils.walkAdjObject ~= washWalkHelper.walkAdjObject then return false end
     end
     for _, owner in ipairs(owners[id] or {}) do
         for name, method in pairs(owner.methods) do if owner.target[name] ~= method then return false end end
@@ -604,15 +611,27 @@ local function adopt(action, nativeContext)
     if context.id == "Project_Cook" and class == ISAddItemInRecipe then context.lastApply = action end
     if class == ISQueueActionsAction then
         record.cleanupFor, context.lastApply = context.lastApply, nil
-        local callback = action.addActionsFunction
+        local callback, args = action.addActionsFunction, action.args
         record.commandArgs = {}
-        for i, value in ipairs(action.args) do record.commandArgs[i] = value end
+        for i, value in ipairs(args) do record.commandArgs[i] = value end
         action.start = function(self)
             if record.expanded then return end
             record.expanded = true
             if live(record) and matches(self) then
                 return expandCommand(self, Operations.runWith, record.token,
                     scoped, record, callback, self.character, unpack(self.args))
+            end
+            -- A paid ingredient's compensating cleanup still belongs to the
+            -- native sequence if Toolkit loses its editor qualification.
+            if record.cleanupFor and self == action and self.character == record.character
+                and self.toolkitQueueOperation == record.token and not record.token.toolkitCancelled
+                and record.worldGeneration == worldGeneration and not record.character:isDead()
+                and ISTimedActionQueue.queues[record.character] == record.queue
+                and (record.queue.toolkitOperationGeneration or 0) == record.generation
+                and record.queue.current == self and record.queue.queue[1] == self
+                and self.addActionsFunction == callback and self.args == args and getmetatable(args) == nil
+                and #args == 2 and rawequal(args[1], record.commandArgs[1]) and rawequal(args[2], record.commandArgs[2]) then
+                return expandCommand(self, callback, record.character, args[1], args[2])
             end
             -- The source may have lost its target; native's empty-command path clears unrelated work.
             self:forceComplete()
@@ -726,10 +745,6 @@ scoped = function(context, callback, ...)
                                 if WashSelection.clothing(origin) then context.washOrigin = origin end
                                 if origin.bagGroup then context.bagGroup = origin end
                             end
-                            local approach = Toolkit.ActionQueueApproach
-                            if origin.aggregate and approach and approach.runNativeBatch then
-                                return approach.runNativeBatch(origin.character, scoped, context, original, ...)
-                            end
                         end
                         return scoped(context, original, ...)
                     end, ...)
@@ -787,6 +802,12 @@ local function inspect(action)
     if record.id ~= "WashFix" then result.hands = action.character end
     if record.class == ISQueueActionsAction then result.deferred, result.knownInputs = true, false end
     if record.class == ISWashClothing or record.class == ISAddItemInRecipe then result.unknownOutputs = true end
+    if record.id == "Project_Cook" then
+        -- The source resolves live ingredients and defers returns. Neither
+        -- the request's displayed item nor a paid step closes that resource set.
+        result.knownInputs, result.interrupt, result.preparationFinish = false, nil, nil
+        if record.token and record.token.toolkitStarted then result.cancelOperation = false end
+    end
     -- The following source command repairs invalid consumed spice on the authoritative side.
     if record.class == ISAddItemInRecipe or record.cleanupFor or Settlement.required(record.obligation) then result.cancelOperation = false end
     return result
@@ -829,7 +850,9 @@ end
 
 local function captureCookEvolved()
     for _, source in ipairs({{PJCK_EvoPanel, "PJCK_EvoPanel.lua"},
-        {PJCK_CookingEligibility, "PJCK_CookingEligibility.lua"}, {PJCK_Compat, "PJCK_Compat.lua"}}) do
+        {PJCK_CookingEligibility, "PJCK_CookingEligibility.lua"}, {PJCK_Compat, "PJCK_Compat.lua"},
+        {PJCK_ReturnToWorld, "PJCK_ReturnToWorld.lua"}, {PJCK_ReturnPlacedItemAction, "PJCK_ReturnPlacedItemAction.lua"},
+        {PJCK_EvolvedSpiceGuard, "PJCK_EvolvedSpiceGuard.lua"}}) do
         if type(source[1]) ~= "table" then return false end
         for name, callback in pairs(source[1]) do
             if type(callback) == "function" and name ~= "derive" and not Proof.closure(callback, source[2]) then return false end
@@ -837,7 +860,8 @@ local function captureCookEvolved()
     end
     projectCookLoaded = {PJCK_EvoPanel = PJCK_EvoPanel, PJCK_FrozenCooking = PJCK_FrozenCooking,
         PJCK_EvolvedSpiceGuard = PJCK_EvolvedSpiceGuard, PJCK_CookingEligibility = PJCK_CookingEligibility,
-        PJCK_Compat = PJCK_Compat}
+        PJCK_Compat = PJCK_Compat, PJCK_ReturnToWorld = PJCK_ReturnToWorld,
+        PJCK_ReturnPlacedItemAction = PJCK_ReturnPlacedItemAction}
     return true
 end
 
@@ -1138,7 +1162,9 @@ function Compat.install()
                 ok = pcall(require, "ISUI/WMI_Compat_TABAS") and pcall(require, "TimedActions/WMI_PatchWashClothing")
                     and loadSource(id, "ISUI/WMI_CleanBandagesContext", "OnFillWorldObjectContextMenu")
                     and loadSource(id, "ISUI/WMI_WashingSubmenus", "OnFillWorldObjectContextMenu")
-                if ok then washWalkHelper = {owner = luautils, callback = luautils.walkAdj} end
+                if ok then
+                    washWalkHelper = {owner = luautils, walkAdj = luautils.walkAdj, walkAdjObject = luautils.walkAdjObject}
+                end
                 if ok and WS.WMI_BuildWashMenu then
                     local callback = WS.WMI_BuildWashMenu
                     WS.WMI_BuildWashMenu = function(...) return scoped({id = id}, callback, ...) end
@@ -1243,7 +1269,8 @@ function Compat.install()
         end
         owners[id] = {}
         for _, target in ipairs(id == "WashFix" and {WS, WMI_Clean} or id == "NeatUI_Equipment" and {NEQ_Dresser, NEQ_AttachAction}
-            or id == "Project_Cook" and {PJCK_EvoPanel, PJCK_FrozenCooking, PJCK_EvolvedSpiceGuard, PJCK_CookingEligibility, PJCK_Compat} or {}) do
+            or id == "Project_Cook" and {PJCK_EvoPanel, PJCK_FrozenCooking, PJCK_EvolvedSpiceGuard,
+                PJCK_CookingEligibility, PJCK_Compat, PJCK_ReturnToWorld, PJCK_ReturnPlacedItemAction} or {}) do
             if target then owners[id][#owners[id] + 1] = {target = target, methods = snapshot(target)} end
         end
     end

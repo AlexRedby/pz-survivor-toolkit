@@ -2,6 +2,7 @@
 local JSON=require 'QueueHealthEvents'
 local P=require 'QueueEnergyPlacement'
 local config=require 'QueueTestSelection'
+local independentGrab=config.options~=nil and config.options.peer_independent_grab==true
 local F={module='QueueTransferPeersTest',roles={'client1','client2'}}
 local owner='PZSTQueueTransferPeersOwner'
 function F.emit(event,row)print('[QUEUE_PEERS] '..event..' '..JSON.encode(row))end
@@ -104,6 +105,7 @@ function F.seed(s,case,index,layout,proofs)
  assert(layout.case==case and layout.index==index and same(P.target(layout.origin),s.origin),'peer seed layout differs')
  assert(isServer(),'seed requires authority');assert(not s.seed,'previous phase not released')
  local ids={case=case,index=index,token=layout.token,actors={},items={},stores={},originalRootIds={},origin=s.origin,placement={client1=P.target(layout.targets.client1),client2=P.target(layout.targets.client2)}}
+ if independentGrab then ids.independentGrab=true end
  s.owned={};s.seed=ids
  for _,key in ipairs({'source1','source2'})do s.stores[key]:setCapacity(100);ids.stores[#ids.stores+1]=point(s.objects[key],key)end
  local shared=case=='shared-capacity'or case=='contested-pickup'or case=='partial-accepted'
@@ -121,7 +123,8 @@ function F.seed(s,case,index,layout,proofs)
   local player=s.players[role];local key=shared and'source1'or('source'..i)
   local front
   if case=='contested-pickup'and sharedFront then front=sharedFront else front=add(s.stores[key],case=='partial-accepted'and'Base.Nails'or'Base.BookCarpentry1',key);sharedFront=front end
-  local tail=add(player:getInventory(),'Base.BookCooking1',role..'-root')
+  local tail=add(independentGrab and s.stores.source2 or player:getInventory(),
+   'Base.BookCooking1',independentGrab and'source2'or role..'-root')
   if case~='partial-accepted'then player:setAlreadyReadPages(front.ft,front.initial)end;player:setAlreadyReadPages(tail.ft,tail.initial)
   player:setPerkLevelDebug(Perks.Woodwork,0);player:setPerkLevelDebug(Perks.Cooking,0)
   ids.actors[#ids.actors+1]={role=role,onlineId=player:getOnlineID(),front=front,tail=tail}
@@ -130,7 +133,7 @@ function F.seed(s,case,index,layout,proofs)
  return ids
 end
 function F.resolve(player,seed,role)
- if not seed or not seed.actors then return end
+ if not seed or not seed.actors or (seed.independentGrab==true)~=independentGrab then return end
  local s={player=player,role=role,seed=seed,stores={}}
  for _,actor in ipairs(seed.actors)do if actor.role==role then s.ids=actor end end
  if not s.ids or s.ids.onlineId~=player:getOnlineID()then return end
@@ -142,7 +145,7 @@ function F.resolve(player,seed,role)
   s.stores[desc.key]=object:getContainer()
  end
  local front,where,count=F.find(s,s.ids.front.id);local tail,tailWhere,tailCount=F.find(s,s.ids.tail.id)
- if count~=1 or tailCount~=1 or not front or not tail or tailWhere~=role..'-root'then return end
+ if count~=1 or tailCount~=1 or not front or not tail or tailWhere~=(independentGrab and'source2'or role..'-root')then return end
  s.front,s.tail=front,tail;return s
 end
 function F.snapshot(s)

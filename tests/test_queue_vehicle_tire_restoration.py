@@ -1,11 +1,14 @@
 from copy import deepcopy
+import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from queue_checks import report, scenarios
 from queue_checks.adapters import vehicle_tire_restoration as adapter
-from queue_checks.adapters.vehicle_tire_restoration_verifier import check_case
+from queue_checks.adapters.vehicle_tire_restoration_verifier import check_case, verify
 
 
 def proof(mode):
@@ -192,6 +195,12 @@ def adjacent_evidence(kind="sp", editor=True):
                                        firstDrained=True, snapshot=approach)],
         body=body, returnStarts=[dict(afterBody=True, snapshot=returning)],
     )
+    observed["followup"]["moveGuard"] = dict(
+        case=case, reason="edit_unknown", vehicleId=7, firstPart=seed["part"], firstTireId=19,
+        secondPart=seed["adjacentPart"], secondTireId=20, pumpId=1, bookId=4, firstOwner=1,
+        secondOwner=3, tailOwner=2, firstDelta=.3, currentIndex=1, approachIndex=2, pendingIndex=3,
+        tailIndex=4, queueSize=4, queueAndStateUnchanged=True, snapshot=deepcopy(submitted),
+    ) if editor else False
     if kind == "mp":
         returning["adjacent"]["pressure"] = 28
         tail["adjacent"]["pressure"] = 29
@@ -286,6 +295,22 @@ class TireEvidence(unittest.TestCase):
         approach["items"][0]["container"] = "bag"
         self.assertIn("Exact pump was not held from the second menu through the adjacent approach",
                       check_case(*rows, "sp"))
+
+    def test_move_guard_binds_the_running_tire_pending_tire_and_reader(self):
+        mutations = dict(vehicleId=8, firstPart="TireRearLeft", firstTireId=20, secondTireId=19, pumpId=2,
+                         bookId=3, firstOwner=3, tailOwner=3, firstDelta=0, tailIndex=3, approachIndex=3,
+                         queueSize=3, queueAndStateUnchanged=False, reason="move_active")
+        for field, value in mutations.items():
+            with self.subTest(field=field):
+                rows = adjacent_evidence()
+                rows[2]["followup"]["moveGuard"][field] = value
+                self.assertTrue(check_case(*rows, "sp"))
+        rows = adjacent_evidence()
+        rows[2]["followup"]["moveGuard"]["snapshot"]["pressure"] = 30
+        self.assertTrue(check_case(*rows, "sp"))
+        rows = adjacent_evidence(editor=False)
+        rows[2]["followup"]["moveGuard"] = adjacent_evidence()[2]["followup"]["moveGuard"]
+        self.assertIn("Queue-disabled control attempted a protected edit", check_case(*rows, "sp", expected_editor=False))
 
     def test_exact_pump_must_return_before_tail(self):
         self.reject(
@@ -427,6 +452,90 @@ class TireEvidence(unittest.TestCase):
         selection["mods"] = [*adapter.MODS, "P4TidyUpMeister"]
         with self.assertRaises(ValueError):
             adapter.validate(selection)
+
+
+class TireScenarios(unittest.TestCase):
+    def selection(self, kind, mode):
+        return dict(suite=adapter.SUITE, cases=[adapter.ADJACENT], kind=kind, mode=mode, clients=1,
+                    languages=["EN"], mods=adapter.MODS, options={"mp_host": True} if kind == "mp" else {})
+
+    def verify_log(self, root, selection, rows, guard_rows):
+        seed, authority, result = rows
+
+        def lines(event, records):
+            return "".join(adapter.PREFIX + event + " " + json.dumps(row) + "\n" for row in records)
+
+        server = lines("PREPARED", [seed]) + lines("AUTHORITY", [authority])
+        client = (lines("FOLLOWUP_MOVE_GUARD", guard_rows) + lines("EVIDENCE", [result])
+                  + lines("COMPLETE", [dict(cases=selection["cases"])]))
+        if selection["kind"] == "sp":
+            client += server
+        else:
+            (root / "server-launch.log").write_text(server)
+        (root / "client1-launch.log").write_text(client)
+        return verify(root, selection, {})
+
+    def test_outcome_requires_real_guard_receipt_only_with_queue_enabled(self):
+        for kind in ("sp", "mp"):
+            for mode in ("toolkit", "native"):
+                with self.subTest(kind=kind, mode=mode), TemporaryDirectory() as temp:
+                    root, editor = Path(temp), mode == "toolkit"
+                    selection = self.selection(kind, mode)
+                    rows = adjacent_evidence(kind, editor)
+                    guard = adjacent_evidence(kind)[2]["followup"]["moveGuard"]
+                    actual = self.verify_log(root, selection, rows, [guard] if editor else [])
+                    self.assertEqual(actual["issues"], [])
+                    self.assertEqual(actual["outcomes"][0]["outcome"], dict(sharedPumpVerified=True,
+                        pumpReturnVerified=True, protectedMoveVerified=editor, serverAuthorityVerified=kind == "mp"))
+                    bad = ([], [guard, guard], [dict(guard, vehicleId=8)]) if editor else ([guard],)
+                    for forged in bad:
+                        result = self.verify_log(root, selection, rows, forged)
+                        self.assertTrue(result["issues"])
+                        self.assertEqual(result["outcomes"][0]["outcome"], {})
+
+    def test_matrix_requires_outcomes_and_resolves_matching_controls(self):
+        catalog = {"suites": adapter.definitions()}
+        suite = catalog["suites"][adapter.SUITE]
+        action = "adjacent-tire-inflate"
+        request = "repeat-same,return-items,move-dependent"
+        for kind in ("sp", "mp"):
+            for mode in ("toolkit", "native"):
+                selection = self.selection(kind, mode)
+                adapter.validate(selection)
+                self.assertIn("|" + str(mode == "toolkit").lower(), adapter.mode_mod_options(selection))
+                self.assertEqual(scenarios.select(suite, request, action, kind, mode),
+                                 ([adapter.ADJACENT], sorted(adapter.MODS)))
+        self.assertEqual(scenarios.select(suite, "server-authority", action, "mp", "native")[0], [adapter.ADJACENT])
+        with self.assertRaisesRegex(ValueError, "requires MP"):
+            scenarios.select(suite, "server-authority", action, "sp", "toolkit")
+        with self.assertRaisesRegex(ValueError, "not implemented"):
+            scenarios.select(suite, "return-unavailable", action, "sp", "toolkit")
+        with self.assertRaises(ValueError):
+            adapter.validate(dict(self.selection("sp", "native"), cases=["inflate-bag"]))
+        with self.assertRaises(ValueError):
+            adapter.validate(dict(self.selection("sp", "native"), options={"queue_editor_enabled": True}))
+
+        def status(name, mode, reports):
+            matrix = report.matrix(catalog, reports)["scenarios"]
+            return next(row["status"] for row in matrix if row["action"] == action and row["scenario"] == name
+                        and row["mode"] == mode and row["kind"] == "sp")
+
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            selection = self.selection("sp", "toolkit")
+            rows = adjacent_evidence()
+            guard = rows[2]["followup"]["moveGuard"]
+            verified = self.verify_log(root, selection, rows, [guard])
+            coverage = [dict(verified["outcomes"][0], suite=adapter.SUITE, kind="sp", mode="toolkit")]
+            record = dict(run=temp, selection=selection, status="passed", functional={"status": "passed"},
+                          provenance={"verified": True}, coverage=coverage, execution=dict(status="completed",
+                          processes={"client1": {"pid": 1, "exit_code": 0}}))
+            self.assertEqual(status("move-dependent", "toolkit", []), "not-run")
+            self.assertEqual(status("move-dependent", "toolkit", [record]), "passed")
+            self.assertEqual(status("return-items", "toolkit", [record]), "passed")
+            self.assertEqual(status("move-dependent", "native", [record]), "not-applicable")
+            del coverage[0]["outcome"]["protectedMoveVerified"]
+            self.assertEqual(status("move-dependent", "toolkit", [record]), "missing-evidence")
 
 
 if __name__ == "__main__":

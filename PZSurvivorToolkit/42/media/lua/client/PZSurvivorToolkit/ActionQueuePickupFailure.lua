@@ -68,6 +68,61 @@ local function singleton(action)
  local groups=action.queueList;local group=type(groups)=='table'and groups[1]
  return single(groups)and type(group)=='table'and getmetatable(group)==nil and single(group.items)
 end
+local grabBindings, walkSource
+function Failure.independentGrab(queue, head, tail, approach)
+ local actor,source,destination=tail.character,tail.srcContainer,tail.destContainer
+ local item=tail.item
+ local group=singleton(tail)and tail.queueList[1]
+ if not group or group.items[1]~=item or not instanceof(item,'InventoryItem')
+  or instanceof(item,'InventoryContainer')or instanceof(item,'AnimalInventoryItem')
+  or group.type~=item:getFullType()or group.time~=-1 or tail.maxTime~=-1 or tail.transactionId~=0
+  or tail.allowMissingItems or tail.onCompleteFunc or tail.onCompleteArgs or tail.onCompleteTarget
+  or destination~=actor:getInventory()or destination~=head.destContainer
+  or not endpoint(destination)or not endpoint(source)or source==head.srcContainer then return end
+ local kind=source:getType()
+ if kind~='shelf'and kind~='shelves'and kind~='metal_shelves'then return end
+ local storage,settlement=Toolkit.ActionQueueItemEditAdapters,Toolkit.ActionQueueSettlement
+ local approachOwner=Toolkit.ActionQueueApproach
+ if not grabBindings then
+  local fixed,world=storage and storage.fixedStorage,storage and storage.worldContainer
+  local untouched=settlement and settlement.pendingRejectedPickupGrab
+  local isContainer=approachOwner and approachOwner.isContainer
+  if not owned(fixed,'ActionQueueItemEditAdapters.lua')or not owned(world,'ActionQueueItemEditAdapters.lua')
+   or not owned(untouched,'ActionQueueSettlement.lua')or not owned(isContainer,'ActionQueueApproach.lua')then return end
+  grabBindings={storage=storage,settlement=settlement,fixed=fixed,world=world,untouched=untouched,
+   approach=approachOwner,isContainer=isContainer}
+ end
+ local function bindingsLive()
+  return Toolkit.ActionQueueItemEditAdapters==grabBindings.storage and Toolkit.ActionQueueSettlement==grabBindings.settlement
+   and grabBindings.storage.fixedStorage==grabBindings.fixed and grabBindings.storage.worldContainer==grabBindings.world
+   and grabBindings.settlement.pendingRejectedPickupGrab==grabBindings.untouched
+   and Toolkit.ActionQueueApproach==grabBindings.approach and grabBindings.approach.isContainer==grabBindings.isContainer
+ end
+ if not bindingsLive()or not grabBindings.untouched(queue,tail,approach)then return end
+ if approach then
+  if approach.toolkitQueueOperation~=tail.toolkitQueueOperation or approach.onStartFunc or approach.onCompleteFunc
+   or approach.onCancelFunc or approach.onFailFunc or approach.additionalTest or not grabBindings.isContainer(approach,source,actor)then return end
+  if walkSource==nil then walkSource=Proof.matches('media/lua/shared/luautils.lua',1793029994,nil,true)==true end
+  if not walkSource then return end
+ end
+ local here=actor:getCurrentSquare()
+ local parent,square=grabBindings.fixed(source,actor)
+ local firstParent,firstSquare=grabBindings.fixed(head.srcContainer,actor)
+ local id,kind=item:getID(),item:getFullType()
+ -- The original walkToContainer returns before routing on this exact branch.
+ if not parent or not firstParent or rawequal(parent,firstParent)or id==head.item:getID()
+  or not here or square:DistToProper(here)>=2 or actor:getCurrentSquare()~=here
+  or not rawequal(item:getContainer(),source)or not source:contains(item)or not rawequal(source:getItemById(id),item)
+  or destination:getItemById(id)~=nil or not bindingsLive()then return end
+ return {action=tail,token=tail.toolkitQueueOperation,item=item,id=id,kind=kind,source=source,destination=destination,
+  groups=tail.queueList,group=group,items=group.items,parent=parent,square=square,firstParent=firstParent,firstSquare=firstSquare,
+  approach=approach or false,here=here}
+end
+local function sameGrab(before,after)
+ if before==nil or after==nil then return before==after end
+ for key,value in pairs(before)do if not rawequal(after[key],value)then return false end end
+ return true
+end
 local function current(s)
  local action,q=s.action,s.queue
  return not s.invalid and ready()and active[s.actor]==s and localActor(s.actor)and ISTimedActionQueue.queues[s.actor]==q and q.character==s.actor
@@ -128,7 +183,7 @@ function Failure.begin(action)
  if not shape(action)then return false end
  local s={action=action,actor=action.character,queue=q,list=q.queue,token=action.toolkitQueueOperation,
   generation=q.toolkitOperationGeneration or 0,source=action.srcContainer,destination=action.destContainer,
-  item=action.item,id=action.item:getID(),fullType=action.item:getFullType(),groups=groups,group=group,items=group.items,stop=action.stop,complete=action.onCompleteFunc,transferGuard=action.toolkitTransferGuard}
+  item=action.item,id=action.item:getID(),fullType=action.item:getFullType(),groups=groups,group=group,items=group.items,stop=action.stop,complete=action.onCompleteFunc,transferGuard=action.toolkitTransferGuard,grab=candidate.grab}
  active[s.actor]=s
  local commit=Requests.prepare(action,guard,before,after)
  if not commit or not current(s)then retire(s);return false end
@@ -138,7 +193,7 @@ end
 local function plan(s)
  if not current(s)then return end
  local value=bindings.policy.rejectedPickupPlan(s.queue,s.action)
- if not value or not bindings.settlement.rejectedPickupUntouched(s.action,value.members)
+ if not value or not sameGrab(s.grab,value.grab)or not bindings.settlement.rejectedPickupUntouched(s.action,value.members)
   or not bindings.policy.editUnchanged(s.queue,value.snapshot)or not current(s)then return end
  return value
 end

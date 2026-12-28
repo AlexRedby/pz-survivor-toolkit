@@ -90,5 +90,8 @@ require('QueuePreflight').onTick(Events,function()
   print('[STARTUP_TEST] WORLD_WITNESS '..require('QueueHealthEvents').encode(witness))
  end
  if config.options and config.options.startup_recovery_probe then require('QueueStartupRecovery').verify()end
+ if config.suite=='startup' and config.options and config.options.queue_registry then
+  require('QueueStartupRegistry').capture(PZSurvivorToolkit.ActionQueueDefinitions)
+ end
  print('[STARTUP_TEST] COMPLETE case=loaded')
 end)

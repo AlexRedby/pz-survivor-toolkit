@@ -506,4 +506,6 @@ function O.run(context)
  if not ok then receipt.failure=tostring(problem)elseif receipt.unsupported then receipt.failure=receipt.unsupported else receipt.failure=false end
  return receipt
 end
+O.capture=capture
+O.unchanged=unchanged
 return O

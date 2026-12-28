@@ -1,3 +1,5 @@
+local selection=require 'QueueTestSelection'
+if require('QueueRecoveryItems').isItemCase(selection.cases[1]) then return end
 require 'PZSurvivorToolkit/ActionQueuePanel'
 require 'RadioCom/RadioWindowModules/RWMMergedTV'
 require 'TimedActions/ISReadABook'

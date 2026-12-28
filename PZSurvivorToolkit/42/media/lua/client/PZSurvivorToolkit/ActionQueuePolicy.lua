@@ -46,7 +46,7 @@ local spatialPrerequisites=type(editBindingCapture)=="function"and editBindingCa
     {owner=math,keys={"floor"}},{owner=string,keys={"byte","sub","gsub","match"}},
 })
 -- Updated together with the source-owned factory; a same-file callback is not its role.
-local SPATIAL_PREPARE_LINE,SPATIAL_SOURCE_ADLER=972,3354219750
+local SPATIAL_PREPARE_LINE,SPATIAL_SOURCE_ADLER=972,4211889375
 local EditModel = require "PZSurvivorToolkit/ActionQueueEditModel"
 local EditTransition = require "PZSurvivorToolkit/ActionQueueEditTransition"
 local EditAdapters = require "PZSurvivorToolkit/ActionQueueEditAdapters"
@@ -1393,7 +1393,7 @@ local function equipmentResources(action)
                 and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.inspect==equipOwner.inspect
                 and type(equipOwner.inspect)=="function" then
                 if equipOwner.trusted==nil then equipOwner.trusted=Proof.closure(equipOwner.inspect,"ActionQueueEquip.lua")
-                    and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueEquip.lua",2731791555,"PZSurvivorToolkit",true)end
+                    and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueEquip.lua",3263419599,"PZSurvivorToolkit",true)end
                 if equipOwner.trusted and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.inspect==equipOwner.inspect then
                     local contract
                     if nativeMode and activeDecision.nativePrepared then
@@ -2085,7 +2085,7 @@ local function wringCapacityNonIncreasing(action,contract,source,context)
         or entry.behavior~=behavior then return false end
     if wringCapacitySourceTrusted==nil then
         wringCapacitySourceTrusted=type(wringInspector)=="function" and Proof.closure(wringInspector,"ActionQueueWring.lua")
-            and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueWring.lua",215483817,"PZSurvivorToolkit",true)
+            and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueWring.lua",3900507554,"PZSurvivorToolkit",true)
     end
     return wringCapacitySourceTrusted==true
 end
@@ -2109,7 +2109,7 @@ local function clothingRemovalCapability(action,contract,source,context)
         or Proof.closure~=clothingOrigin or Proof.matches~=clothingMatches then return false end
     if clothingSourceTrusted==nil then
         clothingSourceTrusted=clothingOrigin(clothingInspect,"ActionQueueClothing.lua")
-            and clothingMatches("media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua",464886762,"PZSurvivorToolkit",true)
+            and clothingMatches("media/lua/client/PZSurvivorToolkit/ActionQueueClothing.lua",3178404834,"PZSurvivorToolkit",true)
     end
     return clothingSourceTrusted==true
 end
@@ -3035,6 +3035,18 @@ local returnFailureSuffix = {ISReadABook = true, ISWalkToTimedAction = true,
     ISRadioAction = true, ISDrinkFluidAction = true}
 local returnApproachBinding
 local returnApproachClosure = Proof and Proof.closure
+function returnFailureSuffix.independentGrab(queue, head, tail, approach)
+    local module = Toolkit.ActionQueuePickupFailure
+    local checker = module and module.independentGrab
+    if type(checker) ~= "function" or Proof.closure ~= returnApproachClosure
+        or not returnApproachClosure(checker, "ActionQueuePickupFailure.lua") then return end
+    local binding = returnFailureSuffix.grabBinding
+    if not binding then binding = {module=module, checker=checker}; returnFailureSuffix.grabBinding = binding end
+    if binding.module ~= module or binding.checker ~= checker then return end
+    local grab = checker(queue, head, tail, approach)
+    if Toolkit.ActionQueuePickupFailure == module and module.independentGrab == checker
+        and Proof.closure == returnApproachClosure then return grab end
+end
 function returnFailureSuffix.batchSibling(queue, action, other)
     local owner = Toolkit.ActionQueueSettlement
     local checker = owner and owner.returnFailureBatchSibling
@@ -3469,6 +3481,16 @@ function Policy.rejectedPickupPlan(queue, action)
     local own = inspect(action, context)
     if not own or own.knownInputs == false or own.unknownOutputs then return nil, "unsupported_pickup" end
     local members, retained = {}, {}
+    local grab, grabApproach, grabTail
+    local ending = queue.queue[#queue.queue]
+    if ending.Type == "ISInventoryTransferAction" then
+        local size = #queue.queue - last
+        if size == 1 then
+            grabTail = ending
+        elseif size == 2 and queue.queue[last + 1].Type == "ISQueueActionsAction" then
+            grabApproach, grabTail = queue.queue[last + 1], ending
+        end
+    end
     local function pending(member, owner)
         local memberToken = member.toolkitQueueOperation
         if member.character ~= queue.character or member.action or member.started or member._isAddingActions
@@ -3487,13 +3509,21 @@ function Policy.rejectedPickupPlan(queue, action)
             if member.Type == "ISInventoryTransferAction" and (member.allowMissingItems ~= true
                 or member.item ~= action.item or member.srcContainer ~= action.destContainer
                 or member.destContainer ~= action.srcContainer) then return false end
-        elseif not returnFailureSuffix[member.Type]
-            or member.Type == "ISRadioAction" and not deviceSetterModes[member.mode] then return false end
+        elseif member == grabApproach then
+            -- The exact deferred helper is verified with its transfer below.
+            return true
+        elseif member ~= grabTail and (not returnFailureSuffix[member.Type]
+            or member.Type == "ISRadioAction" and not deviceSetterModes[member.mode]) then return false end
         local binding = snapshots[getmetatable(member)]
         if not binding or not nativeMatches(member, binding) then return false end
         local contract = inspect(member, context)
         if not contract or contract.knownInputs == false or contract.unknownOutputs
             or contract.cancelOperation == false then return false end
+        if not owner and member == grabTail then
+            -- Native admission checks the untouched root after the refused request is removed.
+            grab = returnFailureSuffix.independentGrab(queue, action, member, grabApproach)
+            if not grab then return false end
+        end
         return true
     end
     for i = 2, last do
@@ -3512,11 +3542,11 @@ function Policy.rejectedPickupPlan(queue, action)
             -- Transfers require reachability but do not establish a position
             -- effect. Removing their unearned return cannot invalidate a walk.
             context.failurePositionPrerequisite = removed.Type == "ISInventoryTransferAction" and removed or action
-            if pairConflict(removed, other, context) then return nil, "dependent_tail" end
+            if other ~= grabApproach and pairConflict(removed, other, context) then return nil, "dependent_tail" end
         end
         retained[#retained + 1] = other
     end
-    return {members = members, retained = retained, snapshot = editSnapshot(queue)}
+    return {members = members, retained = retained, snapshot = editSnapshot(queue), grab = grab}
 end
 
 local resourceDenials = {move_shared_item = true, move_craft_inputs = true, move_dependent = true,
@@ -3666,7 +3696,10 @@ local function inDecision(queue, context, output, callback, ...)
         end
     end
     activeDecision = previous
-    if output then for _, name in spatialEdits.shape.array(decisionContextFields) do output[name] = context[name] end end
+    -- Synchronous callbacks can change the caller-owned output after admission.
+    if output and spatialEdits.shape.meta(output)==nil then
+        for _, name in spatialEdits.shape.array(decisionContextFields) do output[name] = context[name] end
+    end
     if not ok then error(result, 0) end
     return result
 end

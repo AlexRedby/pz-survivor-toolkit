@@ -36,42 +36,89 @@ end
 -- inspector, footprint extraction, final component validation and EditModel.
 -- The candidate replaces only the fixed-point connectivity expansion.
 _G.QueueResourceBenchmarkWorklist = worklist
-local function policyVariant(candidate)
+local function policyVariant(candidate, counted)
     local definitions=f.project('ActionQueueDefinitions')
     local text = source
+    local first = assert(text:find('    -- Capacity validation remains downstream.', 1, true))
+    local last = assert(text:find('    local externalCapacity = false', first, true))
+    local body=text:sub(first,last-1)
     if candidate then
-        local first = assert(text:find('    -- Capacity validation remains downstream.', 1, true))
-        local changed = assert(text:find('    local changed = true', first, true))
-        local last = assert(text:find('    local externalCapacity = false', changed, true))
-        local body=text:sub(first,last-1)
-        body=replaceOnce(body,'    local changed = true\n    while changed do',[[
-    if not index then return {status='unhandled',reason='edit_unknown'} end
-    for _,member in ipairs(members)do
-        if not footprints[member]then return {status='unhandled',reason='edit_unknown'} end
-    end
-    local changed,passes = true,0
-    while changed do
-        if passes==1 then
-            local remaining=false
-            for _,member in ipairs(members)do if not component[member]then remaining=true;break end end
-            -- The ordinary first sweep has already completed independent/star
-            -- graphs. Only unresolved transitive growth needs another index.
-            if remaining then
-                local collected=QueueResourceBenchmarkWorklist.collect(members,footprints,component)
-                Policy.benchmarkCounters=collected.counters
-                if collected.status~='complete' then return {status='unhandled',reason='edit_unknown'} end
-                component=collected.component
-            end
-            break
+        body=replaceOnce(body,'    local changed = true',[[
+    -- Test each candidate against one original seed at most once. A single
+    -- second index probe of the remainder proves a partial star is closed
+    -- or hands the full graph to the worklist. Never sweep expanding pairs.
+    local eligible,overlap=index~=nil and targetCheckersUnchanged(),false
+    local seed,direct,closed,directCount=nil,nil,true,0
+    if eligible then
+        for member in pairs(component)do
+            if seed then closed=false;break end
+            seed=member
         end
-        passes=passes+1]])
-        text=text:sub(1,first-1)..body..text:sub(last)
+        for _,member in ipairs(members)do
+            if not footprints[member]then eligible=false;break end
+            if (not overlap or closed) and not component[member] and mayConnect(index,footprints[member])then
+                overlap=true
+                if closed and seed then
+                    if sharedEditResource(contracts[member],contracts[seed]) or pairConflict(member,seed,context)~=nil then
+                        direct=direct or {}
+                        direct[member]=true
+                        directCount=directCount+1
+                    else closed=false end
+                else closed=false end
+            end
+        end
     end
+    if eligible and overlap and closed and directCount+1<#members then
+        local neighbors
+        for _, member in ipairs(members)do
+            if member~=seed and not direct[member]then
+                if not neighbors then
+                    neighbors={items={},owners={},edits={}}
+                    for peer in pairs(direct)do addConnectivity(neighbors,footprints[peer])end
+                end
+                if mayConnect(neighbors,footprints[member])then closed=false;break end
+            end
+        end
+    end
+    if overlap and not targetCheckersUnchanged()then eligible=false end
+    if eligible and overlap and closed then
+        for member in pairs(direct)do component[member]=true end
+    elseif eligible and overlap then
+        local collected=QueueResourceBenchmarkWorklist.collect(members,footprints,component)
+        Policy.benchmarkCounters=collected.counters
+        if collected.status=='complete'then component=collected.component
+        else eligible=false end
+    end
+    -- Incomplete, custom or over-budget inputs keep the original policy.
+    local changed=not eligible]])
+    end
+    if counted then
+        local function count(anchor,field)
+            body=replaceOnce(body,anchor,anchor..' Policy.'..field..'=Policy.'..field..'+1;')
+        end
+        count('for _, member in ipairs(members) do footprints[member] = connectivityFootprint(member, context) or false','footprintVisits')
+        count('for _, member in ipairs(members) do\n','sweepVisits')
+        count('for related in pairs(component) do','pairVisits')
+        if candidate then
+            count('for _,member in ipairs(members)do\n','eligibilityVisits')
+            count('if closed and seed then','pairVisits')
+            count('for peer in pairs(direct)do','neighborAdds')
+            count('for _, member in ipairs(members)do\n','boundaryVisits')
+            count('for member in pairs(direct)do component[member]=true','promotionVisits')
+        end
+        text=replaceOnce(text,'local function mayConnect(index, footprint)',
+            'local function mayConnect(index, footprint) Policy.indexProbes=Policy.indexProbes+1;')
+        first = assert(text:find('    -- Capacity validation remains downstream.', 1, true))
+        last = assert(text:find('    local externalCapacity = false', first, true))
+    end
+    text=text:sub(1,first-1)..body..text:sub(last)
     text = replaceOnce(text, '\nreturn Policy', '\nPolicy.benchmarkComponent = editComponent\nreturn Policy')
     return assert(loadstring(text, '@' .. sourcePath))(),definitions
 end
 local baseline,baselineDefinitions=policyVariant(false)
 local candidate,candidateDefinitions=policyVariant(true)
+local countedBase,countedBaseDefinitions=policyVariant(false,true)
+local countedCandidate,countedCandidateDefinitions=policyVariant(true,true)
 require = savedRequire
 local toolkit = PZSurvivorToolkit
 local pairChecks, inspections = 0, 0
@@ -79,12 +126,12 @@ local world = {sharesTarget=function()pairChecks=pairChecks+1 end}
 local generators = {sharesTarget=function()pairChecks=pairChecks+1 end}
 toolkit.ActionQueueWorld, toolkit.ActionQueueGenerators = world, generators
 toolkit.ActionQueueCraft = {supports=function()return false end,collectItems=function()end,repairInputs=function()end}
-for _, policy in ipairs({baseline,candidate}) do
+for _, policy in ipairs({baseline,candidate,countedBase,countedCandidate}) do
     policy.registerTargetChecker('world',world,world.sharesTarget)
     policy.registerTargetChecker('generators',generators,generators.sharesTarget)
 end
 local class = ISBaseTimedAction:derive('QueueResourceBenchmarkFixture')
-for _,definitions in ipairs({baselineDefinitions,candidateDefinitions})do
+for _,definitions in ipairs({baselineDefinitions,candidateDefinitions,countedBaseDefinitions,countedCandidateDefinitions})do
 definitions.registerBehavior('fixture.queue-resource-benchmark', {
     types={'QueueResourceBenchmarkFixture'},matches=function(action)return getmetatable(action)==class end,
     inspect=function(action)inspections=inspections+1;return action.fixtureContract end})
@@ -108,9 +155,16 @@ local function scene(kind, count)
             local resources=members[i+1].fixtureContract.edit.resources
             resources[#resources+1]={domain='link',key=i,facts={ready=false},requires={},effects={}}
         end
-    elseif kind=='owner-mutation' then
+    elseif kind=='owner-mutation' or kind=='partial-star' or kind=='bridged-star' then
         members[count].fixtureContract.items[-1]=true
-        for i=1,count-1 do members[i].fixtureContract.containerOwners[-1]=true end
+        local last=kind=='owner-mutation'and count-1 or math.floor(count/2)
+        for i=1,last do members[i].fixtureContract.containerOwners[-1]=true end
+        if kind=='bridged-star' then
+            members[last+1].fixtureContract.containerOwners[last]=true
+        end
+    elseif kind=='complex' then
+        -- A spatial target invalidates the plain-footprint path.
+        members[1].fixtureContract.targets[{}]=true
     elseif kind=='unknown' then members[math.max(1,math.floor(count/2))].fixtureContract.knownInputs=false
     end
     local queue=f.queue(); queue.queue=members;queue.current=nil
@@ -164,26 +218,43 @@ local sections={}
 for section in (BenchmarkSections or 'component,edit,model,weights'):gmatch('[^,]+')do sections[section]=true end
 local maxSteps=BenchmarkMaxSteps or 1000
 BenchmarkEmit('scope','Native Kahlua CPU fixtures; no live UI, gameplay, MP, network or weaker-client performance qualification')
-BenchmarkEmit('candidate','Test-only adaptive hybrid: retain the production first sweep for independent/star resources, use a worklist for unresolved growth; production inspector/validation/EditModel. The weight bank separately compares stateless and batch snapshot paths.')
-BenchmarkEmit('budgets','Proposed end-to-end targets: advisory p95<=1ms p99<=2ms; authoritative edit p95<=2ms p99<=4ms. edit/ times policy evaluation. commit/ includes the public command, rechecks and queue mutation.')
-BenchmarkEmit('counter_scope','legacy_target_callbacks counts only world/generator hooks, not all pair probes. Worklist counters exclude footprint extraction and the retained first sweep; no whole-candidate linearity claim.')
+BenchmarkEmit('candidate','Test-only seed overlap check and worklist for complete footprints. Original fallback for missing facts. Weight requests use leaf-first order with and without a guarded snapshot.')
+BenchmarkEmit('decision_scope','edit/ times policy evaluation. commit/ includes the public command, rechecks and queue mutation. CPU measurements do not impose a latency threshold.')
+BenchmarkEmit('counter_scope','Separate untimed variants count footprint visits, seed eligibility, index probes, original sweeps and pair visits. Worklist counters cover its own traversal. Target callbacks count only world/generator hooks.')
 BenchmarkEmit('parity_scope','Only reviewed ordinary fixture footprints are compared; complex/custom production footprints remain unsupported in this test-only candidate.')
 if sections.component then
 for _,count in ipairs({10,50,200,1000}) do
     if count<=maxSteps then
-    for _,kind in ipairs({'independent','shared-owner','reverse','owner-mutation','unknown'}) do
+    for _,kind in ipairs({'independent','shared-owner','reverse','owner-mutation','partial-star','bridged-star','complex','unknown'}) do
         local queue,members=scene(kind,count)
-        same(collect(baseline,queue,members),collect(candidate,queue,members),members)
+        local expected=collect(baseline,queue,members)
+        same(expected,collect(candidate,queue,members),members)
         for index,policy in ipairs({baseline,candidate}) do
             pairChecks,inspections=0,0
-            collect(policy,queue,members)
+            local counted=index==1 and countedBase or countedCandidate
+            local fields={'footprintVisits','eligibilityVisits','indexProbes','sweepVisits','pairVisits','promotionVisits',
+                          'boundaryVisits','neighborAdds'}
+            for _,field in ipairs(fields)do counted[field]=0 end
+            same(expected,collect(counted,queue,members),members)
             local label='component/'..kind..'/n'..count..'/'..(index==1 and 'baseline' or 'candidate')
             BenchmarkEmit(label..'/legacy_target_callbacks',pairChecks)
             BenchmarkEmit(label..'/inspections',inspections)
-            if index==2 then BenchmarkEmit(label..'/worklist_used',candidate.benchmarkCounters~=nil) end
-            if index==2 and candidate.benchmarkCounters then
+            for _,field in ipairs(fields)do BenchmarkEmit(label..'/'..field,counted[field])end
+            if index==2 then
+                BenchmarkEmit(label..'/worklist_used',counted.benchmarkCounters~=nil)
+                assert((counted.benchmarkCounters~=nil)==(kind=='reverse'or kind=='bridged-star'),'seed overlap eligibility differs')
+                if kind=='complex' then
+                    assert(counted.sweepVisits>=count,'complex input bypassed the ordinary policy')
+                else
+                    assert(counted.pairVisits<count and counted.sweepVisits==0 and counted.indexProbes<=2*count,
+                           'unexpected initial pair sweep')
+                    local promoted=kind=='owner-mutation'and count-1 or kind=='partial-star'and math.floor(count/2)or 0
+                    assert(counted.promotionVisits==promoted,'unproven direct promotion')
+                end
+            end
+            if index==2 and counted.benchmarkCounters then
                 for _,key in ipairs({'work','references','incidenceVisits','bucketVisits'}) do
-                    BenchmarkEmit(label..'/'..key,candidate.benchmarkCounters[key] or 0)
+                    BenchmarkEmit(label..'/'..key,counted.benchmarkCounters[key] or 0)
                 end
             end
             measure(label,function()collect(policy,queue,members)end,count>200)
@@ -303,7 +374,9 @@ for _,profile in ipairs({'plain','affected'})do
 for _,count in ipairs({100,1000,10000})do
     for _,depth in ipairs({0,1,4,8})do
         for _,worn in ipairs({false,true})do
-            local actor,containers=weightedScene(count,depth,worn,profile)
+            local actor,roots=weightedScene(count,depth,worn,profile)
+            local containers={}
+            for i=#roots,1,-1 do containers[#containers+1]=roots[i] end
             local expected={}
             for _,container in ipairs(containers)do
                 local upper,lower=weights.capacity(container,actor)
@@ -324,10 +397,28 @@ for _,count in ipairs({100,1000,10000})do
                 assert(captured.containers[container].upper==expected[container].upper
                     and captured.containers[container].lower==expected[container].lower,'snapshot bounds changed')
             end
-            for index,callback in ipairs({capture,captureSnapshot})do
+            local function guarded()
+                local upper,lower=weights.capacity(containers[1],actor)
+                local pending=snapshot.remainingAncestors(actor,containers,upper,lower)
+                if pending then return snapshot.capture(actor,pending) end
+                for i=2,#containers do weights.capacity(containers[i],actor)end
+            end
+            local remaining=guarded()
+            assert((remaining~=nil)==(profile=='affected' and depth>=2),'ancestor route eligibility changed')
+            if remaining then
+                assert(remaining.status=='complete' and not remaining.containers[containers[1]])
+                for i=2,#containers do
+                    local c=containers[i]
+                    assert(remaining.containers[c].upper==expected[c].upper
+                        and remaining.containers[c].lower==expected[c].lower,'routed ancestor bounds changed')
+                end
+            end
+            local labels={'weight-baseline/','weight-snapshot/','weight-guarded/'}
+            for index,callback in ipairs({capture,captureSnapshot,guarded})do
                 reads,enumerations=0,0;local result=callback()
-                local label=(index==1 and 'weight-baseline/'or 'weight-snapshot/')..profile..'/items'..count..'/depth'..depth..'/'..(worn and 'worn' or 'nested')
+                local label=labels[index]..profile..'/items'..count..'/depth'..depth..'/'..(worn and 'worn' or 'nested')
                 BenchmarkEmit(label..'/item_reads',reads);BenchmarkEmit(label..'/container_enumerations',enumerations)
+                if index==3 then BenchmarkEmit(label..'/snapshot_used',result~=nil)end
                 if result then
                     for _,key in ipairs({'nodes','edges','itemReads','containerReads','contentsHits','itemWeightHits'})do
                         BenchmarkEmit(label..'/'..key,result.counters[key])

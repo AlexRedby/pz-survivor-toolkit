@@ -10,16 +10,18 @@ Events={OnGameBoot={Add=function(fn) local prior=resetPlanting;resetPlanting=fun
 getTextOrNull = function(key) if key == 'UI_PZST_Tag_food' then return 'Еда' end end
 local Tags = require 'PZSurvivorToolkit/ItemTags'
 local schema = require 'PZSurvivorToolkit/ItemTagSchema'
-local count = 0
 for category, definition in pairs(schema.categories) do
  local tags = Tags.forCategory(category)
  assert(Tags.category(tags) == category, 'lost legacy key '..category)
  for _, id in ipairs(tags) do assert(schema.labels[id] and Tags.label(id)) end
  local shuffled = {}; for i=#tags,1,-1 do shuffled[#shuffled+1]=tags[i] end
  assert(Tags.category(shuffled,category)==category,'tag order changed projection')
- count=count+1
 end
-assert(count==357)
+assert(Tags.matches('literatureReadable_hardcover',{'readable'}))
+assert(Tags.matches('foodRotten',{'food'}) and not Tags.matches('foodRotten',{'rotten'}),
+ 'a display category cannot establish the freshness of a specific item')
+assert(Tags.matches('weaponFirearm_8X50MMRLEBEL',{'caliber:8x50mmrlebel'}))
+assert(not Tags.matches('weaponFirearm_8X50MMRMANN',{'caliber:8x50mmrlebel'}))
 assert(Tags.label('food')=='Еда')
 assert(Tags.matches('toolElectrical',{'electrical'}))
 assert(Tags.matches('craftingElectrical_material',{'electrical','material'}))
@@ -347,7 +349,7 @@ assert(#ruleScripts == 2 and ruleScripts[1] == thread and ruleScripts[2] == hidd
  'rule catalog must include hidden items but exclude obsolete scripts')
 assert(#LootSorter.getCategories() == 1 and LootSorter.getCategories()[1] == 'craftingTailoring_material',
  'visible category picker inherited rule-preview inclusion policy')
-print('ItemTags: '..count..' exact legacy projections, independent tags, aliases, unknown/ambiguous keys and live fluid changes passed.')
+print('ItemTags: exact legacy projections, independent tags, aliases, unknown/ambiguous keys and live fluid changes passed.')
 
 local C=require 'PZSurvivorToolkit/TagCustomization'
 local customId='custom:12345678-1234-1234-1234-123456789abc'

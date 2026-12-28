@@ -15,9 +15,13 @@ local inputs={
         ['client/Project_Cook/PJCK_CookingEligibility.lua']={NativeCookEligibilitySourcePath,NativeCookEligibilitySource},
         ['client/Project_Cook/Compatibility/PJCK_Compat.lua']={NativeCookCompatSourcePath,NativeCookCompatSource},
         ['shared/Project_Cook/PJCK_EvolvedSpiceGuard.lua']={NativeCookSpiceSourcePath,NativeCookSpiceSource},
+        ['server/Project_Cook/PJCK_EvolvedSpiceGuardServer.lua']={NativeCookSpiceServerSourcePath,NativeCookSpiceServerSource},
         ['client/Project_Cook/PJCK_Viewport.lua']={NativeCookViewportSourcePath,NativeCookViewportSource},
         ['shared/Project_Cook/PJCK_FrozenCooking.lua']={NativeCookFrozenSourcePath,NativeCookFrozenSource},
         ['client/Project_Cook/EvolvedRecipePanel/OverrideFoodRelatedAction.lua']={NativeCookActionOverridesSourcePath,NativeCookActionOverridesSource},
+        ['client/Project_Cook/PJCK_ReturnToWorld.lua']={NativeCookReturnSourcePath,NativeCookReturnSource},
+        ['shared/Project_Cook/PJCK_ReturnPlacedItemAction.lua']={NativeCookPlacedReturnSourcePath,NativeCookPlacedReturnSource},
+        ['client/Project_Cook/CommonUnit/PJCK_UIHelper.lua']={NativeCookUiHelperSourcePath,NativeCookUiHelperSource},
     },
     Neat_Crafting={['client/Neat_Crafting/NC_CraftActionPanel.lua']={NativeNeatCraftPanelSourcePath,NativeNeatCraftPanelSource}},
 }
@@ -39,11 +43,13 @@ end
 local function setup(change,withNeat,evolved)
     NativeKahluaTableLookup=true
     local f=assert(loadfile(ProjectRoot..'/tests/support/action_queue_native.lua'))()
-    for _,name in ipairs({'PJCK_CraftActionPanel','PJCK_Config','PJCK_UIScale','PJCK_Viewport','PJCK_FrozenCooking','PJCK_EvoPanel','PJCK_InputPanel','PJCK_CookingInfo','PJCK_CookingEligibility','PJCK_Compat','PJCK_EvolvedSpiceGuard','PJCK_postIngredientUse','PJCK_processIngredientEntry'})do _G[name]=nil end
+    for _,name in ipairs({'PJCK_CraftActionPanel','PJCK_Config','PJCK_UIScale','PJCK_Viewport','PJCK_FrozenCooking','PJCK_EvoPanel','PJCK_InputPanel','PJCK_CookingInfo','PJCK_CookingEligibility','PJCK_Compat','PJCK_EvolvedSpiceGuard','PJCK_ReturnToWorld','PJCK_ReturnPlacedItemAction','PJCK_postIngredientUse','PJCK_processIngredientEntry'})do _G[name]=nil end
     ISPanel=ISBaseObject:derive('ISPanel')
     ISTableLayout=ISPanel
     UIFont={Small='small',Medium='medium',Large='large'}
     SandboxVars={ProjectCook={AllowFrozenCooking=false}}
+    Events.OnFillInventoryObjectContextMenu={Add=function()end,Remove=function()end}
+    f.native('shared/TimedActions/ISDropWorldItemAction.lua')
     f.native('shared/TimedActions/ISDumpContentsAction.lua')
     getFilenameOfClosure=NativeFilenameOfClosure or function(callback)return debug.getinfo(callback,'S').source end
     getFirstLineOfClosure=NativeFirstLineOfClosure or function(callback)return debug.getinfo(callback,'S').linedefined+1 end

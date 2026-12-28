@@ -43,6 +43,7 @@ public final class FrameProbe implements JavaFunction {
     public static class Bind {
         @Patch.OnExit public static void exit() {
             LuaManager.env.rawset("bookControlsMarkFrame", new FrameProbe());
+            LuaManager.env.rawset("bookControlsPanelCost", new ThreadCosts());
         }
     }
 }

@@ -1,4 +1,7 @@
 local selectedEquipEdit=require 'QueueTestSelection'
+if selectedEquipEdit.options and selectedEquipEdit.options.unload_missing_pending==true then
+ require('QueueMagazineMissing').server(selectedEquipEdit);return
+end
 if selectedEquipEdit.cases[1]=='equip-edit'then require 'QueueEquipEditServer';return end
 if not isServer()then return end
 local P=require 'QueueEnergyPlacement'

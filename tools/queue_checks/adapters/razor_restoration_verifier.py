@@ -674,6 +674,28 @@ def lifecycle_errors(action, kind, canceled=False):
 
 
 
+def return_between_polls(action, ids, kind, authority):
+    """A short Host return can finish before getJobDelta is ever strictly between 0 and 1."""
+    if (kind != 'mp' or action.get('role') != 'returned' or action.get('progress') is not False
+            or ids['case'] not in RETURNED_CASES or ids.get('handAckDelay')
+            or action.get('allocated') is not True or action.get('started') is not True
+            or not number(action.get('startedAt')) or not number(action.get('effectiveDuration'))
+            or transfer_errors(action, ids, kind) or lifecycle_errors(action, kind)
+            or authority_transfer_errors(authority, ids)):
+        return False
+    samples = action['transfers']
+    if [row['boundary'] for row in samples] != ['poll', 'begin-perform', 'finish-perform']:
+        return False
+    pending, paid, retired = samples
+    begin, finish = action['events']
+    return (pending['transaction'] == paid['transaction'] != 0 and retired['transaction'] == 0
+            and pending.get('done') is False and paid.get('done') is True and retired.get('done') is False
+            and paid.get('duration') == action['effectiveDuration']
+            and all(row.get('itemCanonical') is True for row in samples)
+            and [row['physical']['destinationCount'] for row in samples] == [0, 1, 1]
+            and pending['at'] <= action['startedAt'] < paid['at'] <= begin['at'] <= retired['at'] <= finish['at'])
+
+
 def preparation_boundary_errors(ev, roles, ids, kind):
     boundary = ev.get('preparationBoundary')
     if ids['case'] not in PREPARATION_BOUNDARY_CASES:
@@ -934,7 +956,9 @@ def check_case(row, selection, prepared, verified):
                 if role == 'trim' and case == 'cut-hair-scissors' and (action.get('hairStyle') != ids['targetHair'] or action.get('constructorDuration') != 300):
                     errors.append('Native haircut hairStyle/ordinary duration differs')
                 item = 'previous' if role == 'heavyPickup' or role == 'restore' and case != 'empty-primary' else 'replacement' if role == 'explicitEquip' else 'tail' if role == 'tail' else 'razor'
-                if (action.get('itemId') != ids['items'][item]['id'] or any(action.get(key) is not True for key in ('allocated', 'started', 'progress'))
+                progressed = action.get('progress') is True or return_between_polls(action, ids, selection['kind'], verified)
+                if (action.get('itemId') != ids['items'][item]['id'] or not progressed
+                        or any(action.get(key) is not True for key in ('allocated', 'started'))
                         or not number(action.get('startedAt')) or not number(action.get('effectiveDuration')) or action['effectiveDuration'] <= 1
                         or not isinstance(action.get('nativeRef'), str) or not isinstance(action.get('operationRef'), str)):
                     errors.append('Native duration/allocation/progress missing: ' + role)

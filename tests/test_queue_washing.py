@@ -125,6 +125,28 @@ def body_evidence(case='body-full', kind='sp', mode='toolkit'):
     return selection, row, prep, receipt
 
 
+def rotating_body_evidence(kind='sp', mode='toolkit'):
+    selection, row, prep, receipt = body_evidence(kind=kind, mode=mode)
+    selection['options']['washing_body_soap_transition'] = True
+    prep.update(bodySource='WMI_WashYourself', bodySoapTransition=True)
+    started, reserve, late = [dict(prep['soap'], id=i) for i in (31, 32, 33)]
+    base = dict(case='body-full', actorId=prep['actorId'], waterBefore=15)
+    receipt.update(soap=dict(prep['soap'], uses=0, rootCount=0, totalCount=0), allIds=[20, 32, 33, 999],
+                   bodySoapMenu=dict(base, stage='menu', removed=prep['soap'], issued=[started, reserve], captured=False),
+                   bodySoapRunning=dict(base, stage='running', removed=started, issued=[late],
+                                        captured=dict(kind='WMI_WashYourself', progress=.2, items=[started, reserve])),
+                   bodySoapsAfter=dict(removedMenu=prep['soap'], removedRunning=started,
+                                       reserve=dict(reserve, uses=19), late=late, capturedRestored=True))
+    row.update(bodySource=prep['bodySource'], bodySoapClick=dict(retainedMenuId=30, bodyIds=[31, 32], sameMenu=True),
+               bodySoapActive=dict(progress=.3, requestProgress=.1, staleId=31, originalTailWaiting=True))
+    row['records'][0].update(kind=prep['bodySource'], sourceProof=False, behavior=None, waterLimit=2,
+                             durationModifier=1, nativeTime=140, nativeMaxTime=140,
+                             soaps=dict(shape='java-list', count=2, ownOnly=False, items=[started, reserve]))
+    row.update(copy.deepcopy({k: v for k, v in receipt.items() if k != 'case'}))
+    row['actualResources'] = copy.deepcopy(receipt)
+    return selection, row, prep, receipt
+
+
 def mixed_evidence(case='mixed-all', kind='sp', mode='toolkit'):
     selection,row,p,receipt=evidence(False,kind,mode)
     reset=case=='mixed-reset-after-body'
@@ -513,6 +535,58 @@ first.getItemAfterCleaning=function()return 'Base.Bandage'end;assert(not M.selec
                         d = body_evidence(case, kind, mode)
                         washing.validate(d[0])
                         self.assertEqual([], washing.check_case(*d))
+
+    def test_isolated_body_rotation_requires_exact_menu_action_and_payment(self):
+        for kind in ('sp', 'mp'):
+            for mode in ('native', 'toolkit'):
+                evidence = rotating_body_evidence(kind, mode)
+                washing.validate(evidence[0])
+                self.assertEqual([], washing.check_case(*evidence))
+        invalid = rotating_body_evidence()[0]
+        for change in (dict(cases=['body-full', 'body-cancel']), dict(options={'washing_body_soap_transition': 1})):
+            with self.assertRaisesRegex(ValueError, 'isolated body-full'):
+                washing.validate(dict(invalid, **change))
+        for field, update in (
+                ('bodySoapClick', dict(sameMenu=False)),
+                ('bodySoapActive', dict(progress=1)),
+                ('bodySoapActive', dict(originalTailWaiting=False)),
+                ('bodySoapActive', dict(staleId=33)),
+                ('bodySoapRunning', dict(captured=False)),
+                ('bodySoapRunning', dict(waterBefore=13)),
+                ('bodySoapRunning', dict(issued=[dict(id=30, kind='Base.Soap2', uses=20)])),
+                ('bodySoapsAfter', dict(capturedRestored=False)),
+                ('bodySoapsAfter', dict(removedRunning=dict(id=31, kind='Base.Soap2', uses=19))),
+                ('bodySoapsAfter', dict(reserve=dict(id=32, kind='Base.Soap2', uses=20))),
+                ('bodySoapsAfter', dict(late=dict(id=33, kind='Base.Soap2', uses=19)))):
+            with self.subTest(field=field, update=update):
+                samples = rotating_body_evidence()
+                row, receipt = samples[1], samples[3]
+                if field in receipt:
+                    receipt[field] = dict(receipt[field], **update)
+                    self.sync(samples)
+                else:
+                    row[field].update(update)
+                self.assertTrue(washing.check_case(*samples))
+        samples = rotating_body_evidence()
+        samples[0]['options'].clear()
+        self.assertTrue(washing.check_case(*samples))
+
+    def test_body_soap_rotations_need_ordered_independent_authority_receipts(self):
+        selection, row, prep, receipt = rotating_body_evidence('mp')
+        context = dict(suite='washing', kind='mp', mode='toolkit', actor='client1')
+        rows = [dict(event='setup', cases=['body-full'], expected=1, queueEnabled=True, nativeDurations=True),
+                dict(row, event='case', id='body-full'),
+                dict(event='complete', cases=['body-full'], expected=1, performed=1, failed=0, skipped=0)]
+        changes = [('BODY_SOAP_CHANGED', receipt[key]) for key in ('bodySoapMenu', 'bodySoapRunning')]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'client1-launch.log').write_text(''.join('[QUEUE_CHECK] ' + json.dumps(dict(v, **context)) + '\n'
+                                                           for v in rows) + '[WASHING_TEST] COMPLETE\n')
+            for events in (changes, [], changes[::-1], changes[:1], changes + changes):
+                (root / 'server-launch.log').write_text(''.join('[WASHING_TEST] ' + name + ' ' + json.dumps(event) + '\n'
+                    for name, event in [('PREPARED', prep), *events, ('VERIFIED', receipt)]))
+                issues = washing.verify(root, selection, {})['issues']
+                self.assertEqual(events == changes, not issues, issues)
 
     def test_body_cost_makeup_partial_and_authority_falsifications_fail(self):
         for case in washing.BODY_CASES:
@@ -1003,7 +1077,8 @@ item(root,11,'Base.BandageDirty');assert(not M.multipleResult(multiple.player,mu
     def test_definition_and_stage_use_common_native_bootstrap_without_runner_changes(self):
         definition = washing.definitions()['washing']
         self.assertEqual(1, definition['clients'])
-        self.assertEqual(washing.CASES, [v['id'] for v in definition['cases']])
+        self.assertEqual([case for case in washing.CASES if case not in washing.HISTORICAL_CASES],
+                         [v['id'] for v in definition['cases']])
         for kind in ('mp', 'sp'):
             selection = evidence(kind=kind)[0]
             with patch.object(washing.craft, 'stage_common') as common:

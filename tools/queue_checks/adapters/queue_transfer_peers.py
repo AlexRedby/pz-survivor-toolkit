@@ -11,7 +11,7 @@ from .. import receipts
 from ..mod_selection import mod_layers, game_version
 from .book_controls import stage_stop_probe
 from .tv_controls import MODS
-from . import queue_peers_placement
+from . import queue_peers_costs, queue_peers_placement
 
 CASES = ('disjoint-returns', 'shared-capacity', 'contested-pickup', 'partial-accepted', 'lost-done')
 ROLES = ('client1', 'client2')
@@ -34,7 +34,13 @@ def definitions():
         'media/lua/client/TimedActions/ISTimedActionQueue.lua',
         'media/lua/shared/TimedActions/ISReadABook.lua',
         'media/lua/shared/TimedActions/ISBaseTimedAction.lua'],
-        scenario_actions={'peer-transfers': dict(checks=checks,
+        scenario_actions={'independent-pickup': dict(mods=list(MODS),
+            option_flags={'peer_independent_grab': True},
+            checks={scenario: {'contested-pickup': dict(effectsVerified=True, serverAuthorityVerified=True)}
+                    for scenario in ('multiplayer-contention', 'server-authority')},
+            scope='Two actors contest one pickup. Compare the native stop with Toolkit isolation and exact '
+                  'effects on the separate shelf. The verifier checks both actors and authority.'),
+            'peer-transfers': dict(checks=checks, option_flags={'peer_independent_grab': False},
             scope='Ordered selectable two-client menu-Host bank: disjoint borrowed returns, shared destination admission, contested pickup, an accepted native bulk request with a paid prefix and exact lost-Done unknown outcome. Native book and bulk-grab producers, original durations, physical server ownership, unique item IDs and actor-bound advisory receipts; no replay or permission expansion.')},
         cases=[dict(id=case, producer='fixture', capability='effect', kinds=['mp'],
                     modes=['native', 'toolkit'], languages=['EN', 'RU']) for case in CASES])}
@@ -50,12 +56,21 @@ def validate(selection):
             or selection.get('options', {}).get('world_template')):
         raise ValueError('Queue transfer peers require an ordered nonempty case subset, two EN/RU clients, full selected pack and fresh menu Host')
 
+    cost = selection.get('options', {}).get('peer_contention_cost', False)
+    if type(cost) is not bool or cost and (selection.get('resources', {}).get('exclusive') is not True
+                                          or any(case not in queue_peers_costs.CASES for case in cases)):
+        raise ValueError('Peer contention cost requires exclusive admission and ordinary singleton transfer cases')
+
+    grab = selection.get('options', {}).get('peer_independent_grab', False)
+    if type(grab) is not bool or grab and (cases != ['contested-pickup'] or cost):
+        raise ValueError('Peer independent Grab requires only contested-pickup without the cost profile')
+
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     code = Path(project) / 'PZSurvivorToolkit/42/media/lua'
     return [Path(__file__).with_name('tv_controls.py'), Path(__file__).with_name('book_controls.py'),
-            Path(__file__).with_name('queue_peers_placement.py'), Path(__file__).parents[1] / 'placement.py',
+            Path(__file__).with_name('queue_peers_placement.py'), Path(__file__).with_name('queue_peers_costs.py'), Path(__file__).parents[1] / 'placement.py',
             Path(project) / 'tests/test_queue_transfer_peers.py',
             Path(project) / 'tests/test_queue_transfer_peers_placement.lua',
             Path(project) / 'tests/test_queue_transfer_peers_runtime.py',
@@ -87,7 +102,9 @@ def _probe(project, output, game, jdk):
 
 def _probe_source_checks(probe, game, jdk, selection, runtime):
     """Reject unsupported producers/entry bindings before any native game launch."""
-    if 'partial-accepted' not in selection['cases']:
+    options = selection.get('options', {})
+    producer = 'partial-accepted' in selection['cases'] or options.get('peer_independent_grab') is True
+    if not producer and options.get('peer_contention_cost') is not True:
         return
     version = game_version(game)
     mods = Path(runtime['roles']['client1']['cache']) / 'mods'
@@ -103,7 +120,7 @@ def _probe_source_checks(probe, game, jdk, selection, runtime):
     inputs = [Path(game) / 'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',
               effective('PZSurvivorToolkit', 'client/PZSurvivorToolkit/ItemRetentionUI.lua'),
               effective('PZSurvivorToolkit', 'shared/PZSurvivorToolkit/InventoryTransferProtection.lua'),
-              effective('CleanUI', 'client/ISUI/ISInventoryPaneContextMenu.lua')]
+              effective('CleanUI', 'client/ISUI/ISInventoryPaneContextMenu.lua')] if producer else []
     if any(not path.is_file() for path in inputs):
         raise ValueError('Queue peer preflight source is missing')
     classpath = os.pathsep.join(map(str, [probe, Path(game) / 'projectzomboid.jar', Path(game) / 'ZombieBuddy.jar']))
@@ -184,11 +201,13 @@ def _same_case(value, case, token, index):
             and type(value.get('index')) is int and value['index'] == index)
 
 
-def _seed_errors(seed, case, index):
+def _seed_errors(seed, case, index, grab):
     errors = []
     if (not isinstance(seed, dict) or seed.get('case') != case or seed.get('index') != index
             or type(seed.get('index')) is not int or not isinstance(seed.get('token'), str) or not seed['token']):
         return ['Missing exact server seed/case token/index']
+    if seed.get('independentGrab', False) is not grab:
+        errors.append('Authority seed profile differs')
     actors = seed.get('actors')
     if (not isinstance(actors, list) or len(actors) != 2
             or [a.get('role') for a in actors if isinstance(a, dict)] != list(ROLES)
@@ -221,7 +240,10 @@ def _seed_errors(seed, case, index):
             for name in ('front', 'tail'):
                 book = actor[name]
                 item = next(item for item in items if item['id'] == book['id'])
-                endpoint = actor['role'] + '-root' if name == 'tail' else ('source1' if case in ('contested-pickup', 'shared-capacity', 'partial-accepted') else 'source' + actor['role'][-1])
+                if name == 'tail':
+                    endpoint = 'source2' if grab else actor['role'] + '-root'
+                else:
+                    endpoint = 'source1' if case in ('contested-pickup', 'shared-capacity', 'partial-accepted') else 'source' + actor['role'][-1]
                 if item.get('ft') != book['ft'] or item.get('initialEndpoint') != endpoint:
                     errors.append('Seed item type or initial physical endpoint differs')
     originals = seed.get('originalRootIds')
@@ -273,7 +295,7 @@ def _instant(record):
             and any(f.get('phase') == 'perform' and f.get('succeeded') is True for f in record.get('finishes', [])))
 
 
-def _record_errors(row, actor, enabled):
+def _record_errors(row, actor, enabled, grab):
     errors = []
     records = row.get('records')
     if (not isinstance(records, list) or len(records) < 4 or any(not isinstance(r, dict) for r in records)
@@ -295,8 +317,12 @@ def _record_errors(row, actor, enabled):
         # item time to -1 on MP clients: the server acknowledgement ends it.
         # This is a native pending sentinel, not a negative elapsed duration.
         duration = record.get('duration')
-        valid_duration = (_number(duration) and
-            (duration == -1 or duration == 0 and instant if role in ('pickup', 'return') else duration > 0))
+        transfer = role in ('pickup', 'return') or grab and role == 'tail'
+        valid_duration = (_number(duration) and (duration == -1 or duration == 0 and instant if transfer else duration > 0))
+        if grab and role == 'tail':
+            expected = dict(source='source2', destination=actor['role'] + '-root', singleton=True)
+            if not _matches(record.get('grabEndpoints'), expected) or record.get('nativeStopEntry') is not None:
+                errors.append('Independent Grab lost its exact ordinary singleton endpoints')
         if (record.get('item') != book['id'] or type(record.get('started')) is not bool
                 or type(record.get('progress')) is not bool or record['progress'] and not record['started']
                 or not valid_duration
@@ -575,7 +601,8 @@ def _partial_case_errors(seed, result, clients, selection, index, release, parti
 
 
 def check_case(seed, result, clients, selection, case, index, release, capacity=None, applied=None, partial=None):
-    errors = _seed_errors(seed, case, index)
+    grab = selection.get('options', {}).get('peer_independent_grab') is True
+    errors = _seed_errors(seed, case, index, grab)
     if errors:
         return errors
     if case == 'partial-accepted':
@@ -614,7 +641,7 @@ def check_case(seed, result, clients, selection, case, index, release, capacity=
                 or type(row.get('onlineId')) is not int or row.get('mode') != selection['mode']
                 or row.get('queueEnabled') is not enabled or row.get('sourceBound') is not True or row.get('queueIdle') is not True):
             errors.append(role + ': exact actor/mode/source/idle identity differs'); continue
-        local = _record_errors(row, actor, enabled)
+        local = _record_errors(row, actor, enabled, grab)
         if local:
             errors.extend(role + ': ' + e for e in local); continue
         pickup, front, returning = row['records'][:3]
@@ -628,10 +655,12 @@ def check_case(seed, result, clients, selection, case, index, release, capacity=
         if loser:
             losers.append(role)
         expected_front = actor['front']['initial'] if case == 'contested-pickup' and loser else actor['front']['total']
-        expected_tail = actor['tail']['initial'] if lost or loser and not enabled else actor['tail']['total']
+        tail_runs = not (lost or loser and not enabled)
+        expected_tail = actor['tail']['initial'] if grab or not tail_runs else actor['tail']['total']
+        tail_endpoint = 'source2' if grab and not tail_runs else role + '-root'
         if (row.get('frontPages') != expected_front or row.get('tailPages') != expected_tail
                 or row.get('tailInitial') != actor['tail']['initial'] or row.get('tailTotal') != actor['tail']['total']
-                or tail_item.get('pages') != expected_tail or tail_item.get('endpoint') != role + '-root'):
+                or tail_item.get('pages') != expected_tail or tail_item.get('endpoint') != tail_endpoint):
             errors.append(role + ': exact reader/tail progress or physical tail differs')
         if not loser or case != 'contested-pickup':
             if not _transfer_done(pickup) or not _succeeded(front) or not front.get('progress'):
@@ -639,7 +668,25 @@ def check_case(seed, result, clients, selection, case, index, release, capacity=
         elif (front.get('started') or _succeeded(pickup) or _succeeded(returning)
               or any(s.get('observation') is not False for r in (pickup, returning) for s in r['samples'])):
             errors.append(role + ': rejected pickup earned foreign cleanup/return authority')
-        if expected_tail == actor['tail']['total'] and not _succeeded(tail):
+        if grab:
+            origin = row.get('independentGrab')
+            if (not _matches(origin, dict(supported=True, reason='', leaf='cleanui-reviewed'))
+                    or not isinstance(origin.get('chain'), str) or not origin['chain']):
+                errors.append(role + ': reviewed CleanUI Grab chain missing')
+            if tail_runs:
+                if (not _transfer_done(tail) or enabled and tail['token'] == pickup['token']
+                        or tail['transaction'] in (pickup['transaction'], returning['transaction'])):
+                    errors.append(role + ': independent Grab lacks a distinct native request and exact completion')
+                if loser:
+                    stopped = pickup.get('nativeStopReturned') or {}
+                    started = next((sample['at'] for sample in tail['samples'] if sample['point'] != 'pending'), None)
+                    if not _number(stopped.get('at')) or not _number(started) or started < stopped['at']:
+                        errors.append(role + ': independent Grab started before the first native stop returned')
+            elif tail['started'] or type(tail.get('transaction')) is not int or tail['transaction'] != 0:
+                errors.append(role + ': queue-disabled reset admitted the independent Grab')
+        elif row.get('independentGrab') is not None:
+            errors.append(role + ': unexpected independent Grab profile evidence')
+        elif tail_runs and not _succeeded(tail):
             errors.append(role + ': independent tail completion callback missing')
         if lost:
             errors.extend(_unknown_errors(row.get('unknown'), row, actor, enabled, applied))
@@ -697,6 +744,8 @@ def check_case(seed, result, clients, selection, case, index, release, capacity=
 
 def verify(root, selection, catalog):
     root = Path(root); issues = []; case_errors = {case: [] for case in selection['cases']}
+    measure = selection.get('options', {}).get('peer_contention_cost') is True
+    costs = {}
     try:
         validate(selection)
         texts = {role: (root / (role + '-launch.log')).read_text(errors='replace') for role in ('server', *ROLES)}
@@ -708,8 +757,11 @@ def verify(root, selection, catalog):
             if '[QUEUE_TEST] FAIL ' in text:
                 issues.append(role + ': native fixture failed')
         queue_peers_placement.validate(selection, texts)
-        events = {role: {event: raw(text, event) for event in ('SEED', 'RELEASE', 'CAPACITY', 'APPLIED', 'PARTIAL', 'RESULT', 'CASE')}
+        events = {role: {event: raw(text, event) for event in ('SEED', 'RELEASE', 'CAPACITY', 'APPLIED', 'PARTIAL', 'RESULT', 'CASE', 'CONTENTION_COST')}
                   for role, text in texts.items()}
+        for role, records in events.items():
+            if [record.get('case') for record in records['CONTENTION_COST']] != (selection['cases'] if measure else []):
+                issues.append(role + ': native cost receipts missing, duplicated, reordered or unsolicited')
         server = events['server']
         if server['CASE'] or any(events[role][event] for role in ROLES
                                  for event in ('SEED', 'RELEASE', 'CAPACITY', 'APPLIED', 'PARTIAL', 'RESULT')):
@@ -727,17 +779,26 @@ def verify(root, selection, catalog):
             issues.append('Server case tokens reused')
         lifecycle = []
         for line in texts['server'].splitlines():
-            for event in ('SEED', 'RELEASE', 'CAPACITY', 'APPLIED', 'PARTIAL', 'RESULT'):
+            for event in ('SEED', 'RELEASE', 'CAPACITY', 'APPLIED', 'PARTIAL', 'CONTENTION_COST', 'RESULT'):
                 marker = PREFIX + event + ' '
                 if marker in line:
                     lifecycle.append((event, receipts.decode_object(line.split(marker, 1)[1]).get('case')))
         expected_lifecycle = [(event, case) for case in selection['cases']
             for event in (['SEED', 'RELEASE'] + (['CAPACITY'] if case == 'shared-capacity' else [])
                           + (['APPLIED'] if case == 'lost-done' else [])
-                          + (['PARTIAL'] if case == 'partial-accepted' else []) + ['RESULT'])]
+                          + (['PARTIAL'] if case == 'partial-accepted' else [])
+                          + (['CONTENTION_COST'] if measure else []) + ['RESULT'])]
         if lifecycle != expected_lifecycle:
             issues.append('Authority cases overlapped or lifecycle boundaries were reordered')
         for role in ROLES:
+            if measure:
+                sequence = [(event, row.get('case')) for line in texts[role].splitlines()
+                            for event in ('ADMITTED', 'CONTENTION_COST', 'CASE')
+                            if (marker := PREFIX + event + ' ') in line
+                            for row in (receipts.decode_object(line.split(marker, 1)[1]),)]
+                if sequence != [(event, case) for case in selection['cases']
+                                for event in ('ADMITTED', 'CONTENTION_COST', 'CASE')]:
+                    issues.append(role + ': native costs must be published once after release and before the case outcome')
             if [v.get('case') for v in events[role]['CASE']] != selection['cases']:
                 issues.append(role + ': case DTOs missing, duplicated or reordered')
             for marker in ('[QUEUE_TEST] PREFLIGHT_COMPLETE mods=' + str(len(selection['mods'])) + ' mode=' + selection['mode'],
@@ -751,6 +812,12 @@ def verify(root, selection, catalog):
             clients = {role: one(role, 'CASE') for role in ROLES}
             case_errors[case] = check_case(one('server', 'SEED'), one('server', 'RESULT'), clients, selection,
                 case, index, one('server', 'RELEASE'), one('server', 'CAPACITY'), one('server', 'APPLIED'), one('server', 'PARTIAL'))
+            if measure and not case_errors[case]:
+                observed = {role: one(role, 'CONTENTION_COST') for role in ('server', *ROLES)}
+                errors, evidence = queue_peers_costs.qualify(one('server', 'SEED'), clients, observed)
+                case_errors[case].extend(errors)
+                if evidence is not None:
+                    costs[case] = evidence
         for role, text in texts.items():
             complete_at = text.find(PREFIX + 'COMPLETE ')
             if any(text.rfind(PREFIX + event + ' ') > complete_at for event in events[role]):
@@ -764,4 +831,7 @@ def verify(root, selection, catalog):
                      outcome=dict(effectsVerified=not (global_errors or case_errors[case]),
                                   serverAuthorityVerified=not (global_errors or case_errors[case])))
                 for role in ROLES for case in selection['cases']]
-    return dict(issues=issues, outcomes=outcomes, evidence={'limits': LIMITS})
+    evidence = {'limits': LIMITS + (queue_peers_costs.LIMITS if measure else [])}
+    if measure:
+        evidence['peerContentionCost'] = dict(mode=selection['mode'], cases=costs, qualified=not issues)
+    return dict(issues=issues, outcomes=outcomes, evidence=evidence)

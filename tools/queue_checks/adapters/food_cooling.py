@@ -3,12 +3,14 @@ import math
 from pathlib import Path
 import shutil
 
-from .. import receipts
+from .. import placement, receipts
+from .tv_controls import MODS
 
 SUITE = 'food-cooling'
 MARKER = '[FOOD_COOLING_TEST] '
 PHASES = ('powered-cooling', 'cold-to-ambient', 'ambient-to-cold', 'power-off-thaw')
 FOODS = ('chilled', 'frozen', 'control')
+REPLACEMENT = 'world-food-replacement'
 ENHANCED_SOURCE_SHA256 = 'ff5bde8a4adc4e76d70e13ac4d541e0e023e9e3f1170054aeb7e10910e81f1aa'
 REVIEWED_ENHANCED_SOURCES = (
     ENHANCED_SOURCE_SHA256,
@@ -21,26 +23,37 @@ STACK_COUNTS = {'chilled': 199, 'frozen': 200, 'control': 1}
 def definitions():
     return {SUITE: {'status': 'ready', 'clients': 1,
                    'default_mods': ['ZombieBuddy', 'PZToolkitJavaPatches', 'CleanUI', 'PZSurvivorToolkit'],
+                   'scenario_actions': {'world-food-replacement': dict(
+                       mods=list(MODS),
+                       scope='Adjacent crate with native melting, separate control food pickup and return, '
+                             'independent reading and a pending-only same-item denial. No transfer of the melted ID.',
+                       checks={'replaced-target': {REPLACEMENT: dict(effectsVerified=True, tailCompleted=True)},
+                               'return-items': {REPLACEMENT: dict(effectsVerified=True, tailCompleted=True)},
+                               'move-dependent': {REPLACEMENT: dict(pendingEditsVerified=True)},
+                               'server-authority': {REPLACEMENT: dict(serverAuthorityVerified=True)}})},
                    'cases': [{'id': case, 'producer': 'fixture', 'capability': 'effect',
                               'kinds': ['sp', 'mp'], 'languages': ['EN'], 'modes': ['native', 'toolkit']}
-                             for case in ('appliances', 'collapsed-stacks')],
+                             for case in ('appliances', 'collapsed-stacks', REPLACEMENT)],
                    'limits': ['One owned appliance lifecycle with accelerated world time and ordinary native action durations.',
-                              'Generator power transitions; no manual unplug, physical-input, hidden-row or WAN claim.']}}
+                              'Generator power transitions; no manual unplug, physical-input, hidden-row or WAN claim.',
+                              'World food replacement uses a separate fresh selected-pack SP/menu Host fixture with native ageing, exact transfer effects and independent reading.']}}
 
 
 def validate(selection):
     options = selection.get('options', {})
-    if (selection.get('cases') not in (['appliances'], ['collapsed-stacks']) or selection.get('kind') not in ('sp', 'mp')
+    if (selection.get('cases') not in (['appliances'], ['collapsed-stacks'], [REPLACEMENT]) or selection.get('kind') not in ('sp', 'mp')
             or selection.get('mode') not in ('native', 'toolkit') or selection.get('clients', 1) != 1
             or selection.get('languages') != ['EN'] or options.get('world_template') or options.get('seed_run')
             or (selection['kind'] == 'mp' and options.get('mp_host') is not True)):
-        raise ValueError('Food cooling requires one appliances/collapsed-stacks case with one EN client in fresh SP/menu Host')
+        raise ValueError('Food cooling requires one known case with one EN client in fresh SP/menu Host')
+    if selection['cases'] == [REPLACEMENT] and selection.get('mods') != MODS:
+        raise ValueError('World food replacement requires the ordered selected pack')
 
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
     return [*sorted((root / SUITE).rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
-            root / 'health/shared/QueueHealthEvents.lua']
+            root / 'health/shared/QueueHealthEvents.lua', root / 'support/QueueEnergyPlacement.lua', Path(placement.__file__)]
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
@@ -50,7 +63,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'
         for source, side in [(root / 'startup/client/ZZStartup.lua', 'client'),
                              (root / 'startup/server/ZZStartupServer.lua', 'server'),
-                             (root / 'health/shared/QueueHealthEvents.lua', 'shared')]:
+                             (root / 'health/shared/QueueHealthEvents.lua', 'shared'),
+                             (root / 'support/QueueEnergyPlacement.lua', 'shared')]:
             (lua / side).mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, lua / side / source.name)
     runtime['fixture'] = {'server_ready': '[STARTUP_TEST] SERVER_READY',
@@ -64,7 +78,8 @@ def _role(selection, role):
 def complete(selection, role, text):
     return receipts.records(text, MARKER, 'COMPLETE') == [
         {'suite': SUITE, 'case': selection['cases'][0], 'kind': selection['kind'], 'mode': selection['mode'],
-         'role': _role(selection, role), 'phases': len(PHASES), 'restored': True}]
+         'role': _role(selection, role), 'phases': 1 if selection['cases'] == [REPLACEMENT] else len(PHASES),
+         'restored': True}]
 
 
 def _require(value, reason):
@@ -190,7 +205,105 @@ def _phase(row, ids, transition):
             'transitionHeatBefore': start_chilled['heat'], 'transitionFreezingBefore': start_frozen['freezingTime']}
 
 
+def _replacement_rows(text, names, selection, role):
+    ordered = []
+    observed = {}
+    for name in names:
+        rows = receipts.records(text, MARKER, name)
+        _require(len(rows) == 1, 'Missing or duplicate food replacement receipt: ' + role + '/' + name)
+        row = rows[0]
+        _envelope(row, selection, role)
+        observed[name] = row
+        ordered.append(text.index(MARKER + name + ' '))
+    _require(ordered == sorted(ordered), 'Food replacement receipt order differs: ' + role)
+    return observed
+
+
+def _replacement_snapshot(snapshot, ids, endpoint, melted=None):
+    _require(snapshot['control'] == ids['control'] and snapshot['controlLocation'] == endpoint
+             and _number(snapshot['controlHunger']) and snapshot['controlHunger'] == ids['remaining']
+             and snapshot['temperature'] == 1 and snapshot['customTemperature'] == 0,
+             'Ordinary native transfer identity, amount or crate temperature differs')
+    root = [*ids['originalRoot'], ids['anchor']['id'], ids['tail']['id']]
+    crate = []
+    (root if endpoint == 'root' else crate).append(ids['control'])
+    if snapshot['melted'] is not False:
+        new_id = snapshot['melted']
+        _require(type(new_id) is int and new_id not in (*root, ids['control'], ids['ice'])
+                 and snapshot['ice'] is False, 'Replacement is not one fresh crate identity')
+        crate.append(new_id)
+    else:
+        _require(snapshot['ice'] == 'crate', 'Original food left its owned crate without an observed replacement')
+        crate.append(ids['ice'])
+    if melted is not None:
+        _require((snapshot['melted'] is not False) is melted, 'Wrong replacement phase')
+    _require(snapshot['rootIds'] == sorted(root) and snapshot['crateIds'] == sorted(crate),
+             'Native root/crate item conservation differs')
+
+
+def verify_replacement(root, selection):
+    issues, evidence = [], {}
+    case = REPLACEMENT
+    enabled = selection['mode'] == 'toolkit'
+    client_role = 'sp' if selection['kind'] == 'sp' else 'client'
+    steps = ('PREPARE', 'ARM', 'PICKUP', 'VERIFY', 'CLEANUP')
+    try:
+        local = (Path(root) / 'client1-launch.log').read_text(errors='replace')
+        authority = (Path(root) / 'server-launch.log').read_text(errors='replace') if client_role == 'client' else local
+        _require(MARKER + 'FAIL ' not in local and MARKER + 'FAIL ' not in authority, 'Food replacement fixture reported failure')
+        observed = _replacement_rows(local, ('PREPARE','PENDING',*steps[1:]), selection, client_role)
+        names = steps if client_role == 'client' else tuple('AUTH_' + step for step in steps)
+        raw_authority = _replacement_rows(authority, names, selection, 'server' if client_role == 'client' else 'sp')
+        evidence.update(client=observed, authority=raw_authority)
+        authoritative = {step: raw_authority[name]['value'] for step, name in zip(steps,names)}
+        ids = observed['PREPARE']['value']
+        _require(ids == authoritative['PREPARE'], 'Fixture identity differs from authority preparation')
+        placement.validate(observed['PREPARE']['placement'], ids['origin'], 'local')
+        placement.validate(ids['proof'], ids['origin'], 'replica' if client_role == 'client' else 'local')
+        _require((ids['crate']['x'],ids['crate']['y'],ids['crate']['z']) ==
+                 (ids['origin']['x']+1,ids['origin']['y'],ids['origin']['z']), 'Fixture crate is not adjacent')
+        original = ids['originalRoot']
+        seeded = [ids['ice'],ids['control'],ids['anchor']['id'],ids['tail']['id']]
+        _require(all(type(identifier) is int for identifier in (*original,*seeded))
+                 and original == sorted(original) and len(set((*original,*seeded))) == len(original)+len(seeded)
+                 and _number(ids['remaining']) and ids['remaining']<0, 'Invalid original/seeded identities')
+        probed = observed['PENDING']
+        _require(probed['queueEnabled'] is enabled and probed['waiting'] is True and probed['moveChecked'] is enabled
+                 and probed['ordinaryBound'] is enabled and probed['sharedAllowed'] is False
+                 and probed['icePickupBound'] is False and probed['iceReturnBound'] is False
+                 and probed['ice']==ids['ice'] and probed['control']==ids['control']
+                 and _number(probed['activeProgress']) and .05<probed['activeProgress']<1,
+                 'Ordinary and shared pending native edit evidence differs')
+        initial = observed['PREPARE']['initial']
+        _replacement_snapshot(initial, ids, 'crate', False)
+        _require(initial['pages']==initial['characterPages']==ids['tail']['pages']
+                 and ids['tail']['pages']==ids['tail']['total']-1, 'Tail book was unprepared or already complete')
+        arm = observed['ARM']['value']
+        _require(observed['ARM']['drained'] is True and arm==authoritative['ARM'] and arm['id']==ids['ice']
+                 and all(_number(arm[key]) for key in ('age','cutoff','world'))
+                 and 0<arm['cutoff']-arm['age']<.02, 'Missing near-expiry authority seed or native drain')
+        for pickup in (observed['PICKUP']['value'],authoritative['PICKUP']):
+            _replacement_snapshot(pickup, ids, 'root')
+        final = observed['VERIFY']['value']
+        _replacement_snapshot(final, ids, 'crate', True)
+        _require(final==authoritative['VERIFY'] and final['pages']==final['characterPages']==ids['tail']['total']
+                 and observed['VERIFY']['tailProgress'] is True and observed['VERIFY']['queueIdle'] is True,
+                 'Exact melting, authoritative return or independent native read did not settle')
+        cleanup = observed['CLEANUP']
+        _require(cleanup['value']==authoritative['CLEANUP']==dict(rootIds=original,crateAbsent=True)
+                 and cleanup['optionRestored'] is True, 'Fixture items, crate or queue setting were not restored')
+        _require(complete(selection,'client1',local) and (client_role=='sp' or complete(selection,'server',authority)),
+                 'Incomplete world food replacement lifecycle')
+    except (OSError,ValueError,TypeError,KeyError,AttributeError) as error:
+        issues.append(str(error))
+    return {'issues':issues,'outcomes':[dict(actor='client1',case=case,status='failed' if issues else 'passed',
+        reason='; '.join(issues),outcome=dict(effectsVerified=not issues,serverAuthorityVerified=not issues,
+        tailCompleted=not issues,pendingEditsVerified=not issues and enabled))],'evidence':evidence}
+
+
 def verify(root, selection, catalog):
+    if selection['cases'] == [REPLACEMENT]:
+        return verify_replacement(root, selection)
     issues, evidence = [], {}
     try:
         roles = ['sp'] if selection['kind'] == 'sp' else ['client', 'server']

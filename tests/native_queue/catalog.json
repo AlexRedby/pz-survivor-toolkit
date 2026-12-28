@@ -2216,6 +2216,169 @@
         "VehicleSalvageOverhaulB42"
       ],
       "scenario_actions": {
+        "untouched-consumption": {
+          "scope": "Clear during an active meal. Only untouched carried cereal, water and an independent reader may resume once. Native control stops without Restore.",
+          "mods": [
+            "ZombieBuddy",
+            "PZToolkitJavaPatches",
+            "AnimalTrailerSyncMPFix",
+            "NeatUI_Framework",
+            "MoodleFramework",
+            "damnlib",
+            "MVXIVY_UTILS",
+            "CleanUI",
+            "PZSurvivorToolkit",
+            "VHSSkillNameInTooltip",
+            "MPFastForward",
+            "EURY_CONTAINERS",
+            "CleanHotBar",
+            "Neat_Crafting",
+            "Project_Cook",
+            "B42MoodleDescriptionsExpanded",
+            "DetailedDescriptionsForOccupationsAndTraits",
+            "PeekAView",
+            "PZShareMapNotes",
+            "BetterGeneratorInfo",
+            "MapSymbolsPlusDeonHand",
+            "NeatUI_Equipment",
+            "EURY_CLOTHINGINFO",
+            "SpnOpenClothBase",
+            "SpnOpenCloth",
+            "RainCleansBlood",
+            "ImmersiveSnow",
+            "Neat_Building_UIOnly",
+            "EatSmartInt",
+            "Drink_Smart",
+            "WashFix",
+            "Neat_Crafting_AddonXP",
+            "Neat_Building_AddonXP",
+            "SmartRadialMenu",
+            "WashOrRot_MP",
+            "GasPumpIndicator",
+            "MiniHealthPlus",
+            "TheShortcut",
+            "TVRadio_ReInvented",
+            "RealisticDash",
+            "Navigator",
+            "SaucedCarts",
+            "saucedwheelbarrow",
+            "saucedwheelbarrow_Craft",
+            "ZombieVisibilityFix",
+            "PlumbedSinkMainsFix",
+            "FurniturePushPull",
+            "VanillaVehiclesAnimated",
+            "AnimatedVehiclePartsFix",
+            "CarRoofFix",
+            "NepHighBeams",
+            "ReverseDriveLights",
+            "92jeepYJ",
+            "ArcheryNexus",
+            "WildernessProgressionArcheryNexusCompanion",
+            "EURY_DST",
+            "STEXPERIENCE_B42",
+            "Ivmakk_ForagingTooltipExtended",
+            "JB_BugsInLights",
+            "VehicleRepairOverhaul",
+            "VehicleSalvageOverhaulB42"
+          ],
+          "checks": {
+            "cancel-active": {
+              "untouched-consumption": {
+                "effectsVerified": true,
+                "tailCompleted": true
+              }
+            },
+            "server-authority": {
+              "untouched-consumption": {
+                "effectsVerified": true,
+                "serverAuthorityVerified": true
+              }
+            }
+          }
+        },
+        "untouched-handcraft": {
+          "scope": "Clear during an active meal. Only the untouched root Sheet, SheetRope recipe and an independent reader may resume once. Native control stops without Restore.",
+          "mods": [
+            "ZombieBuddy",
+            "PZToolkitJavaPatches",
+            "AnimalTrailerSyncMPFix",
+            "NeatUI_Framework",
+            "MoodleFramework",
+            "damnlib",
+            "MVXIVY_UTILS",
+            "CleanUI",
+            "PZSurvivorToolkit",
+            "VHSSkillNameInTooltip",
+            "MPFastForward",
+            "EURY_CONTAINERS",
+            "CleanHotBar",
+            "Neat_Crafting",
+            "Project_Cook",
+            "B42MoodleDescriptionsExpanded",
+            "DetailedDescriptionsForOccupationsAndTraits",
+            "PeekAView",
+            "PZShareMapNotes",
+            "BetterGeneratorInfo",
+            "MapSymbolsPlusDeonHand",
+            "NeatUI_Equipment",
+            "EURY_CLOTHINGINFO",
+            "SpnOpenClothBase",
+            "SpnOpenCloth",
+            "RainCleansBlood",
+            "ImmersiveSnow",
+            "Neat_Building_UIOnly",
+            "EatSmartInt",
+            "Drink_Smart",
+            "WashFix",
+            "Neat_Crafting_AddonXP",
+            "Neat_Building_AddonXP",
+            "SmartRadialMenu",
+            "WashOrRot_MP",
+            "GasPumpIndicator",
+            "MiniHealthPlus",
+            "TheShortcut",
+            "TVRadio_ReInvented",
+            "RealisticDash",
+            "Navigator",
+            "SaucedCarts",
+            "saucedwheelbarrow",
+            "saucedwheelbarrow_Craft",
+            "ZombieVisibilityFix",
+            "PlumbedSinkMainsFix",
+            "FurniturePushPull",
+            "VanillaVehiclesAnimated",
+            "AnimatedVehiclePartsFix",
+            "CarRoofFix",
+            "NepHighBeams",
+            "ReverseDriveLights",
+            "92jeepYJ",
+            "ArcheryNexus",
+            "WildernessProgressionArcheryNexusCompanion",
+            "EURY_DST",
+            "STEXPERIENCE_B42",
+            "Ivmakk_ForagingTooltipExtended",
+            "JB_BugsInLights",
+            "VehicleRepairOverhaul",
+            "VehicleSalvageOverhaulB42"
+          ],
+          "checks": {
+            "cancel-active": {
+              "untouched-handcraft": {
+                "effectsVerified": true,
+                "tailCompleted": true
+              }
+            },
+            "server-authority": {
+              "untouched-handcraft": {
+                "effectsVerified": true,
+                "serverAuthorityVerified": true
+              }
+            }
+          },
+          "option_flags": {
+            "handcraft_inventory_menu": false
+          }
+        },
         "cancelled-remainder": {
           "mods": [
             "ZombieBuddy",
@@ -2324,6 +2487,38 @@
         },
         {
           "id": "clear-queue",
+          "producer": "fixture",
+          "capability": "effect",
+          "kinds": [
+            "sp",
+            "mp"
+          ],
+          "modes": [
+            "native",
+            "toolkit"
+          ],
+          "languages": [
+            "EN"
+          ]
+        },
+        {
+          "id": "untouched-consumption",
+          "producer": "fixture",
+          "capability": "effect",
+          "kinds": [
+            "sp",
+            "mp"
+          ],
+          "modes": [
+            "native",
+            "toolkit"
+          ],
+          "languages": [
+            "EN"
+          ]
+        },
+        {
+          "id": "untouched-handcraft",
           "producer": "fixture",
           "capability": "effect",
           "kinds": [

@@ -28,6 +28,7 @@ import zombie.characters.IsoPlayer;
 import zombie.core.Transaction;
 import zombie.core.Transaction.TransactionState;
 import zombie.core.TransactionManager;
+import zombie.core.network.ByteBufferWriter;
 import zombie.core.raknet.UdpConnection;
 import zombie.inventory.InventoryItem;
 import zombie.inventory.ItemContainer;
@@ -79,6 +80,7 @@ public final class Main {
         int allocations, additions;
         Transaction allocated, added;
         boolean nested;
+        ContentionCosts.Attempt cost;
         Scope(Scope previous, IsoPlayer actor, List<InventoryItem> items,
               ItemContainer source, ItemContainer destination) {
             this.previous=previous; this.actor=actor; this.items=items;
@@ -213,6 +215,8 @@ public final class Main {
         if (parent!=null) parent.nested=true;
         Scope scope=new Scope(parent,requestActor,items,requestSource,requestDestination);
         CURRENT.set(scope);
+        scope.cost=ContentionCosts.beginClient(requestActor,items,requestSource,requestDestination);
+        ContentionCosts.start(scope.cost);
         return scope;
     }
     private static void recordAllocation(Transaction tx) {
@@ -230,7 +234,7 @@ public final class Main {
     }
     public static synchronized void allocated(Transaction tx) {
         recordAllocation(tx);
-        if (GameClient.client && !GameServer.server && tx!=null && tx.getClass()==ItemTransactionPacket.class) {
+        if (!ContentionCosts.active() && GameClient.client && !GameServer.server && tx!=null && tx.getClass()==ItemTransactionPacket.class) {
             CLOCK_BIRTHS.put(tx,System.nanoTime());
             clockEvent("allocated",tx,null);
         }
@@ -286,6 +290,7 @@ public final class Main {
     }
     public static synchronized void end(Scope scope,byte result,Throwable error) {
         if (scope==null) return;
+        ContentionCosts.finishClient(scope.cost,result,error);
         try {
             partialRequestEnd(scope,result,error);
             if (!armed || bound || scope.actor!=actor) return;
@@ -395,6 +400,7 @@ public final class Main {
         main(new String[0]);
         if (LuaManager.env==null) return;
         partialBindings();
+        ContentionCosts.bindings(sourceExact);
         LuaManager.env.rawset("queuePeersArmReplyLoss",(JavaFunction)(frame,count)->frame.push(count==2
             && frame.get(0) instanceof IsoPlayer player && frame.get(1) instanceof Double number
             && number==Math.rint(number) && number<=Integer.MAX_VALUE && arm(player,number.intValue())));
@@ -649,7 +655,11 @@ public final class Main {
         // Pure observation: every native reply always executes unchanged.
     }
     public static synchronized void managerUpdated() {
-        if (GameServer.server) partialBindings();
+        if (GameServer.server) {
+            partialBindings();
+            // The menu Host authority never exits the client loading screen.
+            ContentionCosts.bindings(sourceExact);
+        }
         Partial p=partial;
         if (!p.used || !p.bound) return;
         if (!partialEpoch()) { partialClose("connection-epoch-changed"); return; }
@@ -866,16 +876,42 @@ public final class Main {
     public static class ManagerUpdated {
         @Advice.OnMethodExit(suppress=Throwable.class) public static void exit() { Main.managerUpdated(); }
     }
-    public static class ServerReceived {
-        @Advice.OnMethodEnter(suppress=Throwable.class) public static boolean enter(@Advice.This ItemTransactionPacket packet,
-            @Advice.Argument(1) UdpConnection connection) { return Main.partialServerEnter(packet,connection); }
-        @Advice.OnMethodExit(onThrowable=Throwable.class,suppress=Throwable.class) public static void exit(@Advice.This ItemTransactionPacket packet,
-            @Advice.Argument(1) UdpConnection connection,@Advice.Enter boolean observed,@Advice.Thrown Throwable error) {
-            Main.partialServerExit(packet,connection,observed,error);
+    public record ServerObservation(boolean partial, ContentionCosts.Attempt cost) {}
+    public static ServerObservation beginServerObservation(ItemTransactionPacket packet,UdpConnection connection) {
+        boolean partial=partialServerEnter(packet,connection);
+        var cost=ContentionCosts.beginServer(packet,connection);
+        return partial || cost!=null ? new ServerObservation(partial,cost) : null;
+    }
+    public static void finishServerObservation(ItemTransactionPacket packet,UdpConnection connection,
+            ServerObservation observed,Throwable error) {
+        if (observed!=null) {
+            ContentionCosts.finishServer(observed.cost(),error);
+            partialServerExit(packet,connection,observed.partial(),error);
         }
     }
+    public static class ServerReceived {
+        @Advice.OnMethodEnter(suppress=Throwable.class) public static ServerObservation enter(@Advice.This ItemTransactionPacket packet,
+            @Advice.Argument(1) UdpConnection connection) { return Main.beginServerObservation(packet,connection); }
+        @Advice.OnMethodExit(onThrowable=Throwable.class,suppress=Throwable.class) public static void exit(@Advice.This ItemTransactionPacket packet,
+            @Advice.Argument(1) UdpConnection connection,@Advice.Enter ServerObservation observed,@Advice.Thrown Throwable error) {
+            Main.finishServerObservation(packet,connection,observed,error);
+        }
+    }
+    public static ContentionCosts.Write beginWriteObservation(ItemTransactionPacket packet,ByteBufferWriter writer) {
+        partialWrite(packet);
+        Scope scope=CURRENT.get();
+        return ContentionCosts.beginWrite(packet,writer,scope==null ? null : scope.cost);
+    }
+    public static void finishWriteObservation(ContentionCosts.Write write,ByteBufferWriter writer,Throwable error) {
+        ContentionCosts.finishWrite(write,writer,error);
+    }
     public static class PacketWritten {
-        @Advice.OnMethodEnter(suppress=Throwable.class) public static void enter(@Advice.This ItemTransactionPacket packet) { Main.partialWrite(packet); }
+        @Advice.OnMethodEnter(suppress=Throwable.class) public static ContentionCosts.Write enter(@Advice.This ItemTransactionPacket packet,
+            @Advice.Argument(0) ByteBufferWriter writer) { return Main.beginWriteObservation(packet,writer); }
+        @Advice.OnMethodExit(onThrowable=Throwable.class,suppress=Throwable.class) public static void exit(
+            @Advice.Enter ContentionCosts.Write write,@Advice.Argument(0) ByteBufferWriter writer,@Advice.Thrown Throwable error) {
+            Main.finishWriteObservation(write,writer,error);
+        }
     }
     public static class PartialUpdate {
         @Advice.OnMethodEnter(suppress=Throwable.class) public static boolean enter(@Advice.This Transaction tx) { return Main.partialUpdateEnter(tx); }

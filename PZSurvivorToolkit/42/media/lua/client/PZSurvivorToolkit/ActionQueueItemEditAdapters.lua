@@ -453,7 +453,7 @@ local function coldCookableState(item,player)
     if not instanceof(player,"IsoPlayer") then return false end
     local heat,ambient=item:getHeat(),player:getInventory():getTemperature()
     return finite(heat) and heat>=0 and heat<=1.6 and finite(ambient) and ambient>=0 and ambient<=1.6
-        and not item:isFertilized() and not item:getReplaceOnRotten()
+        and not item:isFertilized()
         and ItemTag and ItemTag.ALREADY_COOKED~=nil
         and (item:isCooked() or not item:hasTag(ItemTag.ALREADY_COOKED))
 end
@@ -475,7 +475,11 @@ local function coldEndpoint(container,player)
 end
 function Adapters.worldTransferItem(item,returning,player,source,destination)
     if not instanceof(item,"InventoryItem") or returning and item:isFavorite() then return false end
-    if not instanceof(item,"Food") or not item:isCookable() then return true end
+    if not instanceof(item,"Food") then return true end
+    -- Native updateRotting can destroy and replace a non-cookable item, such
+    -- as Icecream, even when both endpoint temperatures are ordinary.
+    if not method(item,"getReplaceOnRotten") or item:getReplaceOnRotten() then return false end
+    if not item:isCookable() then return true end
     -- The global capacity prefix uses this same proof even when no food edit
     -- belongs to its selected dependency component. Do not admit a hot return
     -- simply because the food happens to be carried at inspection time.

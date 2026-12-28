@@ -1,3 +1,4 @@
+if require('QueueTestSelection').cases[1]=='animal-milk-peers' then require 'QueueAnimalMilkPeerServer';return end
 if not isServer()then return end
 local F=require 'QueueModToolRestoration'
 local P=require 'QueueEnergyPlacement'

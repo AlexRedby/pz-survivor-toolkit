@@ -297,7 +297,7 @@ class VehiclePartEvidence(unittest.TestCase):
         self.assertTrue(check_case(*rows, 'mp'))
 
     def test_selection_rejects_non_menu_host_and_foreign_pack(self):
-        selection = dict(suite=adapter.SUITE, cases=adapter.CASES, kind='mp', mode='toolkit',
+        selection = dict(suite=adapter.SUITE, cases=adapter.RESTORATION_CASES, kind='mp', mode='toolkit',
                          clients=1, languages=['EN'], mods=adapter.MODS, options=dict(mp_host=True))
         adapter.validate(selection)
         selection['options'] = {}

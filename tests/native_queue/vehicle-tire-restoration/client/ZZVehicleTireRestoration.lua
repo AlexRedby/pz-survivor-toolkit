@@ -4,6 +4,7 @@ require 'Vehicles/TimedActions/ISInflateTire'
 require 'Vehicles/TimedActions/ISDeflateTire'
 require 'PZSurvivorToolkit/ActionQueuePanel'
 local F=require 'QueueVehicleTireRestoration';local P=require 'QueueEnergyPlacement';local J=require 'QueueHealthEvents';local config=require 'QueueTestSelection';local T=PZSurvivorToolkit
+local Checks=require 'QueueScenarioChecks'
 local phase,index,since,started,done='layout',1,getTimestampMs(),false,false
 local layout,ids,state,authority,previous,receipt,placing,proof,evidence,body,tail,quiet,lastDiagnostic
 local native,stopReceipt,stoppedQuiet,followupApproach
@@ -77,7 +78,7 @@ local function selectTireMenu(part)
 end
 local function produce()
  local p=getPlayer()
- local editorEnabled=not ids.adjacentPart or not config.options or config.options.queue_editor_enabled~=false
+ local editorEnabled=config.mode~='native'and(not ids.adjacentPart or not config.options or config.options.queue_editor_enabled~=false)
  PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue'):setValue(editorEnabled)
  assert(T.Settings.actionQueue()==editorEnabled,'tire queue editor setting differs from selection')
  local retired=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ForceReequip')
@@ -85,7 +86,7 @@ local function produce()
  assert(not T.Settings.forceReequip or not T.Settings.forceReequip(),'retired forced restoration is active')
  local book=assert(F.find(p,ids.bookId));book:setAlreadyReadPages(book:getNumberOfPages()-1);p:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  evidence={case=ids.case,clientPlacement=proof,editor=T.Settings.actionQueue()==true,noP4=true,producer=ids.inflate and'onInflateTire'or'onDeflateTire',forceReequip=ids.forceReequip,cancelReceipts={},bodyCommitted=false,actions={},boundaries={},bodyProgress=false,tailProgress=false,independentTail=false}
- if ids.adjacentPart then evidence.followup={approaches={},returnStarts={}} end
+ if ids.adjacentPart then evidence.followup={approaches={},returnStarts={},moveGuard=false} end
  phase='running';since=getTimestampMs()
  local vehicle=assert(F.vehicleFor(ids));evidence.menu=selectTireMenu(assert(vehicle:getPartById(ids.part)))
  raw('PRODUCER',{case=ids.case,producer=evidence.producer,actions=evidence.actions})
@@ -110,6 +111,34 @@ local function submitTail()
  assert(tail,'independent native reader absent');evidence.independentTail=true
  evidence.tailOwner=owner(tail);evidence.bodyOwner=owner(body)
  raw('TAIL_SUBMITTED',{case=ids.case,bodyOwner=evidence.bodyOwner,tailOwner=evidence.tailOwner})
+end
+local function checkFollowupMove(active)
+ local queue=q()
+ local pending=assert(bodies[2])
+ local approach=assert(followupApproach)
+ local currentIndex,approachIndex,pendingIndex,tailIndex=queue:indexOf(active),queue:indexOf(approach),queue:indexOf(pending),queue:indexOf(tail)
+ local firstNative=assert(active.action)
+ local delta=active:getJobDelta()
+ assert(queue.current==active and currentIndex==1 and active:isStarted()and delta>0 and delta<1,
+  'tire move guard missed the live first inflate')
+ assert(currentIndex<approachIndex and approachIndex<pendingIndex and pendingIndex<tailIndex and not approach.action and not pending.action and not tail.action,
+  'tire move guard lacks the pending second operation and independent reader')
+ assert(owner(active)~=owner(pending)and owner(pending)==owner(approach)and owner(pending)~=owner(tail),
+  'tire move guard did not select separate native operations')
+ local snapshot=assert(F.snapshot(state))
+ local reason='edit_unknown'
+ Checks.deniedMove(queue,T.ActionQueue,T.ActionQueuePolicy,pending,active,false,reason)
+ assert(queue.current==active and active.action==firstNative and active:isStarted()and not approach.action and not pending.action and not tail.action,
+  'denied tire move changed native execution state')
+ assert(F.same(snapshot,F.snapshot(state)),'denied tire move changed exact tire or inventory state')
+ local result={case=ids.case,reason=reason,vehicleId=active.vehicle:getId(),firstPart=active.part:getId(),
+  firstTireId=assert(active.part:getInventoryItem()):getID(),secondPart=pending.part:getId(),
+  secondTireId=assert(pending.part:getInventoryItem()):getID(),pumpId=pending.item:getID(),bookId=tail.item:getID(),
+  firstOwner=owner(active),secondOwner=owner(pending),tailOwner=owner(tail),firstDelta=delta,currentIndex=currentIndex,
+  approachIndex=approachIndex,pendingIndex=pendingIndex,tailIndex=tailIndex,queueSize=#queue.queue,
+  queueAndStateUnchanged=true,snapshot=snapshot}
+ evidence.followup.moveGuard=result
+ raw('FOLLOWUP_MOVE_GUARD',result)
 end
 assert(T.ActionQueueLifecycle.registerObserver('vehicle-tire-restoration-test',{
  started=function(action)
@@ -184,6 +213,7 @@ require('QueuePreflight').onTick(Events,function()
        raw('BODY',evidence.body)
        if followup then submitFollowup(active)end
        submitTail()
+       if followup and evidence.editor then checkFollowupMove(active)end
       end
      elseif not evidence.canceled and active:getJobDelta()>=.55 then
       assert(active:getJobDelta()<.85 and evidence.body.pressure>active.psiStart and evidence.body.pressure<active.psiTarget,'inflate stop missed actual partial pressure')

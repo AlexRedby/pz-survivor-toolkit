@@ -56,9 +56,17 @@ def definitions():
     edits = {case: dict(effectsVerified=True, pendingEditsVerified=True) for case in CASES}
     return {'magazine-unload': dict(status='ready', clients=1, default_mods=list(MODS),
         scenario_actions={'native-magazine-unload': dict(mods=list(MODS),
+            option_flags={'unload_missing_pending': False},
             checks={'success-queued': effects, 'server-authority': effects, 'cancel-waiting': edits, 'move-independent': edits},
             toolkit_only=['cancel-waiting', 'move-independent'],
             scope='Grouped fresh SP/menu Host without P4, with direct native inventory callbacks (character restoration opted out) and public BulkFirearms unloadEntries/queueUnload controls (character restoration enabled). Plain exact root magazines and alternating Base.Shotgun A,B,A,B unloads submitted loaded/unheld behind the real front, native own-equip hand protection and the last exact shotgun B retained in both hands through the independent tail, exact unchanged live chamber/spent/magazine fields, classified vanilla empty-start jobDelta NaN with final native finite0 reset. ShotgunShells and Bullets9mm each have exact currentUses output accounting. Pack-captured callbacks including pinned non-bow WPANC delegations are preserved. Natural -1-duration native animation/server loops, untouched native callbacks and only the exact owned bulk start guard. Queue-on cancels a waiting loaded magazine and moves independent tail before target while front is active. Separately requested same-front repeats constructed while loaded must enter native start at zero, finish native perform without extra debit/output, and preserve the independent tail; read-only Lifecycle receipts identify actual native episodes (SP complete, Host perform plus server authority). Native starts and partial loaded-count progress for nonempty commands, final canonical magazine identities, authoritative new ammo IDs and per-output uses1, exact loose-plus-loaded round conservation, unchanged baseline/unrelated inputs and independent tail. Loose round units use getCurrentUses; getCount is factory metadata and is never multiplied into output credit. No active edits, recovery, group fetch, future output capacity authority or physical-input coverage.'),
+            'lost-pending-magazine': dict(mods=list(MODS),
+                option_flags={'unload_missing_pending': True},
+                checks={'lost-before-start': {'bulk': dict(effectsVerified=True, tailCompleted=True)},
+                        'server-authority': {'bulk': dict(serverAuthorityVerified=True)}},
+                toolkit_only=['lost-before-start'],
+                scope='One paid unload, exact destruction of an untouched second magazine, then an independent '
+                      'unload only in Toolkit. Queue-off preserves the native reset and paid rounds.'),
             'native-equip-edit': dict(mods=list(MODS),
                 checks={'success-queued': {'equip-edit': dict(effectsVerified=True, tailCompleted=True)},
                         'server-authority': {'equip-edit': dict(serverAuthorityVerified=True)},
@@ -72,6 +80,9 @@ def definitions():
 
 def validate(selection):
     rebind = selection.get('options', {}).get('unload_rebind', False)
+    missing = selection.get('options', {}).get('unload_missing_pending', False)
+    if type(missing) is not bool or missing and (selection.get('cases') != ['bulk'] or rebind):
+        raise ValueError('unload_missing_pending requires bulk alone without unload_rebind')
     if type(rebind) is not bool or rebind and (selection.get('kind') != 'mp' or 'bulk' not in (selection.get('cases') or [])):
         raise ValueError('unload_rebind requires a menu Host bulk case')
     prepared = selection.get('options', {}).get('equip_prepared', False)
@@ -283,7 +294,8 @@ def complete(selection, role, text):
 
 
 def verifier_sources(project, selection):
-    return [Path(__file__).with_name('magazine_unload_verifier.py'), Path(__file__).with_name('magazine_unload_equip_verifier.py'), Path(__file__).parents[1] / 'placement.py',
+    return [Path(__file__).with_name('magazine_unload_missing_verifier.py'),
+            Path(__file__).with_name('magazine_unload_verifier.py'), Path(__file__).with_name('magazine_unload_equip_verifier.py'), Path(__file__).parents[1] / 'placement.py',
             Path(project) / 'tests/test_queue_magazine_unload.py', Path(project) / 'tests/test_queue_magazine_unload_equip.py', Path(project) / 'tests/test_queue_equip_work.py']
 
 
@@ -294,5 +306,8 @@ def check_case(row, selection, prepared, verified):
 
 def verify(root, selection, catalog):
     from ..provenance import run_verifier
-    module = 'magazine_unload_equip_verifier.py' if selection.get('cases') == list(EQUIP_CASES) else 'magazine_unload_verifier.py'
+    if selection.get('options', {}).get('unload_missing_pending'):
+        module = 'magazine_unload_missing_verifier.py'
+    else:
+        module = 'magazine_unload_equip_verifier.py' if selection.get('cases') == list(EQUIP_CASES) else 'magazine_unload_verifier.py'
     return run_verifier(Path(__file__).with_name(module), __package__, root, selection, catalog)

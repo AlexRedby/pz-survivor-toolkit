@@ -10,7 +10,7 @@ from tests.support.game_version import write_game_jar
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from queue_checks.adapters import book_controls, queue_transfer_peers as a
+from queue_checks.adapters import book_controls, queue_peers_costs, queue_transfer_peers as a
 
 
 class QueueTransferPeersTests(unittest.TestCase):
@@ -156,6 +156,28 @@ class QueueTransferPeersTests(unittest.TestCase):
         return dict(seed=seed, result=result, clients=clients, release=release, capacity=None, applied=None, partial=partial,
                     selection=self.selection(mode, [case]), case=case, index=index)
 
+    def independent_grab(self, mode):
+        sample = self.fixture('contested-pickup', mode)
+        sample['selection']['options']['peer_independent_grab'] = True
+        sample['seed']['independentGrab'] = True
+        for actor in sample['seed']['actors']:
+            role, tail = actor['role'], actor['tail']
+            item = next(item for item in sample['seed']['items'] if item['id'] == tail['id'])
+            item['initialEndpoint'] = 'source2'
+            row = sample['clients'][role]
+            row.update(tailPages=tail['initial'], independentGrab=dict(supported=True, reason='',
+                leaf='cleanui-reviewed', chain='Retention -> TidyIntent -> CleanUI native actions'))
+            action = row['records'][3]
+            action.update(duration=-1, grabEndpoints=dict(source='source2', destination=role + '-root', singleton=True),
+                          transaction=31 if action['started'] else 0)
+            for boundary in action['samples']:
+                boundary['transaction'] = action['transaction']
+                boundary['done'] = boundary['point'] == 'perform-begin'
+            endpoint = role + '-root' if action['started'] else 'source2'
+            item = next(item for item in sample['result']['items'] if item['id'] == tail['id'])
+            item.update(endpoint=endpoint, pages=tail['initial'])
+        return sample
+
     def check(self, evidence):
         return a.check_case(**evidence)
 
@@ -171,6 +193,29 @@ class QueueTransferPeersTests(unittest.TestCase):
                     centers=1 if mode == 'local' else 0, centered=True, stableMs=500,
                     quietMs=500 if mode == 'local' else 0, elapsedMs=1000)
 
+    def contention_rows(self, data):
+        identity = {key: data['seed'][key] for key in ('case', 'token', 'index')}
+        rows = {role: dict(identity, role=role, sourceExact=True, overloaded=False, attempts=[])
+                for role in ('server', *a.ROLES)}
+        for phase in ('pickup', 'return'):
+            offset = 1_000_000 if phase == 'pickup' else 55_000_000
+            for position, actor in enumerate(data['seed']['actors']):
+                role = actor['role']
+                record = next(record for record in data['clients'][role]['records'] if record['role'] == phase)
+                transaction = record['transaction']
+                if not transaction:
+                    continue
+                rejected = record.get('nativeStopEntry', {}).get('rejected') is True
+                begin = offset + position * 200_000
+                attempt = dict(actor=role, onlineId=actor['onlineId'], item=actor['front']['id'], direction=phase,
+                               transaction=transaction, beginOffsetNs=begin, durationNs=50_000, completed=True, failed=False)
+                rows[role]['attempts'].append(dict(attempt, encoded=[dict(state='Request', payloadBytes=41, atOffsetNs=begin + 10_000)]))
+                encoded = ([dict(state='Reject', payloadBytes=2, atOffsetNs=begin + 10_000)] if rejected else
+                           [dict(state='Accept', payloadBytes=41, atOffsetNs=begin + 10_000),
+                            dict(state='Done', payloadBytes=41, atOffsetNs=begin + 1_000_000)])
+                rows['server']['attempts'].append(dict(attempt, encoded=encoded))
+        return rows
+
     def logs(self, selection):
         result = {'server': ['[STARTUP_TEST] SERVER_READY']}
         for role in a.ROLES:
@@ -178,6 +223,7 @@ class QueueTransferPeersTests(unittest.TestCase):
         for index, case in enumerate(selection['cases'], 1):
             data = self.fixture(case, selection['mode'], index)
             identity = dict(case=case, index=index, token=data['seed']['token'])
+            cost = self.contention_rows(data) if selection['options'].get('peer_contention_cost') else None
             result['server'].append(a.PREFIX + 'LAYOUT ' + json.dumps(dict(identity,
                 origin=data['seed']['origin'], targets=data['seed']['placement'])))
             for role, target in data['seed']['placement'].items():
@@ -193,9 +239,13 @@ class QueueTransferPeersTests(unittest.TestCase):
                     result[role].append(a.PREFIX + 'NATIVE_WALK ' + json.dumps(dict(identity, role=role,
                         target=target, actual=self.placement_proof(target, 'replica')['actual'], sourceBound=True)))
             for event, key in [('SEED', 'seed'), ('RELEASE', 'release'), ('CAPACITY', 'capacity'), ('APPLIED', 'applied'), ('PARTIAL', 'partial'), ('RESULT', 'result')]:
+                if event == 'RESULT' and cost:
+                    result['server'].append(a.PREFIX + 'CONTENTION_COST ' + json.dumps(cost['server']))
                 if data[key] is not None:
                     result['server'].append(a.PREFIX + event + ' ' + json.dumps(data[key]))
             for role in a.ROLES:
+                if cost:
+                    result[role].append(a.PREFIX + 'CONTENTION_COST ' + json.dumps(cost[role]))
                 result[role].append(a.PREFIX + 'CASE ' + json.dumps(data['clients'][role]))
                 result[role].append(a.PREFIX + 'CLIENT_CLEARED ' + json.dumps(dict(identity, role=role)))
                 result['server'].append(a.PREFIX + 'AUTHORITY_CLEARED ' + json.dumps(dict(identity, role=role)))
@@ -239,6 +289,106 @@ class QueueTransferPeersTests(unittest.TestCase):
         row = json.loads(lines[at].split(a.PREFIX + event + ' ', 1)[1]); mutate(row)
         lines[at] = a.PREFIX + event + ' ' + json.dumps(row)
         logs[role] = '\n'.join(lines)
+
+    def test_independent_grab_proves_both_real_tails_and_native_reset(self):
+        for mode in ('native', 'toolkit'):
+            sample = self.independent_grab(mode)
+            a.validate(sample['selection'])
+            self.assertEqual([], self.check(sample))
+        for mode, fault in (
+                ('native', lambda sample: sample['clients']['client2']['records'][3].update(transaction=31)),
+                ('toolkit', lambda sample: sample['clients']['client2']['records'][3].update(transaction=21)),
+                ('toolkit', lambda sample: sample['clients']['client2']['records'][3].update(token=42)),
+                ('toolkit', lambda sample: sample['clients']['client2']['records'][3]['samples'][0].update(at=149)),
+                ('toolkit', lambda sample: sample['clients']['client2']['records'][3]['grabEndpoints'].update(source='source1')),
+                ('toolkit', lambda sample: sample['clients']['client2']['independentGrab'].update(leaf='foreign')),
+                ('toolkit', lambda sample: sample['seed']['items'][-1].update(initialEndpoint='client2-root')),
+                ('toolkit', lambda sample: sample['result']['items'][-1].update(endpoint='source2'))):
+            with self.subTest(mode=mode, fault=fault):
+                sample = self.independent_grab(mode)
+                fault(sample)
+                self.assertTrue(self.check(sample))
+        selection = self.independent_grab('native')['selection']
+        with self.assertRaisesRegex(ValueError, 'requires only contested-pickup'):
+            a.validate(dict(selection, cases=['disjoint-returns']))
+        selection['options']['peer_contention_cost'] = True
+        selection['resources'] = {'exclusive': True}
+        with self.assertRaisesRegex(ValueError, 'without the cost profile'):
+            a.validate(selection)
+
+    def test_contention_requires_exclusive_unmodified_native_cases(self):
+        selected = self.selection(cases=queue_peers_costs.CASES)
+        selected['options']['peer_contention_cost'] = True
+        with self.assertRaisesRegex(ValueError, 'exclusive'):
+            a.validate(selected)
+        selected['resources'] = {'exclusive': True}
+        a.validate(selected)
+        for case in ('partial-accepted', 'lost-done'):
+            with self.assertRaisesRegex(ValueError, 'ordinary singleton'):
+                a.validate(dict(selected, cases=[case]))
+        for mode in ('native', 'toolkit'):
+            selection = dict(selected, mode=mode)
+            result = self.verify(self.logs(selection), selection)
+            self.assertEqual([], result['issues'])
+            costs = result['evidence']['peerContentionCost']
+            self.assertTrue(costs['qualified'])
+            self.assertTrue(costs['cases']['contested-pickup']['overlap']['pickup']['overlapped'])
+            self.assertTrue(costs['cases']['shared-capacity']['overlap']['return']['overlapped'])
+            self.assertEqual(2, costs['cases']['contested-pickup']['server']['encodedPayloadBytes']['Reject'])
+            self.assertEqual({'Request': 1}, costs['cases']['contested-pickup']['clients']['client2']['encodedMessages'])
+
+    def test_contention_pairs_verified_outputs_with_same_native_work(self):
+        def measured(mode):
+            selection = self.selection(mode, ('contested-pickup',))
+            selection['options']['peer_contention_cost'] = True
+            selection['resources'] = {'exclusive': True}
+            verified = self.verify(self.logs(selection), selection)
+            self.assertFalse(verified['issues'])
+            return dict(selection=selection, status='passed', functional=verified)
+
+        toolkit, native = measured('toolkit'), measured('native')
+        with mock.patch('queue_checks.report.compare', return_value={'compatible': True}) as compatible:
+            result = queue_peers_costs.paired(toolkit, native)
+            compatible.assert_called_once_with(toolkit, native)
+            pair = result['cases']['contested-pickup']
+            self.assertEqual(pair['native']['operationOutcomes'], pair['toolkit']['operationOutcomes'])
+            self.assertEqual(2, pair['native']['server']['encodedPayloadBytes']['Reject'])
+            evidence = toolkit['functional']['evidence']['peerContentionCost']['cases']['contested-pickup']
+            evidence['clientOperations'][0]['count'] += 1
+            with self.assertRaisesRegex(ValueError, 'same native transfer work'):
+                queue_peers_costs.paired(toolkit, native)
+        with mock.patch('queue_checks.report.compare', return_value={'compatible': False, 'reasons': ['pack differs']}):
+            with self.assertRaisesRegex(ValueError, 'pack differs'):
+                queue_peers_costs.paired(toolkit, native)
+        toolkit['status'] = 'needs-review'
+        with self.assertRaisesRegex(ValueError, 'requires a passed'):
+            queue_peers_costs.paired(toolkit, native)
+
+    def test_contention_rejects_reordered_forged_and_nonoverlapping_samples(self):
+        selected = self.selection(cases=['contested-pickup'])
+        selected['options']['peer_contention_cost'] = True
+        selected['resources'] = {'exclusive': True}
+        original = self.logs(selected)
+        for role, fault in (
+                ('client1', lambda row: row['attempts'][0].update(item=999)),
+                ('client2', lambda row: row['attempts'][0].update(transaction=26)),
+                ('server', lambda row: row['attempts'][0]['encoded'][0].update(payloadBytes=0)),
+                ('server', lambda row: row['attempts'][1]['encoded'][0].update(state='Done')),
+                ('server', lambda row: row['attempts'][0]['encoded'][1].update(atOffsetNs=1_100_000)),
+                ('server', lambda row: row.update(overloaded=True))):
+            logs = copy.deepcopy(original)
+            self.mutate_log_row(logs, role, 'CONTENTION_COST', fault)
+            with self.subTest(role=role, fault=fault):
+                self.assertTrue(self.verify(logs, selected)['issues'])
+        for misplaced in ('server', 'client1'):
+            logs = copy.deepcopy(original)
+            lines = logs[misplaced].splitlines()
+            index = next(i for i, line in enumerate(lines) if 'CONTENTION_COST ' in line)
+            lines[index], lines[index+1] = lines[index+1], lines[index]
+            logs[misplaced] = '\n'.join(lines)
+            self.assertTrue(self.verify(logs, selected)['issues'])
+        regular = self.selection(cases=['contested-pickup'])
+        self.assertTrue(self.verify(original, regular)['issues'])
 
     def test_centered_setup_requires_exact_complete_role_bound_epoch_receipts(self):
         selection = self.selection(cases=['disjoint-returns'])

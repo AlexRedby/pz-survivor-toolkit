@@ -7,6 +7,8 @@ local P=require 'QueueEnergyPlacement'
 local Proof=require 'PZSurvivorToolkit/SourceProof'
 local R={index=1,phase='hello',records={},tracks={},tokens={},serial=0,tokenSerial=0}
 local entered,done=false,false
+local contention=config.options and config.options.peer_contention_cost==true
+local independentGrab=config.options~=nil and config.options.peer_independent_grab==true
 local producer,readProducer,requestState,grabProducer,grabOriginal,grabResolver,grabOriginState,scopeOperations,scopeRunner
 local pickupFailure=T.ActionQueuePickupFailure
 local pickupState=pickupFailure and pickupFailure.nativeRequestState
@@ -30,7 +32,7 @@ local function intact()
  assert(pickupFailure==T.ActionQueuePickupFailure and pickupFailure.nativeRequestState==pickupState
   and Proof.closure(pickupState,'ActionQueuePickupFailure.lua'),'pickup observer changed')
  assert(T.ActionQueueSettlement.nativeRequestState==requestState and Proof.closure(requestState,'ActionQueueSettlement.lua'),'request observer changed')
- if R.seed and R.seed.case=='partial-accepted'then
+ if independentGrab or R.seed and R.seed.case=='partial-accepted'then
   assert(T.ActionQueueOperations==scopeOperations and scopeOperations.run==scopeRunner and Proof.closure(scopeRunner,'ActionQueueOperations.lua'),'bulk-grab UI operation scope changed')
   assert(ISInventoryPaneContextMenu.onGrabItems==grabProducer and queuePeersGrabOriginal==grabResolver and queuePeersGrabOriginState==grabOriginState
    and grabResolver(grabProducer,ISInventoryPaneContextMenu)==grabOriginal
@@ -41,7 +43,7 @@ local function sample(action,row,point)
  local tx=action.transactionId or 0
  if tx~=0 then row.transaction=tx end
  local value={point=point,at=now(),transaction=tx,done=false,rejected=false,observation=false,refusal=false}
- if row.role=='pickup'or row.role=='return'then
+ if row.role=='pickup'or row.role=='return'or independentGrab and row.role=='tail'then
   value.done=isItemTransactionDone(tx)==true;value.rejected=isItemTransactionRejected(tx)==true
   value.observation=requestState(action)or false
   if row.role=='pickup'then value.refusal=pickupState(action)or false end
@@ -59,8 +61,11 @@ local function register(action)
  if R.tracks[action]then return R.tracks[action]end
  local id=action.item:getID();local role
  if action.Type=='ISReadABook'then
-  role=id==R.state.ids.front.id and'front'or id==R.state.ids.tail.id and'tail'or nil
- elseif action.Type=='ISInventoryTransferAction'and id==R.state.ids.front.id then role=action.destContainer==R.player:getInventory()and'pickup'or'return'end
+  role=id==R.state.ids.front.id and'front'or not independentGrab and id==R.state.ids.tail.id and'tail'or nil
+ elseif action.Type=='ISInventoryTransferAction'then
+  if id==R.state.ids.front.id then role=action.destContainer==R.player:getInventory()and'pickup'or'return'
+  elseif independentGrab and id==R.state.ids.tail.id then role='tail'end
+ end
  if not role then return end
  R.serial=R.serial+1;local token=action.toolkitQueueOperation
  if token and not R.tokens[token]then R.tokenSerial=R.tokenSerial+1;R.tokens[token]=R.tokenSerial end
@@ -70,6 +75,14 @@ local function register(action)
  local row={sequence=R.serial,role=role,item=id,actionRef=ref(action),nativeRef=false,token=token and R.tokens[token]or false,
   started=false,progress=false,duration=duration,transaction=0,finishes={},samples={}}
  assert(T.ActionQueuePolicy.matchesNative(action),'unreviewed native action binding')
+ if independentGrab and role=='tail'then
+  local groups=action.queueList;local group=groups and groups[1]
+  assert(rawequal(action.item,R.state.tail)and action.srcContainer==R.state.stores.source2
+   and action.destContainer==R.player:getInventory()and not action.allowMissingItems and not action.onCompleteFunc
+   and group and #groups==1 and #group.items==1 and group.items[1]==action.item,
+   'independent Grab did not produce the exact ordinary singleton transfer')
+  row.grabEndpoints={source='source2',destination=R.role..'-root',singleton=true}
+ end
  R.tracks[action]=row;R.records[#R.records+1]=row;sample(action,row,'pending');return row
 end
 -- Disposable entry diagnostics: inspect the same pre-Java stage as the real
@@ -160,6 +173,12 @@ local function start()
  R.records,R.tracks,R.tokens,R.serial,R.tokenSerial={}, {}, {},0,0
  R.active=true;R.bodyReady=false;R.unknown=nil;R.lossSent=false;R.quiet=nil;R.sent=false;R.partial=nil;R.partialLogged=nil
  local s=R.state
+ if contention then
+  assert(type(queuePeersContentionArm)=='function'and type(queuePeersContentionTake)=='function',
+   'native client contention exports missing after loading')
+  assert(queuePeersContentionArm(R.seed.case,R.seed.token,R.index,R.player,s.ids.front.id,s.frontSource),
+   'native client contention measurement could not bind its exact source and actor')
+ end
  if R.seed.case=='partial-accepted'then
   if R.role=='client1'then
    local first=assert(F.find(s,R.seed.actors[1].front.id));local second=assert(F.find(s,R.seed.actors[2].front.id))
@@ -199,7 +218,20 @@ local function start()
   end
   R.phase='run';R.since=now();return
  end
- producer({s.front},R.player:getPlayerNum());producer({s.tail},R.player:getPlayerNum())
+ producer({s.front},R.player:getPlayerNum())
+ if independentGrab then
+  local q=queue();local before=#q.queue
+  scopeRunner(grabProducer,{s.tail},R.player:getPlayerNum())
+  local added=#q.queue-before
+  local tail=q.queue[#q.queue]
+  local prep=added==2 and q.queue[before+1]
+  assert((added==1 or prep and T.ActionQueueApproach.isContainer(prep,s.stores.source2,R.player)
+   and prep.toolkitQueueOperation==tail.toolkitQueueOperation)
+   and tail and tail.Type=='ISInventoryTransferAction'and tail.item==s.tail,
+   'independent Grab inserted an unexpected preparation, batch or foreign tail')
+ else
+  producer({s.tail},R.player:getPlayerNum())
+ end
  for _,action in ipairs(queue().queue)do register(action)end
  assert(#R.records>=3,'native pickup/read/return admission missing')
  R.phase='run';R.since=now()
@@ -270,6 +302,8 @@ local function result()
   queueEnabled=config.mode=='toolkit',sourceBound=true,records=R.records,tailPages=R.player:getAlreadyReadPages(R.state.ids.tail.ft),
   tailInitial=R.state.ids.tail.initial,tailTotal=R.state.ids.tail.total,frontPages=R.player:getAlreadyReadPages(R.state.ids.front.ft),
   blocked=blocked,keptIds=kept,queueIdle=empty(),unknown=R.unknown or false}
+ if independentGrab then row.independentGrab=grabOriginState()end
+ if contention then F.emit('CONTENTION_COST',assert(queuePeersContentionTake(R.seed.token),'native client contention sample missing'))end
  R.sent=true;F.emit('CASE',row);request('Result',{result=row});R.phase='result'
 end
 require('QueuePreflight').onGameStart(Events,function()entered=true end)
@@ -284,7 +318,7 @@ require('QueuePreflight').onTick(Events,function()
    getCore():setOptionPauseOnFocusloss(false);getCore():setOptionAutoDrink(false);R.player:setAutoDrink(false)
    producer=ISInventoryPaneContextMenu.onLiteratureItems;readProducer=ISInventoryPaneContextMenu.readItem
    requestState=T.ActionQueueSettlement.nativeRequestState
-   for _,selected in ipairs(config.cases)do if selected=='partial-accepted'then
+   for _,selected in ipairs(config.cases)do if independentGrab or selected=='partial-accepted'then
     grabProducer=ISInventoryPaneContextMenu.onGrabItems;grabResolver=queuePeersGrabOriginal;grabOriginState=queuePeersGrabOriginState
     scopeOperations=T.ActionQueueOperations;scopeRunner=scopeOperations and scopeOperations.run
     assert(Proof.closure(scopeRunner,'ActionQueueOperations.lua'),'native UI operation scope unavailable')

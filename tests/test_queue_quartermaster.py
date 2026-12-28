@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from queue_checks.adapters import quartermaster as adapter
 from queue_checks.adapters import quartermaster_distribution as distribution
 from queue_checks.adapters import quartermaster_crafting as crafting
+from queue_checks.adapters import legacy_profile
 from queue_checks import mod_inputs
 
 
@@ -319,6 +320,42 @@ class QuartermasterPresets(unittest.TestCase):
         self.assertEqual((self.cache / 'mods/ActionQueueTest/42/media/lua/client/ZZStartup.lua').read_bytes(),
                          (ROOT / 'tests/native_queue/startup/client/ZZStartup.lua').read_bytes())
         self.assertFalse((self.cache / 'mods/ActionQueueTest/42/media/lua/shared/QueueHealthEvents.lua').exists())
+
+    def test_legacy_profile_preserves_old_files_and_rebinds_only_verified_wishes(self):
+        seed = self.seed / 'client1'
+        self.selection['options']['legacy_profile'] = True
+        with self.assertRaisesRegex(ValueError, 'matching'):
+            adapter.sources(ROOT, self.selection)
+        self.initial['options']['legacy_profile'] = True
+        self.write('selection.json', self.initial)
+        legacy_profile.stage(seed)
+        old, current = legacy_profile._paths(seed)
+        current.mkdir(parents=True)
+        for slot, gen, rev, amount in [('a.txt', 8, 2, 3), ('b.txt', 9, 3, 4)]:
+            path = seed / 'Lua' / ('PZSTQuartermasterPresets_' + slot)
+            path.rename(seed / legacy_profile.MOD / path.name)
+            body = (f'PZSW\t3\t{gen}\nI\t{legacy_profile._identity(seed)}\nL\tlocal\t{rev}\t\n'
+                    f'E\tBase.Nails\t1\t1\nE\tBase.Hammer\t{amount}\t0\n')
+            (current / slot).write_text(legacy_profile._seal(body, gen))
+        sources = adapter.sources(ROOT, self.selection)
+        self.assertIn(current / 'b.txt', sources)
+        self.assertIn(old / 'a.txt', sources)
+        self.stage()
+        copied, rebound = legacy_profile._paths(self.cache)
+        log = self.output / 'client1-launch.log'
+        log.write_text('[QM_PRESET] LEGACY archive=41 wishlist=3 preserved=true\n'
+                       + self.text + '[QM_PRESET] COMPLETE case=reload\n')
+        self.assertEqual(adapter.verify(self.output, self.selection, {})['issues'], [])
+        self.assertEqual((copied / 'a.txt').read_bytes(), (old / 'a.txt').read_bytes())
+        self.assertIn(legacy_profile._identity(self.cache), (rebound / 'b.txt').read_text())
+        for path in (current / 'a.txt', rebound / 'b.txt', copied / 'a.txt'):
+            original = path.read_bytes()
+            path.write_bytes(original + b'X')
+            self.assertTrue(adapter.verify(self.output, self.selection, {})['issues'])
+            path.write_bytes(original)
+        (rebound / 'b.txt').unlink()
+        (rebound / 'b.txt').symlink_to(current / 'b.txt')
+        self.assertTrue(adapter.verify(self.output, self.selection, {})['issues'])
 
     def test_reload_accepts_either_single_snapshot_slot_and_optional_legacy(self):
         for slot in adapter.STORES:

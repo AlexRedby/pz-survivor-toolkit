@@ -171,6 +171,43 @@ one.onCompleteFunc=nil
 assert(policy.evaluateCancel(queue,one,false).allowed,'restored native reader remained denied')
 print('PASS successful edits, context diagnostic isolation, stale snapshots and fresh callback revalidation')
 
+-- A live item read can reenter another owner while the public analysis runs.
+-- Keep the optional output table passive even if its owner changes its shape.
+local leftReader,rightReader=book('Base.BookFirstAid8'),book('Base.BookFirstAid9')
+queue=f.queue(head,leftReader,rightReader)
+local callerOutput={preserved=true}
+local installed,writes=false,0
+local observerError={}
+local hostileOutput={__newindex=function()writes=writes+1;error(observerError,0)end}
+local item=leftReader.item
+local getId=item.getID
+item.getID=function(value)
+ if not installed then installed=true;setmetatable(callerOutput,hostileOutput)end
+ return getId(value)
+end
+local allowed,decision=pcall(policy.evaluateMove,queue,rightReader,leftReader,false,callerOutput)
+item.getID=getId
+setmetatable(callerOutput,nil)
+assert(installed,'fixture did not reach the live item read')
+assert(allowed and decision.allowed and writes==0 and callerOutput.preserved and callerOutput.contracts==nil,
+ 'optional decision output invoked a setter installed during the live read')
+
+-- A failure in a real decision callback must retain its original identity.
+local originalFailure={}
+local settings=PZSurvivorToolkit.Settings
+local enabled=settings.actionQueue
+settings.actionQueue=function()
+ setmetatable(callerOutput,hostileOutput)
+ error(originalFailure,0)
+end
+local ok,failure=pcall(policy.evaluateMove,queue,rightReader,leftReader,false,callerOutput)
+settings.actionQueue=enabled
+setmetatable(callerOutput,nil)
+assert(not ok and rawequal(failure,originalFailure)and writes==0,'optional output masked the original decision failure')
+assert(policy.evaluateMove(queue,rightReader,leftReader,false,callerOutput).allowed and callerOutput.contracts,
+ 'reusing the restored output lost the next fresh decision')
+print('PASS optional output remains passive after synchronous shape changes and callback failures')
+
 -- Existing native model reasons outrank diagnostic fallback and preserve their exact device proof.
 local object={class='IsoTelevision'}
 local data={class='DeviceData',on=false,volume=.5}

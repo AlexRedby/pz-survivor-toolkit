@@ -11,6 +11,8 @@ from ..placement import validate as validate_placement
 from .book_controls import (
     PREFIX, ACTIVE_EDIT_CASES, CAPACITY_CASES, DEVICE_ONLY_CASES, FAVORITE_CASES, complete, raw, selected_cases, validate,
 )
+from .book_binding_probe import analyze as analyze_binding_probe
+from .book_equipment_profile import analyze as analyze_equipment_profile
 from .tv_controls import _number as _base_number
 
 
@@ -1507,7 +1509,71 @@ def active_edit_errors(value, row, case, selection):
     return errors
 
 
-def panel_frames(text, timing_rows):
+def _distribution(values):
+    """Empirical nearest ranks. Small banks often have p99 equal to max."""
+    data = sorted(values)
+    if not data:
+        return None
+    return dict(n=len(data), p50=median(data), p95=data[math.ceil(.95 * len(data))-1],
+                p99=data[math.ceil(.99 * len(data))-1], maximum=data[-1])
+
+
+def priority_lifetime(text, timing_rows, cases):
+    """Short and full temporary suffix. Never infer a leak from a live weak reference."""
+    receipts = raw(text, 'PRIORITY_LIFETIME')
+    if len(receipts) != 1 or len(timing_rows) != 1 or len(cases) != 1 or not isinstance(receipts[0], dict):
+        raise ValueError('Missing or duplicated priority lifetime evidence')
+    receipt, timing = receipts[0], timing_rows[0]
+    original = timing['queueCount']
+    if (receipt.get('scope') != 'blocked-same-tv-decisions' or receipt.get('case') != 'world.move-volume'
+            or type(original) is not int or not 1 <= original < 31 or not _exact(receipt.get('original'), original)
+            or receipt.get('cycles') != 8 or receipt.get('restored') is not True or timing['probe32']['restored'] is not True):
+        raise ValueError('Missing eligible live reader and restored temporary suffix')
+    records = cases[0]['records']
+    setters = [r['actionRef'] for r in records if r['role'] == 'volume' and r['mode'] == 'SetVolume']
+    if len(setters) != 1 or not _same_action(setters[0], receipt.get('volume')):
+        raise ValueError('Missing exact pending TV setter')
+    power = receipt.get('power')
+    if (not isinstance(power, dict) or not _exact({key: value for key, value in power.items() if key != 'actionRef'},
+            dict(mode='ToggleOnOff', on=True, powered=True, powerable=True, mains=True, unexecuted=True))):
+        raise ValueError('Missing native power-off on the same live mains TV')
+    action = _action_identity(power.get('actionRef'))
+    other = records + timing['probe32']['temporary']
+    if not action or not re.fullmatch(r'ISRadioAction 0x[0-9a-fA-F]+', action) or any(
+            _same_action(action, row['actionRef']) for row in other):
+        raise ValueError('Priority power-off reused an original or ordinary timing row')
+    attached, drained = receipt['attached'], receipt['afterDrain']
+    expected = dict(actions=32-original, groups=32-original, panels=8)
+    if (any(type(row.get(key)) is not int or row[key] < 0 for row in (attached, drained)
+            for key in (*expected, 'collections')) or drained['collections'] < attached['collections']
+            or any(attached[k] != count or drained[k] > count for k, count in expected.items())):
+        raise ValueError('Invalid weak reference counts')
+    if not isinstance(receipt['banks'], list) or len(receipt['banks']) != 2:
+        raise ValueError('Missing short or full priority bank')
+    summaries = []
+    for bank, size in zip(receipt['banks'], (original+1, 32)):
+        if (not _exact(bank.get('queueCount'), size) or not _same_action(bank.get('action'), action)
+                or not isinstance(bank['metrics'], list)
+                or [m.get('name') for m in bank['metrics']] != ['priorityIntent', 'evaluatePriority']):
+            raise ValueError('Incomplete priority decision bank for the exact power-off')
+        summary = dict(queueCount=size)
+        for metric in bank['metrics']:
+            if metric.get('reason') != 'edit_required_state' or not _same_action(setters[0], metric.get('blocker')):
+                raise ValueError('Expected power-off to invalidate the original TV setter in both priority paths')
+            samples = metric['samples']
+            if not isinstance(samples, list) or len(samples) != 20:
+                raise ValueError('Incomplete blocked priority retry sequence')
+            for sample in [metric['first'], *samples]:
+                if (any(not _number(sample[k]) or sample[k] < 0 for k in ('wallMs', 'cpuMs'))
+                        or any(type(sample[k]) is not int or sample[k] < 0 for k in ('bytes', 'collections', 'collectionMs'))):
+                    raise ValueError('Invalid timing or allocation observation')
+            summary[metric['name']] = {k: _distribution(s[k] for s in samples) for k in ('wallMs', 'cpuMs', 'bytes')}
+        summaries.append(summary)
+    return dict(receipt=receipt, summary=summaries, collections=drained['collections']-attached['collections'],
+                allReleased=all(drained[k] == 0 for k in expected), scope='blocked decisions and detached fixture tables only')
+
+
+def panel_frames(text, timing_rows, *, costs=False):
     """Report only frames which actually drew this list, including cache hits."""
     receipts = raw(text, 'PANEL_FRAMES')
     if len(receipts) != 1 or len(timing_rows) != 1 or not isinstance(receipts[0], dict):
@@ -1526,6 +1592,9 @@ def panel_frames(text, timing_rows):
     previous, hints = 0, {}
     for i, row in enumerate(samples):
         phase = phases[i // 16]
+        # A new press and the release outside the list clear the whole gesture.
+        if i and (phase in ('drag', 'changing')) != (samples[i-1]['phase'] in ('drag', 'changing')):
+            hints.clear()
         target = 'equip' if phase == 'changing' and i % 2 == 0 else 'reader' if phase != 'idle' else False
         if (not isinstance(row, dict) or type(row.get('frame')) is not int or row['frame'] <= previous
                 or row.get('phase') != phase or not _exact(row.get('target'), target)
@@ -1534,6 +1603,14 @@ def panel_frames(text, timing_rows):
                 or row['inputMs'] + row['drawMs'] > row['frameMs'] + 1e-6 or row['previewMs'] > row['drawMs']):
             raise ValueError(f'Invalid panel frame or timing at draw {i+1}')
         previous = row['frame']
+        fields = {'threadCpuNs', 'threadBytes', 'jvmCollections', 'jvmCollectionMs'}
+        if costs:
+            sample = row.get('cost')
+            if (not isinstance(sample, dict) or set(sample) != fields
+                    or any(type(n) is not int or not 0 <= n < 2**53 for n in sample.values())):
+                raise ValueError(f'Invalid JVM draw counters at draw {i+1}')
+        elif 'cost' in row:
+            raise ValueError('Unrequested JVM draw counters')
         method = 'cancel' if phase == 'cancel' else 'move'
         calls = row.get('calls')
         if (type(calls) is not int or calls not in (0, 1) or not _exact(row.get('method'), method if calls else False)
@@ -1563,6 +1640,19 @@ def panel_frames(text, timing_rows):
                               medianDrawMs=median(s['drawMs'] for s in draws),
                               medianFrameMs=median(s['frameMs'] for s in draws),
                               medianIntervalMs=median(s['intervalMs'] for s in draws))
+        phase_summary = summary[phase]
+        phase_summary.update(
+            cacheHits=len(draws)-len(calls) if phase != 'idle' else 0,
+            previewMs=_distribution(s['previewMs'] for s in calls),
+            drawMs=_distribution(s['drawMs'] for s in draws),
+            frameMs=_distribution(s['frameMs'] for s in draws),
+            intervalMs=_distribution(s['intervalMs'] for s in draws))
+        if costs:
+            phase_summary['duringDraw'] = dict(
+                threadBytes=_distribution(s['cost']['threadBytes'] for s in draws),
+                threadCpuMs=_distribution(s['cost']['threadCpuNs']/1e6 for s in draws),
+                jvmCollections=sum(s['cost']['jvmCollections'] for s in draws),
+                jvmCollectionMs=sum(s['cost']['jvmCollectionMs'] for s in draws))
     return dict(summary=summary, framesWithoutListDraw=previous - samples[0]['frame'] + 1 - len(samples),
                 scope='main-thread frames drawing the fixture list, including observer overhead',
                 displayLatencyMeasured=False, assessment='not-assessed', receipt=receipt)
@@ -1570,14 +1660,18 @@ def panel_frames(text, timing_rows):
 
 def verify(root, selection, catalog):
     root = Path(root); issues, outcomes, rows = [], [], []
-    panel = {}
+    panel, binding_probe, equipment_profile = {}, {}, {}
     try:
         validate(selection)
         cases = selected_cases(selection)
         text = (root / 'client1-launch.log').read_text(errors='replace')
+        binding_issues, binding_probe = analyze_binding_probe(text, selection, cases)
+        issues.extend(binding_issues)
         authority = (root / 'server-launch.log').read_text(errors='replace') if selection['kind'] == 'mp' else text
         events = [r for r in report.events(text) if r.get('suite') == 'book-controls']
         setup = [r for r in events if r.get('event') == 'setup']; rows = [r for r in events if r.get('event') == 'case']; final = [r for r in events if r.get('event') == 'complete']
+        equipment_issues, equipment_profile = analyze_equipment_profile(text, selection, rows)
+        issues.extend(equipment_issues)
         if (len(setup) != 1 or setup[0].get('cases') != cases
                 or any(setup[0].get(k) is not True for k in ('nativeDurations', 'sourceBound', 'authorityEquipment'))
                 or setup[0].get('queueEnabled') is not (selection['mode'] == 'toolkit')
@@ -1632,9 +1726,16 @@ def verify(root, selection, catalog):
             issues.append('Native stop return receipts missing, duplicated or reordered')
         skip_bank = restoration or selection.get('options', {}).get('cold_gesture', False)
         timing_rows = raw(text, 'PERFORMANCE')
+        if selection.get('options', {}).get('priority_lifetime'):
+            try:
+                panel['priorityLifetime'] = priority_lifetime(text, timing_rows, rows)
+            except (ValueError, KeyError, TypeError, AttributeError) as error:
+                issues.append('Priority lifetime: ' + str(error))
+        elif raw(text, 'PRIORITY_LIFETIME'):
+            issues.append('Unrequested priority lifetime evidence')
         if selection.get('options', {}).get('panel_frames'):
             try:
-                panel['panelFrames'] = panel_frames(text, timing_rows)
+                panel['panelFrames'] = panel_frames(text, timing_rows, costs=selection['options'].get('panel_costs', False))
             except (ValueError, KeyError, TypeError) as error:
                 issues.append('Panel frames: ' + str(error))
         elif raw(text, 'PANEL_FRAMES'):
@@ -1695,7 +1796,8 @@ def verify(root, selection, catalog):
         if not complete(selection, 'client1', text): issues.append('Missing unique diagnostic-bank completion')
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         issues.append('Book controls verifier ' + type(error).__name__ + ': ' + str(error))
-    return dict(issues=issues, outcomes=outcomes, evidence={**panel, 'performance': performance_observations(rows),
+    return dict(issues=issues, outcomes=outcomes, evidence={**panel, **({'nativeBindingProbe': binding_probe} if binding_probe else {}),
+        **({'equipmentLoanProfile': equipment_profile} if equipment_profile else {}), 'performance': performance_observations(rows),
         'restoration': [r['restoration'] for r in rows if isinstance(r.get('restoration'), dict)],
         'activeEditObservation': [r['activeEditObservation'] for r in rows if isinstance(r.get('activeEditObservation'), dict)], 'limits': [
         'Programmatic real widget hit tests and handlers with an injected drag-threshold state; no physical pointer or rendering claim.',

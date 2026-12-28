@@ -49,6 +49,8 @@ end
 for _, vector in ipairs({{'Base.Thread','Material','craftingTailoring_material'},
     {'base.Primitive_Bow','Weapon','weaponRanged'}, {'Base.VHS_Retail','Entertainment','entertainmentVideo'},
     {'Base.Axe','Weapon','weaponAxe'}, {'Base.CarrotBagSeed2_Empty','RecipeResource','farmingSeed'},
+    {'Base.Book','Literature','literatureReadable'}, {'Base.Bullets9mm','Ammo','ammunitionFirearm'},
+    {'Base.Revolver_Long','Weapon','weaponFirearm_P357'}, {'Base.Mov_BrownDishwasher','Furniture','furniturePlumbing'},
     {'Mod.Unknown','NewModCategory','NewModCategory'}, {'Mod.Tool','Tool','toolSurvival'},
     {'Mod.Preserved','customOpaque_category','customOpaque_category'}}) do
     local source=script(vector[1],vector[2])

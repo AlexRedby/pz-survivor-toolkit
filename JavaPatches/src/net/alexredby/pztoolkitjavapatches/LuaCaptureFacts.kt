@@ -44,10 +44,29 @@ object LuaCaptureFacts {
         else {
             // Parse every nested schema before observing any capture. A false predicate
             // must never hide a malformed/unsupported sibling or nested recipe.
-            val parsed = Parser().recipe(recipe, 0)
-            if (parsed == null) null else observe(callback, parsed, Observation(), 0)
+            val parser = Parser()
+            val roots = LuaFactApi.plain(recipe)?.takeIf { it.delegate.containsKey("roots") }
+            if (roots != null) matchRoots(callback, roots, parser)
+            else parser.recipe(recipe, 0)?.let { observe(callback, it, Observation(), 0) }
         }
     } catch (_: Exception) { null } catch (_: AssertionError) { null }
+
+    private fun matchRoots(callbacks: Any?, group: KahluaTableImpl, parser: Parser): Boolean? {
+        if (group.delegate.size != 1) return null
+        val roots = parser.sequence(ownStringValue(group, "roots"), MAX_ROOTS) ?: return null
+        val inputs = parser.sequence(callbacks, MAX_ROOTS) ?: return null
+        if (roots.size != inputs.size || roots.size < 2) return null
+        val recipes = roots.map { parser.recipe(it, 0) ?: return null }
+        val context = Observation()
+        var result = true
+        for (index in inputs.indices) {
+            val fact = observe(inputs[index], recipes[index], context, 0) ?: return null
+            result = result && fact
+        }
+        // A grouped observation describes predicates on shared storage. If
+        // its relationship fails, a false state predicate is not established.
+        return if (context.cellMismatch) null else result
+    }
 
     private class Recipe(val hash: String, val parameters: Int, val upvalues: Int, val vararg: Boolean, val rules: List<Rule>)
     private class Rule(val slot: Int, val predicate: Predicate, val binding: String?, val cell: String?)
@@ -55,6 +74,8 @@ object LuaCaptureFacts {
         val active = IdentityHashMap<LuaClosure, Boolean>()
         val values = HashMap<String, Any>()
         val cells = HashMap<String, UpValue>()
+        var cellMismatch = false
+            private set
         fun bind(name: String?, value: Any?): Boolean? {
             if (name == null) return true
             if (value == null || value is String || value is Number || value is Boolean || value is Char) return null
@@ -66,12 +87,17 @@ object LuaCaptureFacts {
         fun cell(name: String?, value: UpValue): Boolean {
             if (name == null) return true
             val previous = cells[name]
-            if (previous != null) return previous === value
+            if (previous != null) {
+                if (previous === value) return true
+                cellMismatch = true
+                return false
+            }
             cells[name] = value
             return true
         }
     }
     private sealed class Predicate {
+        object Cell : Predicate()
         object Empty : Predicate()
         class Absent(val key: Any) : Predicate()
         class Identity(val value: Any) : Predicate()
@@ -83,6 +109,7 @@ object LuaCaptureFacts {
     private const val MAX_DEPTH = 16
     private const val MAX_NODES = 1024
     private const val MAX_CAPTURES = 256
+    private const val MAX_ROOTS = 32
     private fun ownStringValue(table: KahluaTableImpl, key: String): Any? {
         // Map.get can reorder an access-order LinkedHashMap. String equality
         // against a String entry key also avoids arbitrary foreign key methods.
@@ -102,6 +129,18 @@ object LuaCaptureFacts {
         private fun integer(value: Any?, maximum: Int): Int? {
             if (value !is Double || !value.isFinite() || value < 0 || value > maximum || value != value.toInt().toDouble()) return null
             return value.toInt()
+        }
+        fun sequence(value: Any?, maximum: Int): Array<Any?>? {
+            val table = LuaFactApi.plain(value) ?: return null
+            val size = table.delegate.size
+            if (size > maximum) return null
+            val ordered = arrayOfNulls<Any>(size)
+            for ((key, entry) in table.delegate) {
+                val index = integer(key, size) ?: return null
+                if (index == 0) return null
+                ordered[index - 1] = entry
+            }
+            return ordered
         }
         fun recipe(value: Any?, depth: Int): Recipe? {
             val table = enter(value, depth) ?: return null
@@ -134,7 +173,9 @@ object LuaCaptureFacts {
                             }
                             val binding = if (rule.delegate.containsKey("bind")) label("bind") ?: return null else null
                             val cell = if (rule.delegate.containsKey("cell")) label("cell") ?: return null else null
-                            rules.add(Rule(slot, predicate(rule, depth + 2, true) ?: return null, binding, cell))
+                            val test = predicate(rule, depth + 2, true) ?: return null
+                            if (test === Predicate.Cell && (cell == null || binding != null)) return null
+                            rules.add(Rule(slot, test, binding, cell))
                         } finally { active.remove(rule) }
                     }
                     return Recipe(hash, parameters, upvalues, vararg, rules)
@@ -148,10 +189,16 @@ object LuaCaptureFacts {
                 (if (slot && table.delegate.containsKey("bind")) setOf("bind") else emptySet()) +
                 (if (slot && table.delegate.containsKey("cell")) setOf("cell") else emptySet())
             return when (test) {
+                "cell" -> if (slot && keys(table, base)) Predicate.Cell else null
                 "empty-table" -> if (keys(table, base)) Predicate.Empty else null
                 "absent-entry" -> {
                     val key = ownStringValue(table, "key")
-                    if (keys(table, base + "key") && safeKey(key)) Predicate.Absent(key!!) else null
+                    val fields = base + "key"
+                    if (!safeKey(key)) null
+                    else if (keys(table, fields)) Predicate.Absent(key!!)
+                    else if (keys(table, fields + "keyKind") && "player" == ownStringValue(table, "keyKind") &&
+                        key?.javaClass == IsoPlayer::class.java) Predicate.Absent(key)
+                    else null
                 }
                 "identity" -> {
                     val value = ownStringValue(table, "value")
@@ -212,18 +259,20 @@ object LuaCaptureFacts {
             var unknown = false
             for (rule in recipe.rules) {
                 val cell = closure.upvalues[rule.slot]
+                if (!context.cell(rule.cell, cell)) result = false
+                if (rule.predicate === Predicate.Cell) continue
                 val value = cell.getValue()
                 val bound = context.bind(rule.binding, value)
-                val sameCell = context.cell(rule.cell, cell)
                 val fact = predicate(value, rule.predicate, context, depth)
                 if (bound == null || fact == null) unknown = true
-                if (bound == false || !sameCell || fact == false) result = false
+                if (bound == false || fact == false) result = false
             }
             return if (unknown) null else result
         } finally { context.active.remove(closure) }
     }
 
     private fun predicate(value: Any?, predicate: Predicate, context: Observation, depth: Int): Boolean? = when (predicate) {
+        Predicate.Cell -> null // A cell-only rule is consumed before reading its value.
         Predicate.Empty -> LuaFactApi.plain(value)?.delegate?.isEmpty()
         is Predicate.Absent -> LuaFactApi.plain(value)?.let { !it.delegate.containsKey(predicate.key) }
         is Predicate.Identity -> value === predicate.value

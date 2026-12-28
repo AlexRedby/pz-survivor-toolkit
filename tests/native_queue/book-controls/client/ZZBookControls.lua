@@ -544,6 +544,61 @@ local function resetFailure(reason)
  for _,action in ipairs(queue().queue)do if action.action then draining.natives[#draining.natives+1]=action.action end end
  ISTimedActionQueue.clear(state.player);raw('RESET',{case=case(),entrypoint='ISTimedActionQueue.clear',reason=reason,at=now()});phase='reset-drain'
 end
+local function performanceEntries(q,panel)
+ local list=q.queue
+ local keep=control()=='return-child-cancel';local target=front
+ if keep then for _,action in ipairs(list)do if role(action)=='return'and action.toolkitQueueOperation==front.toolkitQueueOperation then target=action;break end end end
+ local whole=not keep and control()~='reader-child-cancel'and ids.source~='root'
+ local demote=control()=='demote-reader'
+ local moving=demote and front or control()=='move-equip'and equip or volume
+ local moveTarget=demote and volume or front
+ return {
+  {name='evaluateMove',kind='authoritative',call=function()return T.ActionQueuePolicy.evaluateMove(q,moving,moveTarget,demote)end},
+  {name='evaluateCancel',kind='authoritative',call=function()return T.ActionQueuePolicy.evaluateCancel(q,target,whole)end},
+  {name='previewMove',kind='advisory',call=function()return T.ActionQueuePolicy.previewMove(q,moving,moveTarget,demote)end},
+  {name='previewCancel',kind='advisory',call=function()return T.ActionQueuePolicy.previewCancel(q,target,whole)end},
+  {name='panelUpdate',kind='advisory',call=function()panel:update()end},
+ },{moving=moving,target=moveTarget,after=demote,cancel=target,whole=whole}
+end
+local function nativeBindingAtBoundary()
+ if config.options.native_binding_probe~=true then return end
+ local q=queue();local before=F.snapshot(state)
+ local list,current=q.queue,q.current
+ local owned={}
+ for i,action in ipairs(list)do
+  owned[i]={action=action,native=action.action,token=action.toolkitQueueOperation,stop=action.stop,perform=action.perform}
+ end
+ local panel=T.ActionQueuePanel:new(-1000,-1000,460,640)
+ panel.queue,panel.playerNum=q,state.player:getPlayerNum();panel:initialise();panel:addToUIManager()
+ local entries,intent=performanceEntries(q,panel)
+ local callbacks={}
+ for _,entry in ipairs(entries)do callbacks[entry.name]=entry.call end
+ callbacks.observeActiveEdit=function()
+  local selected=control()
+  if deviceOnly()or selected=='move-equip'or selected=='move-volume'then
+   return T.ActionQueuePolicy.observeActiveEdit(q,{kind='move',action=intent.moving,target=intent.target,after=intent.after})
+  end
+  local whole=intent.whole or activeEditEnabled and selected=='header-cancel'and not capacityLost()and not favoriteWorld()
+  return T.ActionQueuePolicy.observeActiveEdit(q,{kind='cancel',action=intent.cancel,whole=whole})
+ end
+ -- Separate source checks. Their counters do not belong to the decision bank.
+ callbacks.transferSource=function()return T.ActionQueueCompat.isTransferPerform(ISInventoryTransferAction.perform)end
+ callbacks.cartStatus=function()local carts=T.ActionQueueCarts;if carts then return carts.status()end end
+ local ok,receipt=pcall(bookControlsBindingProbe,callbacks)
+ panel:removeFromUIManager()
+ assert(q.queue==list and q.current==current and #list==#owned,'binding observation changed queue ownership')
+ for index,record in ipairs(owned)do
+  local action=record.action
+  assert(list[index]==action and action.action==record.native and action.toolkitQueueOperation==record.token
+   and action.stop==record.stop and action.perform==record.perform,'binding observation changed an original action')
+ end
+ assert(F.same(before,F.snapshot(state)),'binding observation changed item/equipment/page effects')
+ assert(ok,receipt)
+ assert(type(receipt)=='table'and receipt.restored==true,'original factories/checkers were not restored')
+ receipt.case=case();receipt.kind=config.kind;receipt.mode=config.mode;receipt.queueCount=#list
+ receipt.current=ref(current);receipt.currentNative=ref(current.action);receipt.beforeTiming=true;receipt.readOnly=true
+ raw('NATIVE_BINDING_PROBE',receipt)
+end
 -- Test-only observations of real read-only production entrypoints. The
 -- isolated calls and panel update are diagnostics, not complete input/frame work.
 -- The optional monotonic clock improves resolution without changing that scope.
@@ -564,19 +619,7 @@ local function performanceAtBoundary()
  local resumeIntent,outcomeWait,stopIntent=q.toolkitResume,q.toolkitOutcomeWait,q.toolkitStopIntent
  local panel=T.ActionQueuePanel:new(-1000,-1000,460,640)
  panel.queue,panel.playerNum=q,state.player:getPlayerNum();panel:initialise();panel:addToUIManager()
- local keep=control()=='return-child-cancel';local target=front
- if keep then for _,action in ipairs(list)do if role(action)=='return'and action.toolkitQueueOperation==front.toolkitQueueOperation then target=action;break end end end
- local whole=not keep and control()~='reader-child-cancel'and ids.source~='root'
- local demote=control()=='demote-reader'
- local moving=demote and front or control()=='move-equip'and equip or volume
- local moveTarget=demote and volume or front
- local entries={
-  {name='evaluateMove',kind='authoritative',call=function()return T.ActionQueuePolicy.evaluateMove(q,moving,moveTarget,demote)end},
-  {name='evaluateCancel',kind='authoritative',call=function()return T.ActionQueuePolicy.evaluateCancel(q,target,whole)end},
-  {name='previewMove',kind='advisory',call=function()return T.ActionQueuePolicy.previewMove(q,moving,moveTarget,demote)end},
-  {name='previewCancel',kind='advisory',call=function()return T.ActionQueuePolicy.previewCancel(q,target,whole)end},
-  {name='panelUpdate',kind='advisory',call=function()panel:update()end},
- }
+ local entries=performanceEntries(q,panel)
  local function input(count,limits)
   return{case=case(),timer=preciseTiming and'System.nanoTime'or'getTimestampMs',units='ms',coarse=not preciseTiming,
    clockEvidence=preciseTiming and performanceClockInfo or nil,queueEnabled=not native,queueCount=count,warmup=3,samples=20,limits=limits,metrics={},
@@ -660,6 +703,14 @@ local function performanceAtBoundary()
     nativeRef=false,started=false,unexecuted=true,intentPublished=false}
   end
   measure(probe);performance.probe32=probe
+  if config.options and config.options.priority_lifetime then
+   assert(ISRadioAction==radioClass and radioClass.new==radioConstructor,'priority constructor binding changed')
+   local power=radioConstructor(radioClass,'ToggleOnOff',state.player,state.tv)
+   assert(not originalSet[power]and not privateSet[power]and power.maxTime==30 and power.secondaryItem==nil,
+    'priority requires a distinct native power button action')
+   power.toolkitQueueOperation={}
+   placementSetup.lifetime=require('QueueBookPriorityLifetime').observe(T,q,private,power,volume,timingNow)
+  end
  end)
  if liveProfile and liveProfile.active then liveProfile.stop()end
  -- This suffix is never handed to a native queue tick: restore synchronously,
@@ -693,7 +744,7 @@ local function atBoundary()
  local actual=F.snapshot(state)
  if actual.books.front.pages<=ids.front.initial or actual.books.front.pages>=ids.front.total then return end
  if config.options.panel_frames and not placementSetup.sampled then
-  placementSetup.frames=require('QueueBookPanelFrames').start(T,queue(),state.player,front,volume,equip,timingNow)
+  placementSetup.frames=require('QueueBookPanelFrames').start(T,queue(),state.player,front,volume,equip,timingNow,config.options.panel_costs)
   return
  end
  local preview
@@ -705,6 +756,14 @@ local function atBoundary()
   assert(target,'native optional return missing before first preview')
   preview={action=target,native=F.captureReturnPreview(target),identity=F.waiverIdentity(state,target),at=now()}
  end
+ if config.options.equipment_loan_profile==true then
+  local equipmentProfile=require 'QueueBookEquipmentProfile'
+  local receipt=equipmentProfile.run({case=case(),kind=config.kind,mode=config.mode,native=native,toolkit=T,queue=queue(),
+   front=front,equip=equip,state=state,ids=ids,tracks=tracks,track=register,fixture=F,ref=ref,
+   equipProducer=equipProducer,readProducer=readProducer})
+  raw('EQUIPMENT_PROFILE',receipt)
+ end
+ nativeBindingAtBoundary()
  if activeEditEnabled and(control()=='header-cancel'and not case():find('-capacity-lost',1,true)and not case():find('-favorite',1,true)or deviceOnly())then
   local earned=false
   for _,row in ipairs(records)do if row.role=='pickup'and row.performedAt then earned=true end end
@@ -777,6 +836,12 @@ local function keepBlocked()
 end
 local function finish()
  restorationSample('final')
+ if placementSetup.lifetime then
+  local lifetime=require('QueueBookPriorityLifetime').finish(placementSetup.lifetime)
+  lifetime.case=case()
+  raw('PRIORITY_LIFETIME',lifetime)
+  placementSetup.lifetime=nil
+ end
  local actual=F.snapshot(state)
  if requestsEnabled then for action,record in pairs(tracks)do requestSample(action,record,'terminal')end end
  assert(not state.replicaGap,'unresolved exact transfer replica gap at final verification')
@@ -849,6 +914,12 @@ require('QueuePreflight').onTick(Events,function()
     performanceClockInfo={schema=info.schema,timer=info.timer,units=info.units,monotonic=info.monotonic,relativeOrigin=info.relativeOrigin,
      source=info.source,functionClass=info.functionClass,nativeClock=info.nativeClock}
     timingNow()
+   end
+   if config.options.equipment_loan_profile==true then
+    assert(type(bookControlsEquipmentTrace)=='function'and type(bookControlsEquipmentSample)=='function','live equipment observer missing')
+   end
+   if config.options.native_binding_probe==true then
+    assert(type(bookControlsBindingProbe)=='function','disposable native checker probe missing')
    end
    local bindings=bookControlsNativeBindings
    if config.options and config.options.require_native_bindings==true then

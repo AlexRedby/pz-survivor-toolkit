@@ -13,7 +13,7 @@ local function snapshot(root,source,id)
 end
 function M.seed(state,case)
  local root=state.root;local source=assert(root:getItemById(state.ids.bagId)):getItemContainer()
- local multiple=case=='bandage-multiple'
+ local multiple=case=='bandage-multiple'or case=='all-bandage-reset'
  local control
  if multiple then
   control=assert(root:AddItem('Base.Bandage'))
@@ -50,9 +50,10 @@ function M.resolve(player,ids)
  end
  return true
 end
-function M.snapshot(player,ids)
- local root=player:getInventory();local source=assert(root:getItemById(ids.bagId)):getItemContainer();local spec=ids.bandage
+function M.snapshot(player,ids,controls,source)
+ local root=player:getInventory();source=source or assert(root:getItemById(ids.bagId)):getItemContainer();local spec=ids.bandage
  local baseline,known={},{};for _,value in ipairs(spec.baselineClean)do known[value.id]=true;baseline[#baseline+1]=snapshot(root,source,value.id)end
+ for _,value in ipairs(controls or {})do known[value.id]=true end
  local created={};for _,item in ipairs(all(root))do
   if item:getFullType()==spec.afterType and not known[item:getID()]then created[#created+1]=snapshot(root,source,item:getID())end
  end

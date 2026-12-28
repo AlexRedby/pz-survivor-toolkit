@@ -86,6 +86,8 @@ preflight.onGameStart(Events,function()
     mark('hello')
 end)
 local function tick()
+    -- The initial partner may still be loading. The runner owns this deadline.
+    if phase=='join' then return end
     assert(getTimestampMs()-since<90000,'animal peer timeout')
     if phase=='hello' then
         assert(isClient() and T.Settings.actionQueue() and T.Settings.automaticRestoration(player)

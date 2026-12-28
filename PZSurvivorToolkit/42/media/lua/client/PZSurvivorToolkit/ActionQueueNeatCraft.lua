@@ -14,9 +14,9 @@ local pendingType = "NC_InputTransferWait"
 local placedReturnType = "NC_ReturnPlacedItemAction"
 local mod = "Neat_Crafting"
 local checksums = {
-    NC_CraftActionPanel = 1329549922, NC_VanillaInputTransfer = 1623575564,
-    NC_BatchInputSelection = 3526739166, NC_ExtendedCraftCount = 154902424,
-    NC_InputUseFilter = 2667664749, NC_RecipeAtHandBenefit = 1292584508,
+    NC_CraftActionPanel = 4110353009, NC_VanillaInputTransfer = 2310616250,
+    NC_BatchInputSelection = 2354531807, NC_ExtendedCraftCount = 154902424,
+    NC_InputUseFilter = 3553695535, NC_RecipeAtHandBenefit = 1292584508,
     NC_OutputDestination = 61980807, NC_BatchGameSpeed = 2798358632, NC_ReturnToPlace = 1726696580,
 }
 local actionKey, resumedReaderKey, progressiveBatchKey, deferredPutBackKey = {}, {}, {}, {}
@@ -31,7 +31,7 @@ local function capturePanelMethods(panel)
     -- Quartermaster wraps rendering and the button dispatcher. Admission
     -- starts inside startHandcraft, where these native callbacks own the work.
     for _, name in ipairs({"startHandcraft", "isBatchCraftQueued", "queueNextProgressiveCraft",
-        "onNCProgressiveResolveReady", "onNCInputTransfersReady", "registerAndQueueCraftAction",
+        "onNCProgressiveResolveReady", "resolveNCProgressiveInputs", "onNCInputTransfersReady", "registerAndQueueCraftAction",
         "finishProgressiveCraftBatchEarly",
         "onHandcraftActionStart", "onHandcraftActionComplete", "onHandcraftActionCancelled",
         "onNCInputTransferCancelled", "refreshAfterCraftBatch", "updateCraftAction"}) do
@@ -253,7 +253,7 @@ local function placedSquare(item, world, source, actor)
     return square
 end
 
-local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowWaitingOnly)
+local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowWaitingOnly, selectedInputs)
     local logic, actor = panel.logic, panel.player
     if not logic or not actor or logic:getPlayer() ~= actor or logic:isCraftActionInProgress() then return end
     local recipe = logic:getRecipe()
@@ -304,10 +304,39 @@ local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowWaitin
         end
         resources.items[id], resources.itemTypes[fullType] = true, true
         inputTypes[id] = fullType
+        if selectedInputs then selectedInputs[id] = item end
         Toolkit.ActionQueuePolicy.addContainerResources(resources, container)
         if resources.knownInputs == false then return end
     end
     return recipe, resources, inputTypes, carriedOrigins, worldInputs, waitingOnlyInputs
+end
+
+local function initialIterationMatches(panel, selectedInputs)
+    -- Neat can reselect both consumables and Keep tools during its first
+    -- refresh. The stock barrier restores this snapshot, including root items
+    -- that never produced a pickup action. An equal ID is not object identity.
+    local snapshot = panel.ncIterationInputs
+    if type(snapshot) ~= "table" or getmetatable(snapshot) ~= nil then return false end
+    local seen = {}
+    for _, input in ipairs(snapshot) do
+        if type(input) ~= "table" or getmetatable(input) ~= nil
+            or type(input.items) ~= "table" or getmetatable(input.items) ~= nil then return false end
+        for _, selected in ipairs(input.items) do
+            if type(selected) ~= "table" or getmetatable(selected) ~= nil then return false end
+            local id, item = selected.id, selected.item
+            if type(id) ~= "number" or not item or not rawequal(selectedInputs[id], item) then return false end
+            local world, source = item:getWorldItem(), item:getContainer()
+            local canonical
+            if world then canonical = world:getItem()
+            elseif source then canonical = source:getItemById(id) end
+            if not rawequal(item, canonical) then return false end
+            seen[id] = true
+        end
+    end
+    for id in pairs(selectedInputs) do
+        if not seen[id] then return false end
+    end
+    return true
 end
 
 local function recordMatches(record, batch, action, mergedExecutor)
@@ -2185,7 +2214,8 @@ function Neat.install()
     end
     if not pcall(require, "Neat_Crafting/" .. panelName) then return false end
     local class = _G[panelName]
-    if not class or not Proof.closure(class.startHandcraft, panelSource) then return false end
+    if not class or not Proof.closure(class.startHandcraft, panelSource)
+        or not Proof.closure(class.resolveNCProgressiveInputs, panelSource) then return false end
     local transfer = NC_VanillaInputTransfer
     if not transfer or type(transfer.activeReturnJobs) ~= "table" or type(transfer.onReturnTick) ~= "function"
         or transfer.ncPriorReturnTick ~= transfer.onReturnTick then return false end
@@ -2224,6 +2254,7 @@ function Neat.install()
     end
     class.startHandcraft = function(panel, force, quantity)
         local recipe, resources, inputTypes, carriedOrigins, worldInputs, waitingOnlyInputs
+        local selectedInputs
         local requested = quantity or 1
         local allCompatible = panel.allCompatibleConsumables == true
         local output = idleOutputMode(panel)
@@ -2238,8 +2269,9 @@ function Neat.install()
             and not NC_VanillaInputTransfer.isReturningInputs(panel.player) then
             -- Fluid and placed inputs qualify only before any pickup or recipe allocation.
             local allowWaitingOnly = singleSelected and output == "inventory"
+            selectedInputs = {}
             recipe, resources, inputTypes, carriedOrigins, worldInputs, waitingOnlyInputs =
-                exactItemInputs(panel, allCompatible, allCompatible, allowWaitingOnly)
+                exactItemInputs(panel, allCompatible, allCompatible, allowWaitingOnly, selectedInputs)
             if recipe and requested > 1 then
                 local craft = Toolkit.ActionQueueCraft
                 local plain = craft and craft.plainHandcraftResources
@@ -2247,12 +2279,13 @@ function Neat.install()
             end
         end
         if not recipe then return start(panel, force, quantity) end
-        local actor, token = panel.player, {}
+        local actor, logic, token = panel.player, panel.logic, {}
         local result = Operations.runWith(token, start, panel, force, quantity)
         local state = panel.progressiveCraftBatch
         local queue = ISTimedActionQueue.queues[actor]
         if queue and state and state.useVanillaTransfers and state.allCompatible == allCompatible
-            and panel.craftTimes == requested then
+            and panel.craftTimes == requested and panel.player == actor and panel.logic == logic
+            and logic:getRecipe() == recipe and panelIsCurrent(panel) and initialIterationMatches(panel, selectedInputs) then
             -- Native startup can replace the original list. Claim only the
             -- suffix stamped by this exact producer invocation.
             local list = queue.queue
@@ -2262,7 +2295,7 @@ function Neat.install()
             if first < last then
                 local batch = {panel = panel, actor = actor, token = token, queue = queue, list = list,
                     state = state, allCompatible = allCompatible, root = actor:getInventory(), recipe = recipe,
-                    logic = panel.logic, quantity = requested,
+                    logic = logic, quantity = requested,
                     resources = resources, inputTypes = inputTypes, carriedOrigins = carriedOrigins,
                     worldInputs = worldInputs, placedInputs = waitingOnlyInputs and waitingOnlyInputs.placed,
                     finishPickupOnly = routedOutput or waitingOnlyInputs and waitingOnlyInputs.fluids and not waitingOnlyInputs.placed,

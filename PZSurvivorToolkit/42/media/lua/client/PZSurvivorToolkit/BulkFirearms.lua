@@ -20,7 +20,7 @@ local bindingRaw,bindingActualMeta = rawget,toolkitLuaMetatableMatches
 local bindingGlobals,bindingFilename,bindingLine = _G,getFilenameOfClosure,getFirstLineOfClosure
 local bindingInstanceof,bindingClosure = instanceof,Proof and Proof.closure
 local receiptKey,receiptChallenge,receiptProof = {},{},{}
-local queueUnloadBinding,magazineUnloadBinding
+local queueUnloadBinding,magazineUnloadBinding,magazineRootBinding
 local function own(owner,key)
     if bindingType(owner) ~= "table" then return end
     local count = 0
@@ -47,7 +47,7 @@ local function receiptFor(action,callback,player,item,id,entry,guard,checkEquip,
     end
 end
 local sampleReceipt = receiptFor(nil,nil,nil,nil,nil,{},nil,nil)
-local function unloadBinding(action,callback,kind,field,guardField,equip,live)
+local function unloadBinding(action,callback,kind,field,guardField,equip,live,requireRoot)
     if bindingType(bindingActualMeta) ~= "function" or not bindingActualMeta(bindingGlobals,nil)
         or not bindingEqual(bindingRaw(bindingGlobals,"toolkitLuaMetatableMatches"),bindingActualMeta)
         or not bindingEqual(bindingRaw(bindingGlobals,"PZSurvivorToolkit"),Toolkit)
@@ -86,12 +86,21 @@ local function unloadBinding(action,callback,kind,field,guardField,equip,live)
         return true,id,state
     end
     if bindingRaw(guard,"equipping") ~= nil then return false end
+    if requireRoot then
+        if not state.selectedRoot then return false end
+        return true,id,state.selectedRoot
+    end
     return true,id
 end
 magazineUnloadBinding = function(action,callback)
     return unloadBinding(action,callback,"magazine","magazine","toolkitMagazineUnloadGuard",nil)
 end
 Bulk.magazineUnloadBinding = magazineUnloadBinding
+magazineRootBinding = function(action,callback)
+    if Bulk.magazineRootBinding ~= magazineRootBinding then return false end
+    return unloadBinding(action,callback,"magazine","magazine","toolkitMagazineUnloadGuard",nil,nil,true)
+end
+Bulk.magazineRootBinding = magazineRootBinding
 
 -- Only a pending pair emitted together is eligible for inspection. This says
 -- nothing about native hand validity, side effects or permission to edit.
@@ -220,6 +229,10 @@ local function unloadDecorator(player,entry,item)
     local resolve = selection(player,item,kind)
     local field = kind == "gun" and "gun" or "magazine"
     local state = {resolve=resolve}
+    if kind == "magazine" and Toolkit.Settings.actionQueue() then
+        local root = player:getInventory()
+        if item:getContainer() == root and root:getItemById(id) == item then state.selectedRoot = root end
+    end
     local checkEquip
     return function(action)
         if kind == "gun" and action.Type == "ISEquipWeaponAction" and action.item:getID() == id then

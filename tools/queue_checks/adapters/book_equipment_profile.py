@@ -1,0 +1,169 @@
+"""Bind borrowed-return equipment measurements to the unchanged live action trajectory."""
+import json
+import math
+import re
+from statistics import median
+
+
+MARKERS = re.compile(r'\[BOOK_CONTROLS\] (EQUIPMENT_PROFILE|PERFORMANCE|BOUNDARY) ([^\n]+)')
+FRAME_SOURCE = '5262c43f69d463803a0dc1605e4e0edb8a6ae4d768b62c58feaab141a1c3c890'
+ENTRYPOINTS = ('evaluateMove', 'previewMove')
+ROLES = dict(policyInspect='ActionQueuePolicy.lua', definitionsInspect='ActionQueueDefinitions.lua',
+             matchesNative='ActionQueuePolicy.lua', executionInspect='ActionQueueExecution.lua',
+             capacityDeferred='ActionQueueExecution.lua', returnExecutionSupported='ActionQueueSettlement.lua',
+             cartInvolvement='ActionQueueCarts.lua', compatTransferPerform='ActionQueueCompat.lua')
+DECISION = {'allowed', 'reason', 'to', 'first', 'last', 'preempt', 'demote'}
+
+
+def _reference(value):
+    if not isinstance(value, str) or not value:
+        return None
+    action = re.match(r'^([A-Za-z_]\w* 0x[0-9a-fA-F]+)', value)
+    return action.group(1) if action else value
+
+
+def _count(value):
+    return type(value) is int and 0 <= value <= 1_000_000
+
+
+def _timing(value):
+    if (type(value) is not dict or set(value) != {'decision', 'samples'}
+            or type(value['decision']) is not dict or set(value['decision']) != DECISION):
+        return None
+    decision, samples = value['decision'], value['samples']
+    allowed = decision['allowed']
+    if (type(allowed) is not bool or allowed != (decision['reason'] is False)
+            or not allowed and (not isinstance(decision['reason'], str) or not decision['reason'])
+            or any(type(decision[field]) is not bool for field in ('preempt', 'demote'))
+            or any(decision[field] is not False and (not _count(decision[field]) or decision[field] < 1)
+                   for field in ('to', 'first', 'last'))
+            or type(samples) is not list or len(samples) != 20):
+        return None
+    elapsed, allocations = [], []
+    for sample in samples:
+        if type(sample) is not dict or set(sample) != {'elapsedMs', 'allocatedBytes'}:
+            return None
+        time, allocation = sample['elapsedMs'], sample['allocatedBytes']
+        if (type(time) not in (int, float) or not 0 <= time < 1_000_000 or not math.isfinite(time)
+                or (allocation is not False and (type(allocation) is not int or allocation < 0))):
+            return None
+        elapsed.append(time)
+        if allocation is not False:
+            allocations.append(allocation)
+    if allocations and len(allocations) != len(samples):
+        return None
+    return dict(decision=decision, medianMs=median(elapsed), allocatedMedianBytes=median(allocations) if allocations else None)
+
+
+def _match_trajectory(receipt, row):
+    boundary, ids, records = row.get('boundary', {}), row.get('ids', {}), row.get('records', [])
+    if not isinstance(boundary.get('queue'), list) or type(records) is not list:
+        return False
+    by_sequence = {entry.get('sequence'): entry for entry in records}
+    pickup = by_sequence.get(receipt['pickupSequence'], {})
+    returned = by_sequence.get(receipt['returnSequence'], {})
+    equip = by_sequence.get(receipt['equipSequence'], {})
+    return (receipt['itemId'] == ids.get('front', {}).get('id') and receipt['source'] == ids.get('source')
+            and receipt['queueCount'] == len(boundary['queue'])
+            and _reference(receipt['current']) == _reference(boundary.get('reader'))
+            and receipt['currentNative'] == boundary.get('native')
+            and pickup.get('role') == 'pickup' and pickup.get('item') == receipt['itemId']
+            and type(pickup.get('performedAt')) is int and pickup['performedAt'] <= boundary.get('at', 0)
+            and returned.get('role') == 'return' and returned.get('item') == receipt['itemId']
+            and _reference(returned.get('actionRef')) == _reference(receipt['returned'])
+            and equip.get('role') == 'equip' and equip.get('item') == ids.get('pen', {}).get('id')
+            and _reference(equip.get('actionRef')) == _reference(receipt['equip'])
+            and any(entry.get('sequence') == receipt['returnSequence'] and entry.get('nativeRef') is False for entry in boundary['queue'])
+            and any(entry.get('sequence') == receipt['equipSequence'] and entry.get('nativeRef') is False for entry in boundary['queue']))
+
+
+def _validate(receipt, row, selection):
+    expected = dict(schema=1, scope='live-borrowed-return-equipment-decision', kind=selection['kind'], mode=selection['mode'],
+        readOnly=True, trajectoryUnchanged=True, observerRestoredBeforeTiming=True, timer='System.nanoTime',
+        allocationScope='current-jvm-thread-lua-invocation', warmup=3, measuredSamples=20, assessment='not-assessed')
+    if (set(receipt) != set(expected) | {'case', 'current', 'currentNative', 'equip', 'returned', 'pickupSequence',
+            'returnSequence', 'equipSequence', 'itemId', 'queueCount', 'source', 'loan', 'sourceEvidence', 'trace', 'timing'}
+            or any(type(receipt.get(k)) is not type(v) or receipt[k] != v for k, v in expected.items())
+            or any(not _count(receipt[key]) or receipt[key] == 0 for key in ('pickupSequence', 'returnSequence', 'equipSequence', 'queueCount'))
+            or any(not _reference(receipt[key]) for key in ('current', 'currentNative', 'equip', 'returned'))
+            or not _match_trajectory(receipt, row)):
+        return ['Equipment profile does not match the live native pickup/reader/return/equip trajectory'], {}
+    enabled = selection['mode'] == 'toolkit'
+    expected_loan = dict(id=receipt['itemId'], fullType=row['ids']['front']['type'], state='active', sourceExact=True,
+                         destinationExact=True, earnedPreparation=True)
+    loan = receipt['loan']
+    if (enabled and (type(loan) is not dict or set(loan) != set(expected_loan) | {'plannedReturnExact'}
+            or type(loan['plannedReturnExact']) is not bool or any(loan[k] != value for k, value in expected_loan.items()))
+            or not enabled and loan is not False):
+        return ['Equipment profile private earned borrowing evidence differs'], {}
+    exact_sources = dict(cleanUI=True, betterContainers=True, carts=True, legacyFridge=False,
+                         nativeReturn=True, returnType='ISInventoryTransferAction')
+    if (type(receipt['sourceEvidence']) is not dict or set(receipt['sourceEvidence']) != set(exact_sources)
+            or any(type(receipt['sourceEvidence'][k]) is not type(v) or receipt['sourceEvidence'][k] != v for k, v in exact_sources.items())):
+        return ['Equipment profile selected source adoption differs'], {}
+    trace = receipt['trace']
+    if (type(trace) is not dict or set(trace) != {'restored', 'scope', 'frameSource', 'roles', 'producers', 'counts'}
+            or trace['scope'] != 'disposable-native-lua-frame-entry' or trace['restored'] is not True
+            or trace['frameSource'] != FRAME_SOURCE
+            or trace['roles'] != {name: dict(source=filename, mod='PZSurvivorToolkit') for name, filename in ROLES.items()}):
+        return ['Equipment profile frame restoration or source-owned role bindings differ'], {}
+    producers = trace['producers']
+    sources = dict(equip={'ISInventoryPaneContextMenu.lua'}, read={'ActionQueueOperations.lua'},
+                   transfer={'ISInventoryTransferAction.lua', 'CartTransferInterceptor.lua'},
+                   transferPerform={'ISInventoryTransferAction.lua', 'ActionQueueCompat.lua', 'Nested.lua',
+                                    'Proximity_ISInventoryTransferAction.lua', 'TransferRestrictions.lua', 'VisualUpdateQueue.lua'},
+                   cleanPane={'ISInventoryPane.lua'})
+    if (type(producers) is not dict or set(producers) != set(sources)
+            or any(type(producers[key]) is not dict or set(producers[key]) != {'source', 'mod'}
+                   or not isinstance(producers[key]['source'], str) or producers[key]['source'] not in names
+                   for key, names in sources.items()) or producers['cleanPane']['mod'] != 'CleanUI'):
+        return ['Original equipment, Better Containers transfer, or CleanUI callback provenance differs'], {}
+    scopes, timing = trace['counts'], receipt['timing']
+    if (type(scopes) is not dict or set(scopes) != set(ENTRYPOINTS)
+            or type(timing) is not dict or set(timing) != set(ENTRYPOINTS)):
+        return ['Missing exact authoritative/advisory equipment measurements'], {}
+    issues, results = [], {}
+    metrics = {m['name']: m for m in row.get('performance', {}).get('metrics', [])}
+    for name in ENTRYPOINTS:
+        call = scopes[name]
+        if (type(call) is not dict or set(call) != {'roles', 'sources'} or type(call['roles']) is not dict
+                or set(call['roles']) != set(ROLES) or any(not _count(v) for v in call['roles'].values())
+                or type(call['sources']) is not dict or not call['sources'] or any(not _count(v) or v == 0 for v in call['sources'].values())):
+            issues.append(f'Malformed actual Lua call counts ({name})')
+            continue
+        measured = _timing(timing[name])
+        normal = metrics.get(name, {}).get('firstDecision', {})
+        if not measured or any(measured['decision'][key] != normal.get(key) for key in ('allowed', 'reason')):
+            issues.append(f'Clean equipment timing differs from the original natural bank ({name})')
+            continue
+        count = call['roles']
+        if enabled and (not measured['decision']['allowed'] or not count['executionInspect']
+                or not count['capacityDeferred'] or count['returnExecutionSupported'] < 2):
+            issues.append(f'Positive equipment decision did not establish both live private eligibility observations ({name})')
+        if not enabled and (measured['decision']['reason'] != 'unavailable' or count['returnExecutionSupported']):
+            issues.append(f'Queue-off equipment decision exceeded its disabled scope ({name})')
+        results[name] = dict(measured, counts=call)
+    return issues, results
+
+
+def analyze(text, selection, rows):
+    events = [(marker, json.loads(payload)) for marker, payload in MARKERS.findall(text)]
+    if any(type(value) is not dict for _, value in events):
+        return ['Malformed equipment profile log record'], {}
+    receipts = [value for marker, value in events if marker == 'EQUIPMENT_PROFILE']
+    if selection.get('options', {}).get('equipment_loan_profile') is not True:
+        return (['Unrequested live equipment profile'] if receipts else []), {}
+    if [value.get('case') for value in receipts] != selection.get('cases'):
+        return ['Missing, duplicate, foreign or reordered live equipment profiles'], {}
+    issues, evidence = [], []
+    for receipt in receipts:
+        case = receipt['case']
+        markers = [marker for marker, value in events if value.get('case') == case]
+        row = next((value for value in rows if value.get('id') == case), {})
+        if markers != ['EQUIPMENT_PROFILE', 'PERFORMANCE', 'BOUNDARY']:
+            issues.append(f'{case}: Equipment trace and clean samples must precede the natural bank and real gesture')
+            continue
+        errors, summary = _validate(receipt, row, selection)
+        issues.extend(case + ': ' + error for error in errors)
+        evidence.append(dict(receipt=receipt, observations=summary))
+    return issues, dict(assessment='not-assessed', measurementScope='live-equipment-decision-with-earned-return', cases=evidence)

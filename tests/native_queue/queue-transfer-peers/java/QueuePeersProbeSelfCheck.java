@@ -272,7 +272,46 @@ public final class QueuePeersProbeSelfCheck {
             exposer.exposeGlobalObjectFunction(env,first,zombie.inventory.InventoryItem.class.getMethod("getID"),"nativeFirstId");
             exposer.exposeGlobalObjectFunction(env,second,zombie.inventory.InventoryItem.class.getMethod("getID"),"nativeSecondId");
             check(env.rawget("nativeFirstId") instanceof se.krka.kahlua.integration.expose.LuaJavaInvoker,"real native invoker missing");
-            env.rawset("actor",actor); zombie.Lua.LuaManager.env=env; Main.partialBindings();
+            env.rawset("actor",actor); zombie.Lua.LuaManager.env=env;
+            var peer=(zombie.characters.IsoPlayer)unsafe.allocateInstance(zombie.characters.IsoPlayer.class);
+            actor.username="client1"; peer.username="client2";
+            var firstShelf=(zombie.inventory.ItemContainer)unsafe.allocateInstance(zombie.inventory.ItemContainer.class);
+            var secondShelf=(zombie.inventory.ItemContainer)unsafe.allocateInstance(zombie.inventory.ItemContainer.class);
+            var inventoryField=fixtureField(zombie.characters.IsoGameCharacter.class,"inventory");
+            inventoryField.set(actor,unsafe.allocateInstance(zombie.inventory.ItemContainer.class));
+            inventoryField.set(peer,unsafe.allocateInstance(zombie.inventory.ItemContainer.class));
+            env.rawset("peer",peer); env.rawset("firstShelf",firstShelf); env.rawset("secondShelf",secondShelf);
+            env.rawset("actorRoot",actor.getInventory());
+            check(env.rawget("queuePeersContentionArm")==null && env.rawget("queuePeersContentionTake")==null,
+                "fresh authority unexpectedly received a client loading export");
+            zombie.network.GameClient.client=false; zombie.network.GameServer.server=true;
+            source.setBoolean(null,false);
+            Main.managerUpdated();
+            check(env.rawget("queuePeersContentionArm")==null && env.rawget("queuePeersContentionTake")==null,
+                "unsupported authority received cost bindings");
+            source.setBoolean(null,true);
+            Main.managerUpdated();
+            var costArm=env.rawget("queuePeersContentionArm"); var costTake=env.rawget("queuePeersContentionTake");
+            check(costArm instanceof se.krka.kahlua.vm.JavaFunction && costTake instanceof se.krka.kahlua.vm.JavaFunction,
+                "manager update did not install the authoritative Lua cost bindings");
+            Main.managerUpdated();
+            check(env.rawget("queuePeersContentionArm")==costArm && env.rawget("queuePeersContentionTake")==costTake,
+                "manager tick replaced the existing export");
+            var costScript=compileOrigin("""
+                local function arm(second, shelf)
+                    return queuePeersContentionArm('disjoint-returns','queue-peers:1794236736919:1',1,
+                        actor,nativeFirstId(),shelf,second,nativeSecondId(),secondShelf)
+                end
+                if arm(actor,firstShelf) or arm(peer,actorRoot) or not arm(peer,firstShelf)
+                   or arm(peer,firstShelf) or queuePeersContentionTake('foreign-token') then return false end
+                local result=queuePeersContentionTake('queue-peers:1794236736919:1')
+                return result.role=='server' and result.case=='disjoint-returns' and result.sourceExact
+                    and #result.attempts==0 and not queuePeersContentionTake('queue-peers:1794236736919:1')
+                ""","authority-cost-boundary.lua",env);
+            check(Boolean.TRUE.equals(thread.call(costScript,new Object[0])) && !ContentionCosts.active(),
+                "authority could not arm and retire exact cost scope, or accepted foreign actors/endpoints");
+            zombie.network.GameClient.client=true; zombie.network.GameServer.server=false;
+            Main.partialBindings();
             env.rawset("checkNumberClass",(se.krka.kahlua.vm.JavaFunction)(frame,count)->frame.push(frame.get(0) instanceof Double && frame.get(1) instanceof Double));
             check(Boolean.TRUE.equals(thread.call(compileOrigin("return checkNumberClass(nativeFirstId(),nativeSecondId())","arm-boundary.lua",env),new Object[0])),
                 "actual InventoryItem.getID converter does not return Double");
@@ -319,6 +358,7 @@ public final class QueuePeersProbeSelfCheck {
             if (oldAddress==null) zombie.network.GameServer.PlayerToAddressMap.remove(actor); else zombie.network.GameServer.PlayerToAddressMap.put(actor,oldAddress);
         }
         System.out.println("PASS real native InventoryItem.getID/LuaJavaInvoker converter boundary, client connected/server fullyConnected roles and identity/GUID/disconnect fences (no requests)");
+        System.out.println("PASS source-bound Host manager exports and two-actor Kahlua cost arming without game state");
     }
     public static void main(String[] sources) throws Exception {
         check(Main.sourceSupported(),"exact supported native source required");
@@ -375,10 +415,11 @@ public final class QueuePeersProbeSelfCheck {
         check(calls.getOrDefault("update:managerUpdated",0)==1,"one passive manager exit/export");
         check(calls.getOrDefault("update:partialUpdateEnter",0)==1,"one pre-native-update competing move");
         check(calls.getOrDefault("update:partialUpdateExit",0)==1,"one unchanged native result observation");
-        check(calls.getOrDefault("processServer:partialServerEnter",0)==1,"one real admission entry");
-        check(calls.getOrDefault("processServer:partialServerExit",0)==1,"one real admission result");
-        check(calls.getOrDefault("write:partialWrite",0)==1,"one passive response serialization observation");
-        check(calls.size()==12,"unexpected injection "+calls);
+        check(calls.getOrDefault("processServer:beginServerObservation",0)==1,"one real admission entry");
+        check(calls.getOrDefault("processServer:finishServerObservation",0)==1,"one real admission result");
+        check(calls.getOrDefault("write:beginWriteObservation",0)==1,"one passive response serialization observation");
+        check(calls.getOrDefault("write:finishWriteObservation",0)==1,"one serialization boundary exit");
+        check(calls.size()==13,"unexpected injection "+calls);
         boolean rejected=false;
         try { Main.weave("zombie/core/TransactionManager",resource("zombie/core/Transaction"),Main.class.getClassLoader()); }
         catch (RuntimeException expected) { rejected=true; }

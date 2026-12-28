@@ -1,8 +1,9 @@
 if not isServer()then return end
-local F=require 'QueueRecovery'
 local P=require 'QueueEnergyPlacement'
 local JSON=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
+local itemFixture=require 'QueueRecoveryItems'
+local F=itemFixture.isItemCase(config.cases[1]) and itemFixture or require 'QueueRecovery'
 local state,pending;local index=1
 local function raw(event,value)print('[QUEUE_RECOVERY] '..event..' '..JSON.encode(value))end
 local function fail(player,error)

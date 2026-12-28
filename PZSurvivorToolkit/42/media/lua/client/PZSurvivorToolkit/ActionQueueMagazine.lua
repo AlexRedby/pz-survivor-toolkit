@@ -13,9 +13,13 @@ local classChain=Proof.nativeActionClassChain
 local ammoOutput=Firearms and Firearms.ammoOutput
 local bulk=Toolkit.BulkFirearms
 local bulkBinding=bulk and bulk.magazineUnloadBinding
+local rootBinding=bulk and bulk.magazineRootBinding
 local source='native.ISUnloadBulletsFromMagazine'
 local snapshot,registered
 local matches,inspect,install
+local settlement=Toolkit.ActionQueueSettlement
+local nativePlanLease=settlement and settlement.nativePlanLease
+local skipUnavailable
 local ownNames={'isValid','start','update','isLocal','updateLoadingTime','initVars','serverStop',
  'serverStart','getDuration','complete','animEvent','stop','perform','new'}
 local directBaseNames={'new','stop','perform'}
@@ -43,6 +47,7 @@ local function unchanged(constructing)
  if not chain(constructing)or not snapshot or not snapshot.trusted
   or PZSurvivorToolkit~=Toolkit or Toolkit.ActionQueueMagazine~=Magazine
   or Magazine.matches~=matches or Magazine.inspect~=inspect or Magazine.install~=install
+  or Magazine.skipUnavailable~=skipUnavailable
   or ISUnloadBulletsFromMagazine~=class or ISReloadWeaponAction~=reload
   or Toolkit.ActionQueueFirearms~=Firearms or not actualMeta(Firearms,nil)
   or Firearms.ammoOutput~=ammoOutput or not from(ammoOutput,'ActionQueueFirearms.lua')then return false end
@@ -134,6 +139,45 @@ inspect=function(action)
   effects={{field='ammoCount',set=0}},bounds={ammoCount={min=0,max=maximum}}}}}
  return result
 end
+-- The next native start guard would reject an absent exact input and reset
+-- the whole queue. Return only the unsubmitted owned singleton to its caller
+-- for retirement at the ordinary completion/advancement boundary.
+skipUnavailable=function(queue,current)
+ local list,actor=queue.queue,current.character
+ local following,tail=list[2],list[3]
+ if #list~=3 or queue.current~=current or list[1]~=current
+  or not current.toolkitMagazineUnloadGuard or not following.toolkitMagazineUnloadGuard
+  or not tail.toolkitMagazineUnloadGuard or isServer()or not Toolkit.Settings.actionQueue()
+  or not settlement or Toolkit.ActionQueueSettlement~=settlement or settlement.nativePlanLease~=nativePlanLease
+  or not from(nativePlanLease,'ActionQueueSettlement.lua')then return end
+ if queue.character~=actor or ISTimedActionQueue.queues[actor]~=queue
+  or getSpecificPlayer(actor:getPlayerNum())~=actor or actor:isDead()or actor:isAsleep()
+  or actor:isPlayerMoving()or actor:pressedMovement(false)then return end
+ local lease,tailLease=nativePlanLease(queue,following),nativePlanLease(queue,tail)
+ if type(lease)~='function'or type(tailLease)~='function'or not pending(following)or not pending(tail)then return end
+ local active,activeOwned=shape(current)
+ local valid,owned,id=shape(following)
+ if not active or not activeOwned or not current.action or current.action:getTable()~=current
+  or current.action:hasStalled()or not finite(current.ammoCountStart)or current.ammoCountStart<=0
+  or not valid or not owned or not finite(id)or id%1~=0 or id==-1 or following.character~=actor
+  or tail.character~=actor or not inspect(tail)or bulk.magazineRootBinding~=rootBinding
+  or not from(rootBinding,'BulkFirearms.lua')then return end
+ local root,item=actor:getInventory(),following.magazine
+ local activeRoot,activeID,activeContainer=rootBinding(current,Proof.own(current,'isValidStart'))
+ local lostRoot,lostID,lostContainer=rootBinding(following,Proof.own(following,'isValidStart'))
+ local tailRoot,tailID,tailContainer=rootBinding(tail,Proof.own(tail,'isValidStart'))
+ if not activeRoot or not lostRoot or not tailRoot or activeContainer~=root or lostContainer~=root
+  or tailContainer~=root or lostID~=id or activeID==id or activeID==tailID or id==tailID then return end
+ local paid= current.magazine
+ if not instanceof(root,'ItemContainer')or root:getParent()~=actor or root:getContainingItem()
+  or getClassSimpleName(item)~='ComboItem'or item:getID()~=id or not ammoOutput(item)
+  or item:isFavorite()or actor:isEquipped(item)or item:getContainer()~=nil or item:getWorldItem()
+  or paid:getID()~=activeID or paid:getContainer()~=root or root:getItemById(activeID)~=paid
+  or paid:getCurrentAmmoCount()~=0 or root:getItemById(tailID)~=tail.magazine
+  or root:getItemWithID(id)or root:getItemById(id)or root:containsID(id)then return end
+ -- Reentrant inventory observations cannot select a different row or token.
+ if actor:getInventory()==root and lease()and tailLease()then return following end
+end
 install=function()
  if snapshot then return unchanged(true)end
  if not chain(true)then snapshot={trusted=false};return false end
@@ -179,7 +223,7 @@ install=function()
   else enumSlots[#enumSlots+1]={owner=owner,name=spec[2],value=owner[spec[2]]}end
  end
  local bulkTrusted=bulk and type(bulkBinding)=='function'and from(bulkBinding,'BulkFirearms.lua')
-  and Proof.matches('media/lua/client/PZSurvivorToolkit/BulkFirearms.lua',2055795854,'PZSurvivorToolkit',true)
+  and Proof.matches('media/lua/client/PZSurvivorToolkit/BulkFirearms.lua',2990004893,'PZSurvivorToolkit',true)
  snapshot={trusted=trusted,classMethods=classMethods,baseMethods=baseMethods,inherited=inherited,
   reload=helpers,validStart=validStart,enumSlots=enumSlots,bulkTrusted=bulkTrusted}
  if not registered then
@@ -190,5 +234,6 @@ install=function()
  return unchanged(true)
 end
 Magazine.matches,Magazine.inspect,Magazine.install=matches,inspect,install
+Magazine.skipUnavailable=skipUnavailable
 if Events and Events.OnGameStart then Events.OnGameStart.Add(install)end
 return Magazine

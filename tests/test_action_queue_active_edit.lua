@@ -424,6 +424,57 @@ do
     assert(demoted.status=='observed'and demoted.projection.status=='allowed'
         and demoted.nodes[2].action==setting and demoted.nodes[3].kind=='resume')
 
+    -- The priority lifetime fixture requests an actual power-off. A second
+    -- SetVolume can be reordered, but power-off would invalidate the original
+    -- setter's native on-state prerequisite. Layouts retain the same setter.
+    data.getIsBatteryPowered=function()return false end
+    data.canBePoweredHere=function()return true end
+    local power=ISRadioAction:new('ToggleOnOff',player,tv)
+    power.toolkitQueueOperation={}
+    power.toolkitQueuePriority='urgent'
+    assert(power:isValidToggleOnOff() and setting:isValidSetVolume())
+    queue.queue[4]=volume()
+    assert(not policy.priorityIntent(queue,queue.queue[4],true).reason
+        and policy.evaluatePriority(queue,queue.queue[4],true).allowed,
+        'the former duplicate SetVolume fixture must remain legal')
+    for _,size in ipairs({4,32})do
+        for i=4,size-1 do queue.queue[i]=volume()end
+        queue.queue[size]=power
+        for _,name in ipairs({'priorityIntent','evaluatePriority'})do
+            local decision=policy[name](queue,power,true)
+            assert(decision.reason=='edit_required_state'and rawequal(decision.blocker,setting)
+                and rawequal(decision.resource,tv)and not decision.allowed and not decision.candidate,
+                name..' should refuse power-off before the exact SetVolume at '..size..': '..tostring(decision.reason))
+        end
+    end
+    local fixturePath='/tests/native_queue/book-controls/client/QueueBookPriorityLifetime.lua'
+    local lifetime=assert(loadfile(ProjectRoot..fixturePath))()
+    local temporary={}
+    for i=4,32 do
+        queue.queue[i]=volume()
+        temporary[#temporary+1]=queue.queue[i]
+    end
+    local watch,costs=bookControlsWatch,bookControlsDecisionCosts
+    bookControlsWatch=function()end
+    bookControlsDecisionCosts=function()return 0,0,0,0 end
+    local failure={}
+    power.toolkitQueuePriority=nil
+    for _,size in ipairs({4,32})do
+        local ok,reason=pcall(lifetime.observe,PZSurvivorToolkit,queue,temporary,power,setting,function()
+            if #queue.queue==size then error(failure,0)end
+            return 0
+        end)
+        assert(not ok and rawequal(reason,failure),'priority bank should propagate the original timing failure')
+        assert(#queue.queue==32 and queue.queue[1]==current and queue.queue[2]==setting and queue.queue[3]==tail
+            and queue:indexOf(power)==-1 and power.toolkitQueuePriority==nil,'failed priority bank leaked its control')
+        for offset,action in ipairs(temporary)do
+            assert(rawequal(queue.queue[3+offset],action),'failed priority bank changed the original timing suffix')
+        end
+    end
+    bookControlsWatch,bookControlsDecisionCosts=watch,costs
+    for i=4,32 do queue.queue[i]=nil end
+    assert(data:getIsTurnedOn()and not power.action and not setting.action,'priority proof executed a native control')
+
     local nativeHelper=setting.performSetVolume
     setting.performSetVolume=function()error('foreign mode helper must not run')end
     local changedCallback=observation(setting,current)

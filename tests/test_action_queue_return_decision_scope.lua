@@ -52,7 +52,7 @@ local adapters=f.project('ActionQueueEditAdapters');local originalRequire=requir
 require=function(name)if name=='PZSurvivorToolkit/ActionQueueEditAdapters'then return adapters end;return originalRequire(name)end
 local transferAdapter=require('PZSurvivorToolkit/ActionQueueItemEditAdapters')
 local transferDomain='item';local transferDevice
-transferAdapter.transfer=function(action)return {version=1,complete=true,resources={{domain=transferDomain,key=transferDevice or action.item:getID()}}}end
+transferAdapter.transfer=function(action)return {version=1,complete=true,capacity='external',resources={{domain=transferDomain,key=transferDevice or action.item:getID()}}}end
 local policy=f.project('ActionQueuePolicy')
 loadfile=ordinaryLoadfile
 local player=f.player;player.class='IsoPlayer'
@@ -167,8 +167,9 @@ assert(full.edit and full.edit.resources[1].domain=='device','tail-only footprin
 -- An unowned/changed adapter cannot borrow the projection specialization.
 local originalRadio=adapters.radio
 adapters.radio=function()return {resources={{domain='item',key=book:getID()}}}end
-assert(not policy.evaluateMove(queue,equip,reader).allowed,'changed adapter bypassed shared item edit')
+assert(not policy.evaluateMove(queue,equip,reader,false,context).allowed,'reused context hid the changed source adapter')
 adapters.radio=originalRadio
+assert(policy.evaluateMove(queue,equip,reader,false,context).allowed,'reused context retained the changed source adapter')
 -- A matching device-domain transfer edit forces the full shared-resource gate.
 transferDomain='device';transferDevice=queue.queue[32].device;Counters={}
 assert(not policy.evaluateMove(queue,equip,reader).allowed,'interacting device edit borrowed the elision')

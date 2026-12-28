@@ -83,7 +83,8 @@ ArrayList={new=function()return list()end}
 NC_InputUseFilter={repairZeroUseAssignments=function()end,requiresPositiveUses=function()return false end,
  contributes=function()return true end}
 NC_RecipeAtHandBenefit={isRequiredForCraft=function()return false end,clearUnneededActionItem=function()end}
-NC_BatchInputSelection={capture=function()return {}end,apply=function()return true end}
+NC_BatchInputSelection={capture=function()return {}end,apply=function()return true end,
+ hasExplicitKeep=function()return false end,applyKeep=function()return true end}
 NC_ExtendedCraftCount={getPossibleCraftCount=function()return 1 end}
 NC_BatchGameSpeed={track=function(panel)panel.tracked=true end,untrack=function(panel)panel.untracked=true end}
 NC_OutputDestination={cancel=function(panel)
@@ -271,6 +272,12 @@ local function fixture(single,ordinary,options)
   isCraftActionInProgress=function()return false end,
   canPerformCurrentRecipe=function()return true end,setManualSelectInputs=function()end,clearManualInputs=function()end,
   setManualInputsFor=function(_,script,items)script.selected=items;return true end}
+ if options.reselectRoot then
+  function logic:refresh()
+   local replacement=item(options.reselectRoot=='new-id' and 50 or bagTool.id,root)
+   if options.reselectRoot~='stale-id'then inputs[1],scripts[1].item=replacement,replacement end
+  end
+ end
  local panel=setmetatable({player=player,logic=logic,craftTimes=1,progressiveCraftBatch={useVanillaTransfers=true},
   allCompatibleConsumables=options.allCompatible==true,outputDestination={mode=options.outputMode or 'inventory'},
   quantityInput={setText=function(self,text)self.text=text end},
@@ -1809,6 +1816,29 @@ function adapterSingleBehavior(source)
  NC_CraftActionPanel.onNCInputTransferCancelled=function()error('unreviewed cancellation')end
  assert(not behavior.inspect(changed.barrier),'changed native cancellation retained authority')
 end
+function adapterInitialReselection(source)
+ local behavior=NeatNativeFixture.installAdapter(source)
+ local exact=fixture(true,true,{waiting=true,rootInputs=true})
+ assert(behavior.matches(exact.barrier),'unchanged native inputs lost pending ownership')
+ for _,change in ipairs({'same-id','new-id','stale-id'})do
+  local f=fixture(true,true,{waiting=true,rootInputs=true,reselectRoot=change})
+  local selected=f.panel.ncIterationInputs[1].items[1]
+  assert((selected.item==f.bagTool)==(change=='stale-id'),'native refresh had unexpected object selection')
+  assert(f.root.items[selected.id]~=f.bagTool,'fixture lacked a distinct canonical object')
+  assert(not behavior.matches(f.barrier),'changed initial root allocation gained pending ownership')
+  -- The stock continuation consumes the current canonical item even when
+  -- its earlier snapshot still names an old wrapper for the same ID.
+  if change=='stale-id'then
+   f.panel.logic.refresh=nil
+   f.scripts[1].item=f.root.items[selected.id]
+  end
+  assert(table.remove(f.player.queue.queue,1)==f.independent)
+  f.player.queue.current=f.barrier
+  NeatNativeFixture.crossBarrier(f)
+  assert(f.panel.logic.handcraftCreated==1,'unsupported allocation no longer follows the native continuation')
+ end
+end
+
 function adapterWaitingCancelOnly(source,mode,letContinue,consume)
  local behavior=NeatNativeFixture.installAdapter(source)
  local f=fixture(true,true,{waiting=true,outputMode=mode,consumeFromItem=consume and ResourceType[consume]})

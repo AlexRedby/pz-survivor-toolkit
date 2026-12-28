@@ -36,12 +36,16 @@ end
 function B.cleanup(s,F)
  assert(s.verified and s.player:getInventory()==s.root,'unverified body cleanup')
  local makeup=s.root:getItemById(s.ids.makeup.id)
- if s.case=='body-cancel'then
+ if s.case=='body-cancel'or s.case=='body-water-limited'then
   assert(makeup and s.player:getWornItem(ItemBodyLocation.MAKE_UP_EYES)==makeup,'canceled body makeup identity changed')
   s.player:setWornItem(ItemBodyLocation.MAKE_UP_EYES,nil)
   if isServer()then sendClothing(s.player,ItemBodyLocation.MAKE_UP_EYES,nil)end
  else assert(not makeup and not s.player:getWornItem(ItemBodyLocation.MAKE_UP_EYES),'completed body makeup survived')end
- for _,id in ipairs({s.ids.soap.id,s.ids.book,s.ids.makeup.id})do
+ local owned={s.ids.soap.id,s.ids.book,s.ids.makeup.id}
+ if s.ids.bodySoapTransition then
+  owned[#owned+1]=s.bodySoapMenu.issued[2].id;owned[#owned+1]=s.bodySoapRunning.issued[1].id
+ end
+ for _,id in ipairs(owned)do
   local item=s.root:getItemById(id)
   if item then assert(item:getContainer()==s.root and not s.player:isEquipped(item),'body owned item changed');s.root:Remove(item);if isServer()then sendRemoveItemFromContainer(s.root,item)end end
  end
@@ -50,6 +54,9 @@ function B.cleanup(s,F)
 end
 function B.prepare(player,case,F,stand)
  if isServer()then assert(require('PZSurvivorToolkit/SourceProof').closure(ISWashYourself.removeMakeup,'WashMakeupSync.lua'),'native Host makeup removal notification fix is not installed')end
+ require 'TimedActions/WMI_WashYourself'
+ assert(require('PZSurvivorToolkit/SourceProof').matches('media/lua/shared/TimedActions/WMI_WashYourself.lua',3094612012,'WashFix',true),
+  'current WashFix body source differs')
  assert(B.isCase(case));dryPreparation();local root=player:getInventory();local s={player=player,root=root,case=case}
  for _,slot in ipairs(slots())do assert(not player:getWornItem(slot),'fresh body fixture already wears makeup')end
  if stand then
@@ -62,7 +69,7 @@ function B.prepare(player,case,F,stand)
   assert(s.sink:getFluidAmount()==1 and fluid:getAmount()==1,'native limited-water seed differs');s.sinkSpec.amount=1
  end
  local visual=player:getHumanVisual();assert(BloodBodyPartType.MAX:index()==18,'current native body enum differs')
- for i=0,BloodBodyPartType.MAX:index()-1 do local part=BloodBodyPartType.FromIndex(i);visual:setBlood(part,i==0 and .15 or 0);visual:setDirt(part,i<2 and .10 or 0)end
+ for i=0,BloodBodyPartType.MAX:index()-1 do local part=BloodBodyPartType.FromIndex(i);visual:setBlood(part,i==0 and .85 or 0);visual:setDirt(part,i==0 and .75 or i==1 and .65 or 0)end
  local soap,book
  if stand then
   soap=assert(root:getItemById(stand.ids.soap.id),'mixed stand soap missing');book=assert(root:getItemById(stand.ids.book),'mixed stand book missing')
@@ -75,10 +82,10 @@ function B.prepare(player,case,F,stand)
  player:resetModelNextFrame()
  book:setAlreadyReadPages(book:getNumberOfPages()-1);player:setAlreadyReadPages(book:getFullType(),book:getNumberOfPages()-1)
  local body=B.snapshot(player);assert(body.parts[1].blood>0 and body.parts[1].dirt>0 and body.parts[2].blood==0 and body.parts[2].dirt>0)
- assert(ISWashYourself.GetRequiredWater(player)==2 and ISWashYourself.GetRequiredSoap(player)==1,'native body seed/profile differs')
+ assert(WMI_WashYourself.GetRequiredWater(player)==2 and WMI_WashYourself.GetRequiredSoap(player)==1,'current WashFix body seed/profile differs')
  s.ids={case=case,actorId=player:getOnlineID(),sink=s.sinkSpec,soap={id=soap:getID(),kind=soap:getFullType(),uses=soap:getCurrentUses()},
   weather=B.weather(),makeup={id=makeup:getID(),kind=makeup:getFullType(),slot=tostring(ItemBodyLocation.MAKE_UP_EYES)},body=body,book=book:getID(),
-  requiredWater=2,requiredSoap=1,expectedDuration=case=='body-water-limited'and 70 or 140,allIds=ids(root)}
+  requiredWater=2,requiredSoap=1,expectedDuration=case=='body-water-limited'and 70 or 140,bodySource='WMI_WashYourself',allIds=ids(root)}
  if isServer()then
   if not stand then sendAddItemToContainer(root,soap);sendAddItemToContainer(root,book)end
   sendAddItemToContainer(root,makeup)
@@ -140,7 +147,7 @@ function B.resolve(player,meta,F)
 end
 function B.verify(s,F)
  local root,meta=s.root,s.ids;local soap=root:getItemById(meta.soap.id);local book=root:getItemById(meta.book);local makeup=root:getItemById(meta.makeup.id)
- local depleted=s.case=='mixed-partial'
+ local depleted=s.case=='mixed-partial'or meta.bodySoapTransition
  if depleted and soap or not depleted and(not soap or soap:getContainer()~=root)
   or not book or book:getContainer()~=root or F.resolveSink(meta.sink)~=s.sink then return nil,'body resources differ'end
  if book:getAlreadyReadPages()~=book:getNumberOfPages()then return nil,'body independent reader incomplete'end
@@ -151,6 +158,12 @@ function B.verify(s,F)
   makeup={id=meta.makeup.id,kind=meta.makeup.kind,slot=meta.makeup.slot,rootCount=makeup and makeup:getContainer()==root and 1 or 0,totalCount=count(root,meta.makeup.id),worn=B.makeupIdentity(s.player,meta)},
   sink={source=meta.sink,amount=s.sink:getFluidAmount(),fluidAmount=fluid:getAmount(),pureWater=fluid:isPureFluid(Fluid.Water),moved=s.sink:isMovedThumpable(),
    usesExternalWaterSource=s.sink:getUsesExternalWaterSource(),canBeWaterPiped=s.sink:getModData().canBeWaterPiped,inputLocked=fluid:isInputLocked()}}
+ if meta.bodySoapTransition then
+  local soap=require 'QueueWashingBodySoap'
+  r.bodySoapsAfter=soap.final(s)
+  if not r.bodySoapsAfter then return nil,'body soap rotation was not observed on this peer'end
+  r.bodySoapMenu,r.bodySoapRunning=s.bodySoapMenu,s.bodySoapRunning
+ end
  s.verified=true;return r
 end
 return B

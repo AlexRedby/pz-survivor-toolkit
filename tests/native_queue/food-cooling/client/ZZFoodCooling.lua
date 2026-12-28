@@ -1,3 +1,4 @@
+if require('QueueTestSelection').cases[1]=='world-food-replacement' then return end
 require 'TimedActions/ISPlugGenerator'
 require 'TimedActions/ISActivateGenerator'
 require 'TimedActions/ISInventoryTransferAction'

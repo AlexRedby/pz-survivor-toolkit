@@ -10,6 +10,7 @@ local fill, player, queued = nil, nil, {}
 local nativeCalls = {gun = 0, magazine = 0, part = 0}
 local unloadEnabled, attachmentsEnabled, dead = true, true, false
 PZSurvivorToolkit = {Settings = {
+    actionQueue = function() return true end,
     bulkUnload = function() return unloadEnabled end,
     bulkRemoveAttachments = function() return attachmentsEnabled end,
 }}

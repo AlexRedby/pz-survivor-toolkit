@@ -8,6 +8,7 @@ import shutil
 from .. import report
 from ..placement import validate as validate_placement
 from ..mod_selection import metadata, mod_ids
+from . import device_target_loss_encoded as encoded
 
 MODS = mod_ids(metadata(Path(__file__).resolve().parents[3] / 'SurvivorQoL-selected.ini')['Mods'])
 CASES = ('tv-remove', 'tv-move', 'radio-remove', 'radio-move')
@@ -30,7 +31,8 @@ def definitions():
         scenario_actions={'world-device-target-loss': dict(mods=MODS, checks={
             'cancel-waiting': {c: {'effectsVerified': True, 'pendingRequestsVerified': True} for c in ALL_CASES}},
             scope='; '.join(LIMITS))}, cases=[dict(id=c, producer='fixture', capability='capture',
-                kinds=['sp', 'mp'], modes=['native', 'toolkit'], languages=['EN']) for c in ALL_CASES])}
+                kinds=['mp'] if c == encoded.CASE else ['sp', 'mp'], modes=['native', 'toolkit'], languages=['EN'])
+                for c in (*ALL_CASES, encoded.CASE)])}
 
 
 def validate(selection):
@@ -38,6 +40,14 @@ def validate(selection):
     options = selection.get('options', {})
     expectation = options.get('device_target_loss_expect', 'capture')
     walk_bank = options.get('device_target_loss_walk', False)
+    if cases == [encoded.CASE]:
+        if (selection.get('kind') != 'mp' or selection.get('mode') not in ('native', 'toolkit')
+                or selection.get('languages') != ['EN'] or type(selection.get('clients')) is not int
+                or selection['clients'] != 1 or selection.get('mods') != MODS or options.get('world_template')
+                or options.get('seed_run') or expectation != 'capture' or walk_bank is not False
+                or options.get('mp_host') is not True):
+            raise ValueError('Encoded world-device replacement requires isolated fresh one-client EN menu Host capture')
+        return
     if (not isinstance(cases, list) or not cases or cases != [c for c in ALL_CASES if c in cases]
             or type(walk_bank) is not bool or walk_bank and cases != list(ALL_CASES)
             or not walk_bank and any(c in WALK_CASES for c in cases)
@@ -51,10 +61,11 @@ def validate(selection):
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
+    diagnostic = [Path(encoded.__file__), *encoded.sources(root)] if selection['cases'] == [encoded.CASE] else []
     return [*sorted((root / 'device-target-loss').rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
             root / 'health/shared/QueueHealthEvents.lua', root / 'support/QueueEnergyPlacement.lua',
             root / 'support/QueueCaseStages.lua',
-            Path(__file__).resolve().parents[1] / 'placement.py']
+            Path(__file__).resolve().parents[1] / 'placement.py', *diagnostic]
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
@@ -68,9 +79,13 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         shutil.copy2(root / 'support/QueueCaseStages.lua', lua / 'shared')
     runtime.setdefault('fixture', {}).update(server_ready='[STARTUP_TEST] SERVER_READY',
         failure_markers=['[QUEUE_TEST] FAIL device-target-loss'], sandbox={'Zombies': 6}, case_stages={'version': 1})
+    if selection['cases'] == [encoded.CASE]:
+        encoded.stage(root, output, game, jdk, runtime)
 
 
 def complete(selection, role, text):
+    if selection['cases'] == [encoded.CASE]:
+        return encoded.complete(role, text)
     return role == 'client1' and len(re.findall(re.escape(PREFIX) + r'COMPLETE(?:\s|$)', text)) == 1
 
 
@@ -335,6 +350,8 @@ def raw(text, marker):
 
 
 def verify(root, selection, catalog):
+    if selection['cases'] == [encoded.CASE]:
+        return encoded.verify(root, selection)
     issues, outcomes = [], []
     try:
         root = Path(root)

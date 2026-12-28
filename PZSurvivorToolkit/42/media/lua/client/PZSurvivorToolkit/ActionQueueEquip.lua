@@ -83,7 +83,7 @@ local function source(action)
   nativeSources=matches('media/lua/shared/TimedActions/ISEquipWeaponAction.lua',2424315264,nil,true)
    and matches('media/lua/shared/TimedActions/ISBaseTimedAction.lua',3104185167,nil,true)
    and matches('media/lua/client/PZSurvivorToolkit/ActionQueueHands.lua',430503623,'PZSurvivorToolkit',true)
-   and matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEffects.lua',2322122491,'PZSurvivorToolkit',true)
+   and matches('media/lua/client/PZSurvivorToolkit/ActionQueueHandEffects.lua',2574451219,'PZSurvivorToolkit',true)
    and closure(handResource,'ActionQueueHands.lua')and closure(certify,'ActionQueueHandEffects.lua')
  end
  if not nativeSources then return false end

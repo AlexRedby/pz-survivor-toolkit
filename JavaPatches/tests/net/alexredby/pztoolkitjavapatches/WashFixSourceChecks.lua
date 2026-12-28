@@ -15,7 +15,8 @@ ISBaseTimedAction = {derive = function() return {} end,
     new = function() return {setOnComplete = setCallback} end}
 ISInventoryTransferAction = {new = function(_, actor, item, source, destination)
     return {item = item, source = source, destination = destination,
-        setOnComplete = setCallback, setAllowMissingItems = noop}
+        start = noop, setOnComplete = setCallback,
+        setAllowMissingItems = function(self, allow) self.allowMissingItems = allow end}
 end}
 
 local function checkPickup(enqueue, bandage, reviewed, delayed, client)
@@ -50,7 +51,8 @@ local function checkPickup(enqueue, bandage, reviewed, delayed, client)
     enqueue(actor, sink, {}, {original})
     local pickup = queued[1]
     assert(#queued == 1 and pickup.item == original and pickup.source == bag and pickup.destination == root)
-    if pickup.start then pickup:start() end
+    assert(pickup.allowMissingItems == false, "pickup accepted missing inputs")
+    pickup:start()
     contents[1] = rival
     if not delayed then contents[2] = arrived end
     pickup.finish()

@@ -8,6 +8,7 @@ local function setup(sourceOverrides)
  env.toolkitLuaMetatableMatches=function(value,expected)return type(value)=='table'and getmetatable(value)==expected end
  local origins={};local factsByCallback={};local predicates=0;local readers=0
  local sourceOK,registryOK,idleOK,globalsOK,quietOK,tracking=true,true,true,true,true,true
+ local host=false
  local ownershipOK=true
  local readerHook,predicateHook,quietHook,recipeHook
  local factoryCalls={}
@@ -44,15 +45,25 @@ local function setup(sourceOverrides)
  env.ISRadioWindow={onEquip=radio}
  env.WPANC={BowPresentation={onEquipPrimary=presentation,onPlayerUpdate=callback('WPANC_BowPresentation.lua')},
   BowDurability={isBow=callback('WPANC_BowDurability.lua')},ArcheryContract={BowFullType='Base.Primitive_Bow',isPrimitiveBow=callback('WPANC_ArcheryContract.lua'),isPlayerCharacter=callback('WPANC_ArcheryContract.lua')},
-  BowReload={isPrimitiveBow=callback('WPANC_BowReload.lua')},BowState={onEquipPrimary=primary,onEquipSecondary=secondary}}
+  BowReload={isPrimitiveBow=callback('WPANC_BowReload.lua')},
+  BowState={onEquipPrimary=primary,onEquipSecondary=secondary,markUpdated=callback('R5_AimState.lua'),
+   EventHandlers={onEquipPrimary=primary,onEquipSecondary=secondary}}}
  env.isForceDropHeavyItem=callback('ISEquipWeaponAction.lua');env.forceDropHeavyItems=callback('ForceDropGuard.lua')
  local snapshot={primary={snow,neat,carts,fishing,radio,presentation,primary},secondary={snow,neat,radio,secondary}}
- local events={registeredCallbacks=function()return snapshot end,
-  registeredCallbacksMatch=function(value)return registryOK and value==snapshot end,
-  archeryTrackingAbsent=function()return tracking end}
+ env.require=function(name)assert(name=='PZSurvivorToolkit/SourceProof');return proof end
+ local events=assert(setfenv(assert(loadfile(root..'client/PZSurvivorToolkit/ActionQueueHandEvents.lua')),env))()
+ events.registeredCallbacks=function()return snapshot end
+ events.registeredCallbacksMatch=function(value)return registryOK and value==snapshot end
  local native=function(value,recipe)
+  predicates=predicates+1;if predicateHook then predicateHook(value,recipe)end
+  if recipe.roots then
+   assert(#recipe.roots==3 and value[1]==primary and value[2]==secondary and #value==3)
+   assert(#recipe.roots[1].captures==5 and #recipe.roots[2].captures==4,
+    'certificate queried tracking without the callback effect rules')
+   return tracking and factsByCallback[primary] and factsByCallback[secondary]
+  end
   assert(type(recipe)=='table'and #recipe.fingerprint==64)
-  predicates=predicates+1;if predicateHook then predicateHook(value,recipe)end;return factsByCallback[value]
+  return factsByCallback[value]
  end
  local idle=function()return idleOK end;local globals=function()return globalsOK end
  local quiet=function()if quietHook then quietHook()end;return quietOK end
@@ -61,7 +72,7 @@ local function setup(sourceOverrides)
  env.toolkitEquipEventDispatchIdle=idle;env.toolkitEquipGlobalsTrusted=globals;env.toolkitEquipNativeQuiet=quiet
  env.toolkitEquipHandOwnershipQuiet=ownership
  env.toolkitEquipEventDispatchApiMatches=function(value)return value==idle or value==globals or value==quiet or value==ownership end
- env.isClient=function()return false end;env.isServer=function()return false end;env.isMultiplayer=function()return false end
+ env.isClient=function()return false end;env.isServer=function()return false end;env.isMultiplayer=function()return host end
  env.instanceof=function(value,class)return type(value)=='table'and(class=='InventoryItem'and value.item==true or value.class==class)end
  env.PZSurvivorToolkit.ActionQueueHandEvents=events
  env.require=function(name)
@@ -76,7 +87,7 @@ local function setup(sourceOverrides)
   facts=factsByCallback,snow=snow,neat=neat,carts=carts,fishing=fishing,presentation=presentation,primary=primary,secondary=secondary,
   callback=callback,source=function(value)sourceOK=value end,registry=function(value)registryOK=value end,
   idle=function(value)idleOK=value end,globals=function(value)globalsOK=value end,quiet=function(value)quietOK=value end,
-  ownership=function(value)ownershipOK=value end,
+  ownership=function(value)ownershipOK=value end,host=function(value)host=value end,
   tracking=function(value)tracking=value end,readerHook=function(value)readerHook=value end,predicateHook=function(value)predicateHook=value end,
   quietHook=function(value)quietHook=value end,recipeHook=function(value)recipeHook=value end,factoryCalls=factoryCalls,counts=function()return predicates,readers end}
 end
@@ -97,6 +108,8 @@ f.ownership(false);assert(not check(),'live nested ownership path retained quiet
 f.ownership(true);assert(check())
 f.tracking(false);assert(not check(),'live prior bow tracking retained authority')
 f.tracking(true);assert(check())
+f.host(true);assert(not check(),'SP effect certificate survived the Host transition')
+f.host(false);assert(check())
 f.env.Fishing.ManagerInstances[0]={};assert(not check(),'live fishing manager effects were ignored')
 f.env.Fishing.ManagerInstances[0]=nil;assert(check())
 f.idle(false);assert(not check(),'active/queued hand dispatch retained authority')
@@ -107,6 +120,7 @@ for index,change in ipairs({
  function(c)c.globals(false)end,
  function(c)c.quiet(false)end,
  function(c)c.tracking(false)end,
+ function(c)c.tracking(nil)end,
  function(c)c.source(false)end,
  function(c)c.facts[c.snow]=nil end,
  function(c)c.facts[c.primary]=false end,
@@ -131,6 +145,7 @@ for index,change in ipairs({
  function(c)c.items[2]=c.items[1];c.items[1]=nil end,
  function(c)c.readerHook(function()c.registry(false)end)end,
  function(c)c.readerHook(function()c.env.NEQ_State={}end)end,
+ function(c)c.readerHook(function()c.env.WPANC.BowState.markUpdated=c.callback('R5_AimState.lua')end)end,
  function(c)c.predicateHook(function()c.env.SaucedCarts={}end)end,
  function(c)c.predicateHook(function()c.ownership(false)end)end,
  function(c)c.predicateHook(function()c.items[1]={}end)end,

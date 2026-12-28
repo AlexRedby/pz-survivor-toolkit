@@ -55,6 +55,16 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.252
+
+- Reuse recent drag hints when moving between queue rows. Dropping an action still checks the current queue.
+- Keep existing sorting and Wishlist category keys when classifying more items. No additional mod is required.
+- Bind vehicle repairs to the original installed part. Count usable thread after spools merge before skipping a waiting craft.
+- Recheck soap and bag space during WashFix actions. Match clean bandages to their creation event and leave them in inventory if the return bag disappears or fills up.
+- Recover eligible, untouched food and drink actions and directly queued sheet ropes. Leave started crafts and unknown callbacks alone.
+- Preserve eligible independent work after a confirmed pickup refusal or a missing pending magazine without repeating paid rounds.
+- Refresh queue support for Neat Crafting and Project Cook, including checks for changing recipe inputs and required cleanup.
+
 ### 0.2.251
 
 - Stop updating the initially hidden pause menu after loading a world. Escape, controller input and Toolkit settings still reopen it.
@@ -2805,6 +2815,11 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.67
+
+- Check shared Lua storage for archery callbacks and cart transitions through the same binding check. Keep callbacks with separate storage protected.
+- Update the WashFix source check and queue policy bindings for Toolkit 0.2.252.
 
 ### 0.2.66
 

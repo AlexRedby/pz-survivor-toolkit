@@ -1,3 +1,4 @@
+if require('QueueTestSelection').cases[1]=='world-food-replacement' then return end
 if not isServer()then return end
 local F=require 'QueueFoodCoolingFixture'
 local state,actor,cleaned,lastDiagnostic

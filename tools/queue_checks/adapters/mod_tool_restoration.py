@@ -45,6 +45,8 @@ CARRIED_SUPPLIES = (CARRIED_GRAIN, CARRIED_MILK, CARRIED_REMAINDER, CARRIED_MILK
 CARRIED_ONLY = (REPEAT_CASE, 'animal-feed-carried-bag', 'animal-feed-carried-bag-repeat',
                 BAG_ADJACENT, 'animal-feed-carried-bag-lost', *CARRIED_SUPPLIES)
 PEER_CASE = 'animal-care-peers'
+MILK_PEER_CASE = 'animal-milk-peers'
+MILK_PEER_VARIANTS = ('full', 'stop', 'feed', 'late')
 
 def definitions():
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
@@ -53,6 +55,8 @@ def definitions():
         dict(id=case, kinds=['mp'], languages=['EN'], modes=['toolkit'],
              producer='fixture', capability='effect') for case in (SEED, RELOAD, *REFUSAL_CASES)] + [
         dict(id=PEER_CASE, kinds=['mp'], clients=2, languages=['EN', 'RU'], modes=['toolkit'],
+             producer='fixture', capability='effect'),
+        dict(id=MILK_PEER_CASE, kinds=['mp'], clients=2, languages=['EN', 'RU'], modes=['native', 'toolkit'],
              producer='fixture', capability='effect')])}
 
 
@@ -60,15 +64,23 @@ def validate(selection):
     cases, options = selection.get('cases'), selection.get('options', {})
     if isinstance(cases, list) and REPAIR_DEPLETION_PENDING in cases and options.get('queue_editor_enabled') is False:
         raise ValueError('Pending repair depletion requires the queue editor')
-    peers = cases == [PEER_CASE]
+    milk_peers = cases == [MILK_PEER_CASE]
+    peers = cases in ([PEER_CASE], [MILK_PEER_CASE])
+    allowed_modes = ('native', 'toolkit') if milk_peers else ('toolkit',)
+    if milk_peers and (options.get('milk_peer_variant', 'full') not in MILK_PEER_VARIANTS
+                       or options.get('queue_editor_enabled', selection.get('mode') == 'toolkit')
+                       is not (selection.get('mode') == 'toolkit')):
+        raise ValueError('Milk peers need a known full/stop/feed/late variant and an editor setting matching the run mode')
+    if not milk_peers and 'milk_peer_variant' in options:
+        raise ValueError('milk_peer_variant applies to animal-milk-peers')
     persistence = cases in ([SEED], [RELOAD])
     ordered = CASES if selection.get('kind') != 'mp' else [*CASES, *REFUSAL_CASES]
     if (type(cases) is not list or not cases or (not peers and not persistence and not (len(cases) == 1 and cases[0] in CARRIED_ONLY)
             and cases != [case for case in ordered if case in cases])
-            or selection.get('kind') not in (('mp',) if peers or persistence else ('sp', 'mp')) or selection.get('mode') != 'toolkit'
+            or selection.get('kind') not in (('mp',) if peers or persistence else ('sp', 'mp')) or selection.get('mode') not in allowed_modes
             or selection.get('clients') != (2 if peers else 1) or type(selection.get('clients')) is not int
             or selection.get('languages') != (['EN', 'RU'] if peers else ['EN']) or selection.get('mods') != MODS
-            or peers and (not options.get('queue_editor_enabled', True) or options.get('legacy_force_reequip'))
+            or peers and (options.get('legacy_force_reequip') or not milk_peers and not options.get('queue_editor_enabled', True))
             or type(options.get('queue_editor_enabled', True)) is not bool
             or type(options.get('upgrade_remove_pending', False)) is not bool
             or options.get('upgrade_remove_pending') and 'upgrade-remove' not in cases
@@ -192,7 +204,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
 
 def complete(selection, role, text):
     try:
-        roles = ('client1', 'client2') if selection['cases'] == [PEER_CASE] else ('client1',)
+        roles = ('client1', 'client2') if selection['cases'] in ([PEER_CASE], [MILK_PEER_CASE]) else ('client1',)
         return role in roles and receipts.records(text, PREFIX, 'COMPLETE') == [dict(cases=selection['cases'])]
     except (ValueError, TypeError):
         return False

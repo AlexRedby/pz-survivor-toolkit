@@ -30,11 +30,20 @@ local function setup()
     env.Fishing={Handler={onEquipPrimary=fishing,handleFishing=handler('FishingHandler.lua'),isFishingValid=handler('FishingHandler.lua')},ManagerInstances={}}
     local snapshot={primary={snow,neat,carts,fishing},secondary={snow,neat}}
     local registry=true
-    local events={registeredCallbacksMatch=function(value)return registry and value==snapshot end,
-        archeryTrackingAbsent=function()return true end}
+    env.require=function(path)assert(path=='PZSurvivorToolkit/SourceProof');return proof end
+    local events=assert(setfenv(assert(loadfile(root..'client/PZSurvivorToolkit/ActionQueueHandEvents.lua')),env))()
+    events.registeredCallbacksMatch=function(value)return registry and value==snapshot end
+    local tracking
     local native=function(callback,recipe)
+        calls=calls+1;if readHook then readHook()end
+        if recipe.roots then
+            assert(#recipe.roots==3 and #callback==3)
+            assert(recipe.roots[1].captures[1].cell==recipe.roots[2].captures[1].cell
+                and recipe.roots[2].captures[1].cell==recipe.roots[3].captures[1].cell)
+            return tracking
+        end
         assert(type(recipe)=='table'and #recipe.fingerprint==64)
-        calls=calls+1;if readHook then readHook()end;return values[callback]
+        return values[callback]
     end
     env.toolkitLuaCaptureFactsMatch=native;env.toolkitLuaCaptureFactsApiMatches=function(value)return value==native end
     env.PZSurvivorToolkit.ActionQueueHandEvents=events
@@ -46,7 +55,7 @@ local function setup()
     local facts=assert(setfenv(assert(loadfile(root..'client/PZSurvivorToolkit/ActionQueueHandEffectFacts.lua')),env))()
     return {env=env,facts=facts,snapshot=snapshot,values=values,snow=snow,neat=neat,carts=carts,fishing=fishing,
         callback=handler,events=events,recipes=recipes,proof=proof,
-        registry=function(value)registry=value end,source=function(value)sourceOK=value end,
+        registry=function(value)registry=value end,source=function(value)sourceOK=value end,tracking=function(value)tracking=value end,
         sourceHook=function(value)readerHook=value end,readHook=function(value)readHook=value end,
         counts=function()return calls,opens end}
 end
@@ -90,10 +99,26 @@ end
 -- but callback/phase binding still belongs to each separate registration row.
 do
     local case=setup();local p=case.callback('R5_AimState.lua');local s=case.callback('R5_AimState.lua')
-    case.env.WPANC={BowState={onEquipPrimary=p,onEquipSecondary=s}}
+    local state={onEquipPrimary=p,onEquipSecondary=s,markUpdated=case.callback('R5_AimState.lua'),
+        EventHandlers={onEquipPrimary=p,onEquipSecondary=s}}
+    case.env.WPANC={BowState=state}
     case.snapshot.primary={p};case.snapshot.secondary={s}
+    case.tracking(true)
     local value=assert(case.facts.observe({},case.snapshot))
     assert(value.status=='observed'and value.callbacks[1].facts.trackingAbsent==true
         and value.callbacks[2].facts.trackingAbsent==true and value.effectComplete==false)
+    case.tracking(false)
+    value=assert(case.facts.observe({},case.snapshot))
+    assert(value.callbacks[1].facts.trackingAbsent==false and value.callbacks[2].facts.trackingAbsent==false)
+    case.snapshot.secondary={p}
+    value=assert(case.facts.observe({},case.snapshot))
+    assert(value.status=='partial'and value.callbacks[2].status=='unhandled','wrong phase borrowed the joined fact')
+    case.snapshot.secondary={s};case.tracking(nil)
+    value=assert(case.facts.observe({},case.snapshot))
+    assert(value.status=='partial'and value.callbacks[1].status=='unhandled'and value.callbacks[2].status=='unhandled',
+        'unsupported joint observation became a fact')
+    case.tracking(true)
+    case.readHook(function()state.markUpdated=case.callback('R5_AimState.lua')end)
+    assert(case.facts.observe({},case.snapshot)==nil,'a stale BowState binding survived observation')
 end
 print('Hand-effect planning facts: source qualification, current-state predicates, partial unknowns, decision-local reuse and no authority passed.')

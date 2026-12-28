@@ -52,6 +52,45 @@ class StartupTests(unittest.TestCase):
         self.assertEqual({p.name for p in sources}, {'ZZStartup.lua', 'ZZStartupServer.lua'})
         self.assertTrue(all('startup' in p.parts for p in sources))
 
+    def test_queue_registry_captures_adapter_routes_without_invoking_them(self):
+        from lupa.lua51 import LuaRuntime
+        self.selection['options']['queue_registry'] = True
+        with self.assertRaises(ValueError):
+            startup.validate(self.selection)
+        self.selection['mode'] = 'toolkit'
+        startup.validate(self.selection)
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        messages = []
+        lua.globals().print = messages.append
+        base = ROOT / 'tests/native_queue'
+        lua.globals().events = lua.execute((base / 'health/shared/QueueHealthEvents.lua').read_text())
+        lua.execute("""
+            PZSurvivorToolkit={}
+            function require(name) assert(name=='QueueHealthEvents');return events end
+            function getFilenameOfClosure(fn) return 'client/PZSurvivorToolkit/QueueAdapter.lua' end
+        """)
+        registry = lua.execute((ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueDefinitions.lua').read_text())
+        lua.globals().registry = registry
+        lua.execute("""
+            local function unused() error('census must not exercise callbacks') end
+            registry.registerBehavior('fixture.reader',{types={'ISReadABook'},matches=unused,inspect=unused})
+            registry.registerBehavior('fixture.shared',{types={'UnknownFixture','ISReadABook'},matches=unused,inspect=unused})
+        """)
+        lua.execute((base / 'support/QueueStartupRegistry.lua').read_text()).capture(registry)
+        snapshot = '\n'.join(messages) + '\n'
+        marker = '[STARTUP_TEST] COMPLETE'
+        log = self.logs().replace(marker, snapshot + marker)
+        result = self.verify(log)
+        self.assertEqual(result['issues'], [])
+        routes = result['evidence']['queue_registry']
+        self.assertEqual(routes['fixture.shared']['types'], ['ISReadABook', 'UnknownFixture'])
+        self.assertEqual(routes['fixture.reader']['inspect'], 'QueueAdapter.lua')
+        for invalid in (self.logs(), snapshot+self.logs(), log.replace('count=2', 'count=1'),
+                        log.replace('fixture.shared', 'fixture.reader'), log.replace('UnknownFixture', 'ISReadABook')):
+            self.assertTrue(self.verify(invalid)['issues'])
+        del self.selection['options']['queue_registry']
+        self.assertTrue(self.verify(log)['issues'])
+
     def test_explicit_connection_is_mp_only_and_validates_both_fields(self):
         valid = {'username': 'animal-fixture', 'password': 'isolated-native-only'}
         startup.validate(dict(self.selection, kind='mp', options={'startup_connection': valid}))

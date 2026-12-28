@@ -12,6 +12,14 @@ local function methodMatches(action, name, expected)
     return action[name] == expected or recipeMethodMatches and recipeMethodMatches(action, name, expected) == true
 end
 local nativeHandcraftNew = ISHandcraftAction.new
+local nativeHandcraftPerform = ISHandcraftAction.perform
+local recoveryClass, recoveryBase = ISHandcraftAction, ISBaseTimedAction
+local recoveryNetTable = convertToPZNetTable
+local recoveryLogic = HandcraftLogic
+local recoveryLogicNew = recoveryLogic and recoveryLogic.new
+local recoveryActions = Actions
+local recoveryAddOutput = recoveryActions and recoveryActions.addOrDropItem
+local outputCapture = RecipeOutputs and RecipeOutputs.capture
 -- NetTimedAction serializes this constructor by its exact parameter names.
 function ISHandcraftAction:new(character, craftRecipe, containers, isoObject, craftBench, manualInputs, items, recipeItem, variableInputRatio, eatPercentage)
     local action = nativeHandcraftNew(self, character, craftRecipe, containers, isoObject, craftBench,
@@ -64,6 +72,70 @@ for _, class in ipairs({ISFixAction, ISCraftAction, ISHandcraftAction, ISFixVehi
         if type(method) == "function" then methods[name] = method end
     end
     classes[class] = methods
+end
+
+local recoveryProof = require "PZSurvivorToolkit/SourceProof"
+local recoveryReceipts = PZSurvivorToolkit.RecipeOutputReceipts
+local recoveryReceiptsSupported = recoveryReceipts and recoveryReceipts.supported
+local recoveryNativeSource
+local receiptMethods = {start=true,serverStart=true,performRecipe=true}
+local recoveryOwn = {"isValid","update","clearItemsProgressBar","serverStart","start","stop","perform","complete",
+    "performRecipe","getDuration","setOnStart","setOnComplete","setOnCancel","stopSound","animEvent","FromLogicMultiple",
+    "FromLogic","fixManualInputs","fixMovedItems","new"}
+local recoveryInherited = {"isValidStart","isUsingTimeout","waitToStart","interruptWaitToStart","isStarted","serverStop",
+    "forceComplete","forceStop","forceCancel","getJobDelta","setOverrideHandModels","setActionAnim","setAnimVariable"}
+local recoveryBaseMethods = {perform=recoveryBase.perform}
+for _, name in ipairs(recoveryInherited) do recoveryBaseMethods[name] = recoveryBase[name] end
+
+-- Recover the direct native handcraft constructor. Shared UI-owned crafting
+-- callbacks and grouped preparation/returns are handled by ordinary cancellation.
+function Craft.recoveryBinding(action)
+    local class, proof = recoveryClass, recoveryProof
+    if not proof or class ~= ISHandcraftAction or recoveryBase ~= ISBaseTimedAction
+        or getmetatable(action) ~= class or action.Type ~= class.Type
+        or action.name or action.pjckAllowFrozenCooking or action.ignoreAction
+        or convertToPZNetTable ~= recoveryNetTable or not recoveryLogicNew or not recoveryAddOutput
+        or HandcraftLogic ~= recoveryLogic or recoveryLogic.new ~= recoveryLogicNew
+        or Actions ~= recoveryActions or recoveryActions.addOrDropItem ~= recoveryAddOutput
+        or recoveryBase.perform ~= recoveryBaseMethods.perform
+        or not proof.closure(recoveryBaseMethods.perform, "ISBaseTimedAction.lua")
+        or not proof.closure(nativeHandcraftNew, "ISHandcraftAction.lua")
+        or not proof.closure(nativeHandcraftPerform, "ISHandcraftAction.lua") then return false end
+    if RecipeOutputs and (PZSurvivorToolkit.ActionQueueRecipeOutputs ~= RecipeOutputs
+        or RecipeOutputs.capture ~= outputCapture
+        or not proof.closure(outputCapture,"ActionQueueRecipeOutputs.lua")) then return false end
+    if recoveryNativeSource == nil then
+        recoveryNativeSource = proof.matches("media/lua/shared/Entity/TimedActions/ISHandcraftAction.lua",3110931611,nil,true)
+    end
+    if not recoveryNativeSource then return false end
+    local callbacks = classes[class]
+    local observed
+    local seen = {}
+    for _, name in ipairs(recoveryOwn) do
+        local current = proof.own(class, name)
+        if type(current) ~= "function" or action[name] ~= current or seen[current] then return false end
+        seen[current] = true
+        if receiptMethods[name] and not proof.closure(current, "ISHandcraftAction.lua") then
+            if observed == nil then
+                observed = recoveryReceipts and PZSurvivorToolkit.RecipeOutputReceipts == recoveryReceipts
+                    and recoveryReceipts.supported == recoveryReceiptsSupported
+                    and proof.closure(recoveryReceiptsSupported, "RecipeOutputReceipts.lua") and recoveryReceiptsSupported() == true
+            end
+            if not observed then return false end
+        else
+            local source = (name == "new" or name == "perform") and "ActionQueueCraft.lua" or "ISHandcraftAction.lua"
+            if current ~= callbacks[name] or not proof.closure(current, source) then return false end
+        end
+    end
+    for name, value in pairs(action) do
+        if type(value) == "function" and value ~= class[name] then return false end
+    end
+    for _, name in ipairs(recoveryInherited) do
+        local expected = recoveryBaseMethods[name]
+        if proof.own(class, name) ~= nil or recoveryBase[name] ~= expected or action[name] ~= expected
+            or expected ~= nil and not proof.closure(expected, "ISBaseTimedAction.lua") then return false end
+    end
+    return true
 end
 
 local owners = {}
@@ -228,13 +300,25 @@ local function addList(list, items)
     end)
 end
 
+local function installedRepairTarget(part, vehicle, item)
+    if not instanceof(part, "VehiclePart") or not instanceof(vehicle, "BaseVehicle") then return false end
+    local id = part:getId()
+    return type(id) == "string" and rawequal(part:getVehicle(), vehicle)
+        and rawequal(vehicle:getPartById(id), part) and rawequal(part:getInventoryItem(), item)
+end
+
 function Craft.repairInputs(action)
-    if not Craft.supports(action) or (getmetatable(action) ~= ISFixAction and getmetatable(action) ~= ISFixVehiclePartAction) then return end
+    if not Craft.supports(action) then return end
+    local class = getmetatable(action)
+    local vehicleRepair = class == ISFixVehiclePartAction
+    if class ~= ISFixAction and not vehicleRepair then return end
     local types = {}
     -- Kahlua logs failed assertions even inside pcall; unsupported inputs are ordinary rejections.
     local ok, result = pcall(function()
+        local item, part, vehicle = action.item, action.vehiclePart, action.vehicle
+        if vehicleRepair and not installedRepairTarget(part, vehicle, item) then return end
         -- MP reconstructs these selections from their indices, not the client's cached fields.
-        if FixingManager.getFixes(action.item):get(action.fixingNum) ~= action.fixing then return end
+        if FixingManager.getFixes(item):get(action.fixingNum) ~= action.fixing then return end
         if action.fixing:getFixers():get(action.fixerNum) ~= action.fixer then return end
         local function add(fixer)
             local name = fixer:getFixerName()
@@ -245,6 +329,8 @@ function Craft.repairInputs(action)
         if not add(action.fixer) then return end
         local global = action.fixing:getGlobalItem()
         if global and not add(global) then return end
+        if vehicleRepair and (not rawequal(action.item, item) or not rawequal(action.vehiclePart, part)
+            or not rawequal(action.vehicle, vehicle) or not installedRepairTarget(part, vehicle, item)) then return end
         return types
     end)
     if ok then return result end
@@ -436,7 +522,7 @@ function Craft.canSkip(action)
         end
         local missing = false
         for _, selection in ipairs(selections) do
-            local available = 0
+            local available, oneUnitPerId = 0, true
             for index, id in ipairs(selection.ids) do
                 local found = false
                 for _, container in ipairs(containers) do
@@ -448,12 +534,19 @@ function Craft.canSkip(action)
                         if pooled and (item:getCurrentUses() ~= 1
                             or item:getFullType() ~= selection.items:get(index - 1):getFullType()
                             or item:getScriptItem() ~= selection.items:get(index - 1):getScriptItem()) then return false end
+                        -- An exact-sized selection can also use fewer IDs after
+                        -- consolidation, or when native accounting scales a material.
+                        if not pooled and selection.amount > 1 and oneUnitPerId
+                            and (selection.input:getRelativeScale(item:getFullType()) ~= 1
+                                or not selection.input:isItemCount() and item:getCurrentUses() ~= 1) then
+                            oneUnitPerId = false
+                        end
                         found = true
                     end
                 end
                 if found then available = available + 1 end
             end
-            if available < selection.amount then missing = true end
+            if available < selection.amount and oneUnitPerId then missing = true end
         end
         return missing
     end)

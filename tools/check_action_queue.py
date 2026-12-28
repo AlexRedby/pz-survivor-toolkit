@@ -42,13 +42,16 @@ def selection(args, catalog, options=None, desktop_mode=None):
         raise ValueError("Select known unique case IDs; see matrix")
     scenario_ids = getattr(args, 'scenarios', None)
     action_ids = getattr(args, 'actions', None)
+    options = (report.read_json(args.config) if args.config else {}) if options is None else options
+    if not isinstance(options, dict):
+        raise ValueError('--config must contain a JSON object of suite options')
     required_mods = []
     if action_ids is not None and scenario_ids is None:
         raise ValueError('--actions requires --scenarios')
     if scenario_ids is not None:
         if args.cases is not None:
             raise ValueError('Use either --cases or --scenarios')
-        cases, required_mods = scenarios.select(suite, scenario_ids, action_ids, kind, args.mode)
+        cases, required_mods = scenarios.select(suite, scenario_ids, action_ids, kind, args.mode, options)
     # Some native controls must be run together. Expand automatic choices in
     # catalog order, while keeping an explicit --cases list exact.
     if args.cases is None:
@@ -74,9 +77,6 @@ def selection(args, catalog, options=None, desktop_mode=None):
     if len(actors) != 1:
         raise ValueError('Selected cases require different actor roles; run them separately')
     actor = actors.pop()
-    options = (report.read_json(args.config) if args.config else {}) if options is None else options
-    if not isinstance(options, dict):
-        raise ValueError('--config must contain a JSON object of suite options')
     if desktop_mode is not None:
         options['desktop_mode'] = desktop_mode
     if getattr(args, 'cart_scene', None):

@@ -302,7 +302,60 @@ def _evolved_case(selection, row, prep, receipt):
 
 
 def definitions():
+    batch = dict(callbackClass='NC_CraftActionPanel', outputs=2, consumed=2,
+                 toolsReturned=2, ownerIdle=True, tailRead=True, returnsBeforeRead=True)
+    progressive = dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True)
+    moved = dict(batch, stock=progressive, returnsBeforeRead=False, tailProgress=True, tokenCancelled=False)
+    waiting = dict(callbackClass='NC_CraftActionPanel', outputs=0, consumed=0, actions=0,
+                   pickupIds=[], returnIds=[], ownerIdle=True, tailRead=True, tokenCancelled=True,
+                   stock=dict(progressive, returnWorker=False))
+    later = dict(batch, requested=3, actions=2, returnsBeforeRead=False, tailProgress=True,
+                 tokenCancelled=False, stock=dict(progressive, all=True))
+    evolved = dict(callbackClass='PJCK_EvoPanel', sourceDeferred=True, sourceVerified=True,
+                   sourceMethodsUnchanged=True, tailIndependent=True, tailRead=True)
+    returned = dict(evolved, requested=2, actions=2, outputs=1, returnsBeforeRead=True)
+    strict = dict(evolved, requested=1, plusButtonNative=True, cookButtonNative=True)
+    strict_paid = dict(strict, actions=1, outputs=1, returnsBeforeRead=True)
+    strict_cancelled = dict(strict, actions=0, outputs=0, progressIds=[])
     return {'craft-ui': {'status': 'ready', 'clients': 1, 'default_mods': MODS,
+                         'scenario_actions': {
+                             'neat-batch-returns': dict(mods=list(MODS),
+                                 option_flags={'neat_stock_returns': False},
+                                 checks={name: {'neat-batch': batch} for name in ('return-items', 'server-authority')},
+                                 scope='Two native Neat crafts pay for two distinct outputs. Exact borrowed tools return before the independent reader in the ordinary selected profile.'),
+                             'neat-stock-batch-control': dict(mods=list(MODS),
+                                 modes=['native'],
+                                 option_flags={'neat_stock_returns': True},
+                                 checks={name: {'neat-batch': dict(batch, stock=progressive)} for name in ('return-items', 'server-authority')},
+                                 scope='Queue-off Neat stock progression without P4. Two native crafts pay for distinct outputs, and the stock PutBack worker returns the exact tools before the independent reader. This control does not exercise Toolkit edits.'),
+                             'neat-waiting-batch-move': dict(mods=list(MODS),
+                                 modes=['toolkit'],
+                                 option_flags={'neat_stock_returns': True},
+                                 checks={'move-independent': {MOVE_BATCH_WAITING_CASE: moved}},
+                                 scope='Toolkit with neat_stock_returns and without P4. Move the original unpaid batch across the waiting reader in both directions while the active reader keeps its native action. The chosen order pays both crafts before the waiting reader and retains the original pickups and once-only tool returns.'),
+                             'neat-waiting-cancel': dict(mods=list(MODS),
+                                 modes=['toolkit'],
+                                 option_flags={'neat_stock_returns': True},
+                                 checks={'cancel-waiting': {WAITING_CASE: waiting}},
+                                 scope='Toolkit with neat_stock_returns and without P4. Cancel the waiting Neat preparation behind a started reader before any native allocation, pickup or craft payment. The original reader completes and the exact materials and tools stay in place.'),
+                             'neat-all-later-cancel': dict(mods=list(MODS),
+                                 modes=['toolkit'],
+                                 option_flags={'neat_stock_returns': True},
+                                 checks={'cancel-after-effect': {BATCH_ALL_CASE: later}},
+                                 scope='Toolkit with neat_stock_returns and without P4. Cancel the remaining stock ALL continuation during its second iteration. The first paid craft is preserved, the original second finishes once, no third is allocated, and the original reader and tool returns complete.'),
+                             'project-cook-evolved-return': dict(mods=list(MODS),
+                                 checks={name: {EVOLVED_CASE: returned} for name in ('return-items', 'server-authority')},
+                                 scope='Project Cook Evo panel adds the exact Tomato portion and Pepper through native deferred actions. The Tomato remainder and replacement Salad go to the ingredient and base-dish sources before the independent reader. Queue-off controls qualify their own native outcome.'),
+                             'project-cook-strict-ingredient': dict(mods=list(MODS),
+                                 option_flags={'cook_strict_cancel_pending': False},
+                                 checks={'server-authority': {STRICT_EVOLVED_CASE: strict_paid}},
+                                 scope='Menu Host expanded ingredient selection pays one native craft for the exact Tomato, leaves the same-type rival and Pepper intact, and returns the dish before the independent reader.'),
+                             'project-cook-strict-cancel': dict(mods=list(MODS),
+                                 modes=['toolkit'],
+                                 option_flags={'cook_strict_cancel_pending': True},
+                                 checks={name: {STRICT_EVOLVED_CASE: strict_cancelled} for name in ('cancel-waiting', 'server-authority')},
+                                 scope='Toolkit menu Host cancel retires the unstarted expanded-ingredient operation. Both readers complete, all exact ingredients and the base dish stay in their sources, and the authority confirms zero new dishes.'),
+                         },
                          'cases': [{'id': case, 'producer': 'fixture', 'capability': 'effect',
                                     'kinds': ['mp'] if case in JOINED_CASES or case in (STRICT_EVOLVED_CASE, ACTIVE_PLACED_SLOW_KEEP_CASE) else ['sp', 'mp'],
                                     'languages': ['EN', 'RU'] if case in JOINED_CASES else ['EN'],
@@ -339,8 +392,8 @@ def validate(selection):
             raise ValueError(f'{case} must be the last craft UI case. Run subsequent cases separately.')
     if STRICT_EVOLVED_CASE in cases and (selection['kind'] != 'mp' or options.get('mp_host') is not True):
         raise ValueError('Expanded Project Cook ingredients require a real menu Host')
-    if 'cook_strict_cancel_pending' in options and (options['cook_strict_cancel_pending'] is not True
-            or cases != [STRICT_EVOLVED_CASE] or selection['mode'] != 'toolkit'):
+    strict_cancel = options.get('cook_strict_cancel_pending', False)
+    if type(strict_cancel) is not bool or strict_cancel and (cases != [STRICT_EVOLVED_CASE] or selection['mode'] != 'toolkit'):
         raise ValueError('Pending Project Cook cancellation requires only the strict case and enabled Toolkit')
     if joined:
         if (not set(cases) <= set(JOINED_CASES) or selection.get('kind') != 'mp'

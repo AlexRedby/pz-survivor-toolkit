@@ -17,10 +17,37 @@ local function creatorToken(value)
  return table.concat(parts)
 end
 
+local function checkLegacy()
+ local archive = assert(LootSorter.getPresetStore().Archive, 'missing old preset')
+ assert(archive.gen == 41 and archive.rev == 7 and archive.createdBy == 'reader', 'old preset changed')
+ assert(archive.cats.literatureReadable and archive.items['Old label'], 'old preset selection lost')
+ local rule = assert(Rules.getPreset('Archive', archive), 'missing old rule')
+ assert(Tags.matchesRule('literatureReadable', rule) and not Tags.matchesRule('literatureRecipe', rule),
+  'old exact filter changed')
+ local Service = require 'PZSurvivorWishlist/Service'
+ local function wishes(revision, amount)
+  local view = Service.snapshot(getPlayer())
+  assert(not view.error and #view.lists == 1, 'Wishlist snapshot unavailable')
+  local list = view.lists[1]
+  local hammer, nails = list.entries['Base.Hammer'], list.entries['Base.Nails']
+  assert(list.id == 'local' and list.revision == revision and hammer and hammer.amount == amount
+   and not hammer.done and nails and nails.amount == 1 and nails.done, 'Wishlist contents changed')
+ end
+ if config.cases[1] == 'seed' then
+  wishes(2, 3)
+  local response, changed = Service.request(getPlayer(), {action='set', listId='local',
+   revision=2, fullType='Base.Hammer', amount=4})
+  assert(changed and not response.error, 'Wishlist update rejected')
+ end
+ wishes(3, 4)
+ print('[QM_PRESET] LEGACY archive=41 wishlist=3 preserved=true')
+end
+
 local function check()
  assert(not isClient() and not isServer(), 'real SP required')
  PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ItemTags'):setValue(true)
  assert(Tags.enabled() and LootSorter.serverFns.putPreset and LootSorter.toolkitTagPicker, 'missing adapters')
+ if config.options.legacy_profile then checkLegacy() end
  local categories = {}
  for _, category in ipairs(LootSorter.getCategories()) do categories[category] = true end
  for index, spec in ipairs(specs) do

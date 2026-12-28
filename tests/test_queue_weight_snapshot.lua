@@ -46,6 +46,24 @@ local function affected()
     return s
 end
 
+do
+    local s=affected()
+    local leaf,outer=s.inner.inventory,s.outer.inventory
+    local upper,lower=s.weights.capacity(leaf,s.actor)
+    local route={leaf,outer,s.root}
+    local request=assert(Snapshot.remainingAncestors(s.actor,route,upper,lower))
+    assert(#request.containers==2 and request.containers[1]==outer and request.containers[2]==s.root)
+    parity(s,request.containers,{},'verified remaining ancestor overlap')
+    assert(not Snapshot.remainingAncestors(s.actor,{s.root},upper,lower))
+    assert(not Snapshot.remainingAncestors(s.actor,{outer,s.root},upper,lower))
+    assert(not Snapshot.remainingAncestors(s.actor,{s.root,outer,leaf},upper,lower))
+    assert(not Snapshot.remainingAncestors(s.actor,route,nil,nil))
+    assert(not Snapshot.remainingAncestors(s.actor,route,upper,upper))
+    assert(not Snapshot.remainingAncestors(s.actor,{leaf,leaf,s.root},upper,lower))
+    s.inner.container=s.root
+    assert(not Snapshot.remainingAncestors(s.actor,route,upper,lower),'moved leaf kept an obsolete ancestor')
+end
+
 -- Native aggregate values must survive: they intentionally differ from a sum
 -- of the fixture's item weights. Zero is a known result, not unknown.
 do

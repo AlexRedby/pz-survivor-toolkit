@@ -25,6 +25,7 @@ RESTORATION_CASES = tuple(case for case in CASES
                           and case.split('.', 1)[1] in ('header-cancel', 'reader-child-cancel', 'move-volume', 'return-child-cancel', 'move-volume-capacity-lost'))
 PREFIX = '[BOOK_CONTROLS] '
 ACTIVE_EDIT_CASES = tuple(source + '.header-cancel' for source in SOURCES)
+EQUIPMENT_PROFILE_CASES = ('worn-bag.move-equip', 'world.move-equip')
 
 
 GAME_INPUTS = (
@@ -80,6 +81,9 @@ def validate(selection):
         raise ValueError('active_edit_observation must be boolean')
     cases = selected_cases(selection)
     frames = selection.get('options', {}).get('panel_frames', False)
+    costs = selection.get('options', {}).get('panel_costs', False)
+    if type(costs) is not bool or costs and frames is not True:
+        raise ValueError('panel_costs requires the selected panel_frames fixture')
     if type(frames) is not bool or frames and (
             provider != 'selected' or selection.get('mode') != 'toolkit' or cases != ['world.move-volume']
             or selection['options'].get('precise_timing') is not True or selection['options'].get('profileCounts') or active):
@@ -90,6 +94,22 @@ def validate(selection):
             or (cases, provider) not in ((['world.move-volume'], 'selected'), (['world.header-cancel'], 'native-returns'))
             or selection['options'].get('precise_timing') is not True or selection['options'].get('profileCounts')):
         raise ValueError('cold_gesture requires precise_timing, Toolkit and one isolated case (selected world.move-volume or native-returns world.header-cancel)')
+    bindings = selection.get('options', {}).get('native_binding_probe', False)
+    if type(bindings) is not bool or bindings and (
+            provider != 'selected' or not selection['options'].get('precise_timing') or frames or cold
+            or selection['options'].get('profileCounts')):
+        raise ValueError('native_binding_probe requires precise_timing and the selected pack without frame, cold-gesture or source profiling')
+    equipment = selection.get('options', {}).get('equipment_loan_profile', False)
+    if type(equipment) is not bool or equipment and (provider != 'selected'
+            or not selection['options'].get('precise_timing') or bindings or frames or cold or active
+            or selection['options'].get('profileCounts') or any(case not in EQUIPMENT_PROFILE_CASES for case in cases)):
+        raise ValueError('equipment_loan_profile requires precise_timing and selected borrowed-book move-equip cases without other profiling')
+    lifetime = selection.get('options', {}).get('priority_lifetime', False)
+    if type(lifetime) is not bool or lifetime and (
+            provider != 'selected' or selection.get('mode') != 'toolkit' or cases != ['world.move-volume']
+            or selection['options'].get('precise_timing') is not True or selection['options'].get('profileCounts')
+            or bindings or frames or cold or active or equipment):
+        raise ValueError('priority_lifetime requires isolated precise Toolkit world.move-volume with the selected pack')
     if provider == 'native-returns' and any(case not in RESTORATION_CASES for case in cases):
         raise ValueError('native-returns requires the ordered carried/shelf-book restoration cases')
     mods = MODS if provider == 'selected' else [mod for mod in MODS if mod != 'P4TidyUpMeister']
@@ -117,11 +137,19 @@ def sources(project, selection):
             code / 'shared/PZSurvivorToolkit/SourceProof.lua']
 
 
-def _stop_probe(project, output, game, jdk, *, frames=False):
+def _stop_probe(project, output, game, jdk, *, frames=False, bindings=False, equipment=False, lifetime=False):
     source = Path(project) / 'tests/native_queue/book-controls/java'
     inputs = [source / 'Main.java']
     if frames:
         inputs.append(source / 'FrameProbe.java')
+    if frames or lifetime:
+        inputs.append(source / 'ThreadCosts.java')
+    if lifetime:
+        inputs.append(source / 'DecisionLifetime.java')
+    if bindings:
+        inputs.append(source / 'BindingProbe.java')
+    if equipment:
+        inputs.append(source / 'EquipmentProfile.java')
     classes = Path(output) / 'book-stop-probe/classes'
     classes.mkdir(parents=True)
     classpath = os.pathsep.join(str(Path(game) / name) for name in ('projectzomboid.jar', 'ZombieBuddy.jar'))
@@ -138,8 +166,8 @@ def _stop_probe(project, output, game, jdk, *, frames=False):
     return jar
 
 
-def stage_stop_probe(project, output, game, jdk, runtime, *, frames=False):
-    probe = _stop_probe(project, output, game, jdk, frames=frames)
+def stage_stop_probe(project, output, game, jdk, runtime, *, frames=False, bindings=False, equipment=False, lifetime=False):
+    probe = _stop_probe(project, output, game, jdk, frames=frames, bindings=bindings, equipment=equipment, lifetime=lifetime)
     runtime.setdefault('fixture', {}).setdefault('mods', []).append('BookControlsStopProbe')
     for role in runtime['roles'].values():
         layer = Path(role['cache']) / 'mods/BookControlsStopProbe/42'
@@ -154,7 +182,10 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
     root = Path(project) / 'tests/native_queue'
     frames = selection['options'].get('panel_frames', False)
-    stage_stop_probe(project, output, game, jdk, runtime, frames=frames)
+    stage_stop_probe(project, output, game, jdk, runtime, frames=frames,
+                     bindings=selection['options'].get('native_binding_probe', False),
+                     lifetime=selection['options'].get('priority_lifetime', False),
+                     equipment=selection['options'].get('equipment_loan_profile', False))
     for role in runtime['roles'].values():
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'
         for package in ('book-controls', 'startup'):
@@ -186,7 +217,8 @@ def complete(selection, role, text):
 
 def verifier_sources(project, selection):
     return [Path(__file__).with_name('book_controls_verifier.py'), Path(__file__).parents[1] / 'placement.py',
-            Path(project) / 'tests/test_queue_book_controls.py']
+            Path(__file__).with_name('book_binding_probe.py'), Path(__file__).with_name('book_equipment_profile.py'), Path(project) / 'tests/test_queue_book_controls.py',
+            Path(project) / 'tests/test_queue_book_binding_probe.py']
 
 
 def verify(root, selection, catalog):

@@ -422,7 +422,7 @@ print('Batch controller: native continuation/return ordering, cancellation, nati
 
 -- Native bulk actions mutate ammo during animation events; cancellation lets the current action finish.
 player.isPlayerMoving, player.pressedMovement = function() return false end, function() return false end
-for _, class in ipairs({ISUnloadBulletsFromFirearm, ISUnloadBulletsFromMagazine, ISRemoveWeaponUpgrade}) do
+for _, class in ipairs({ISUnloadBulletsFromMagazine, ISRemoveWeaponUpgrade}) do
     reset()
     local current, pending = ISBaseTimedAction.new(class, player), ISBaseTimedAction.new(class, player)
     current.toolkitIndependentBulk, pending.toolkitIndependentBulk = true, true
@@ -435,6 +435,20 @@ for _, class in ipairs({ISUnloadBulletsFromFirearm, ISUnloadBulletsFromMagazine,
     assert(#q.queue == 1 and q.current == tail and q.queue[1] == tail, 'drop future bulk work and retain unrelated tail')
     current.complete = function() end
     assert(not PZSurvivorToolkit.BulkActions.canFinish(current), 'foreign completion is not audited')
+end
+-- A bulk flag alone cannot bind a pending firearm body to the native equip
+-- it needs. Keep the synthetic group and its unrelated tail intact.
+do
+    reset()
+    local class=ISUnloadBulletsFromFirearm
+    local current,pending=ISBaseTimedAction.new(class,player),ISBaseTimedAction.new(class,player)
+    current.toolkitIndependentBulk,pending.toolkitIndependentBulk=true,true
+    Operations.run(function() ISTimedActionQueue.add(current); ISTimedActionQueue.add(pending) end)
+    local tail=book();ISTimedActionQueue.add(tail)
+    local allowed,reason=Controller.cancelOperation(q,current)
+    assert(not allowed and reason=='operation_dependent' and not q.toolkitGroupCancel
+        and q.current==current and q.queue[2]==pending and q.queue[3]==tail,
+        'unbound pending firearm acquired active bulk cancellation authority')
 end
 print('Bulk cancellation: audited native current action finishes; remaining members cancel without dropping unrelated work.')
 if TestCoverage then TestCoverage('source-contract','passed')end

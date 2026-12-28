@@ -190,7 +190,7 @@ class FoodCoolingTests(unittest.TestCase):
 
     def test_collapsed_stack_case_staging_and_receipts(self):
         self.assertEqual([case['id'] for case in cooling.definitions()['food-cooling']['cases']],
-                         ['appliances', 'collapsed-stacks'])
+                         ['appliances', 'collapsed-stacks', cooling.REPLACEMENT])
         for kind in ('sp', 'mp'):
             selected = selection(kind, 'collapsed-stacks')
             cooling.validate(selected)
@@ -202,6 +202,73 @@ class FoodCoolingTests(unittest.TestCase):
                 self.assertFalse(cooling.verify(root, selected, {})['issues'])
         with self.assertRaises(ValueError):
             cooling.validate(dict(selection(), cases=['appliances', 'collapsed-stacks']))
+
+    def test_world_food_replacement_native_authority_and_independent_tail(self):
+        from tests.test_queue_recovery_adapter import placement_proof
+        for kind in ('sp','mp'):
+            for mode in ('native','toolkit'):
+                with self.subTest(kind=kind,mode=mode), tempfile.TemporaryDirectory() as tmp:
+                    root=Path(tmp)
+                    selected=dict(selection(kind,cooling.REPLACEMENT),mode=mode,mods=list(cooling.MODS))
+                    cooling.validate(selected)
+                    enabled=mode=='toolkit'
+                    role='sp' if kind=='sp' else 'client'
+                    local_env=dict(suite='food-cooling',case=cooling.REPLACEMENT,kind=kind,mode=mode,role=role)
+                    origin=dict(x=100,y=101,z=0)
+                    ids=dict(origin=origin,proof=placement_proof(origin,'local' if kind=='sp' else 'replica'),
+                             crate=dict(x=101,y=101,z=0,index=1,marker='fixture'),
+                             ice=1,control=2,remaining=-.4,originalRoot=[5],
+                             anchor=dict(id=3,type='Base.BookCarpentry1',pages=215,total=220),
+                             tail=dict(id=4,type='Base.BookCooking1',pages=219,total=220))
+                    initial=dict(ice='crate', control=2, controlLocation='crate', controlHunger=-.4, melted=False,
+                                 crateIds=[1,2],rootIds=[3,4,5],pages=219,characterPages=219,temperature=1,customTemperature=0)
+                    arm=dict(id=1,age=1.9875,cutoff=2,world=150)
+                    pickup=dict(initial,controlLocation='root',rootIds=[2,3,4,5],crateIds=[1])
+                    final=dict(initial,ice=False,melted=6,crateIds=[2,6],pages=220,characterPages=220)
+                    cleanup=dict(rootIds=[5],crateAbsent=True)
+                    pending=dict(queueEnabled=enabled,moveChecked=enabled,ordinaryBound=enabled,waiting=True,
+                                 icePickupBound=False,iceReturnBound=False,sharedAllowed=False,
+                                 ice=1,control=2,activeProgress=.25)
+                    local_rows=[
+                        ('PREPARE',dict(value=ids,placement=placement_proof(origin,'local'),initial=initial)),
+                        ('PENDING',pending),('ARM',dict(value=arm,drained=True)),('PICKUP',dict(value=pickup)),
+                        ('VERIFY',dict(value=final,tailProgress=True,queueIdle=True)),
+                        ('CLEANUP',dict(value=cleanup,optionRestored=True)),
+                        ('COMPLETE',dict(phases=1,restored=True)),
+                    ]
+                    server_rows=[(name,dict(value=value)) for name,value in
+                                 (('PREPARE',ids),('ARM',arm),('PICKUP',pickup),('VERIFY',final),('CLEANUP',cleanup))]
+                    if role=='sp':
+                        log_rows=[]
+                        for name,value in local_rows:
+                            if name=='PREPARE':
+                                log_rows.append(('AUTH_PREPARE',dict(value=ids)))
+                            log_rows.append((name,value))
+                            if name in ('PICKUP','VERIFY'):
+                                log_rows.append(('AUTH_'+name,dict(value=value['value'])))
+                            if name=='PENDING':
+                                log_rows.append(('AUTH_ARM',dict(value=arm)))
+                            if name=='VERIFY':
+                                log_rows.append(('AUTH_CLEANUP',dict(value=cleanup)))
+                        local_rows=log_rows
+                    else:
+                        server_rows.append(('COMPLETE',dict(phases=1,restored=True)))
+                        (root/'server-launch.log').write_text(log(
+                            (event,dict(value,**dict(local_env,role='server'))) for event,value in server_rows))
+                    def verify(rows):
+                        (root/'client1-launch.log').write_text(log((event,dict(value,**local_env)) for event,value in rows))
+                        return cooling.verify(root,selected,{})['issues']
+                    self.assertEqual(verify(local_rows),[])
+                    for event,mutate in (
+                        ('PENDING',lambda value:value.update(icePickupBound=True)),
+                        ('PICKUP',lambda value:value['value'].update(controlLocation='crate')),
+                        ('VERIFY',lambda value:value['value'].update(melted=1)),
+                        ('VERIFY',lambda value:value.update(tailProgress=False)),
+                        ('CLEANUP',lambda value:value.update(optionRestored=False)),
+                    ):
+                        rows=copy.deepcopy(local_rows)
+                        mutate(next(value for name,value in rows if name==event))
+                        self.assertTrue(verify(rows),event)
 
     def test_collapsed_stack_evidence_mutations_fail(self):
         def setup(rows): return next(row for event, row in rows if event == 'SETUP')

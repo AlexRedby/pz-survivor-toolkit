@@ -6,17 +6,24 @@ local BagSoap = require "PZSurvivorToolkit/WashBagSoap"
 local Selection = {}
 
 local washClothingCapability, washBatchCapability = {}, {}
+local function empty(values)
+    for _ in pairs(values) do return false end
+    return true
+end
+
 local function items(args)
     if args.n == 6 and args[4] == nil and type(args[5]) == "boolean" then
         return args[3]
     end
     local data = args[3]
     if args.n ~= 5 or type(args[4]) ~= "boolean" or type(data) ~= "table" or getmetatable(data)
-        or type(data.washYourself) ~= "boolean" or type(data.cleanBandages) ~= "boolean" then return end
+        or type(data.washYourself) ~= "boolean" or type(data.bandageItems) ~= "table"
+        or getmetatable(data.bandageItems) then return end
     for key in pairs(data) do
-        if key ~= "washYourself" and key ~= "regularItems" and key ~= "cleanBandages" then return end
+        if key ~= "washYourself" and key ~= "regularItems" and key ~= "bandageItems" then return end
     end
-    if type(data.regularItems) ~= "table" or not data.cleanBandages and #data.regularItems + (data.washYourself and 1 or 0) < 2 then return end
+    if type(data.regularItems) ~= "table"
+        or #data.regularItems + #data.bandageItems + (data.washYourself and 1 or 0) < 2 then return end
     return data.regularItems, data
 end
 function Selection.capture(callback, character, sink, args, label)
@@ -26,7 +33,7 @@ function Selection.capture(callback, character, sink, args, label)
     if type(selected) ~= "table" or getmetatable(selected) then return end
     local group = aggregate ~= nil or BagSoap.group(label, selected)
     local root, fromBag = character:getInventory(), false
-    local count, inputs, ordinary = 0, {}, not aggregate or not aggregate.cleanBandages
+    local count, inputs, ordinary = 0, {}, not aggregate or empty(aggregate.bandageItems)
     for key, item in pairs(selected) do
         if type(key) ~= "number" or key < 1 or key % 1 ~= 0 or key > #selected
             or not instanceof(item, "InventoryItem") or not item.getItemAfterCleaning then return end
@@ -46,7 +53,7 @@ function Selection.capture(callback, character, sink, args, label)
         root = root, inputs = inputs, count = count, arguments = args, selected = selected,
         bagGroup = group and fromBag, noSoap = args[aggregate and 4 or 5],
         aggregate = aggregate, washYourself = aggregate and aggregate.washYourself,
-        cleanBandages = aggregate and aggregate.cleanBandages, transfers = {}}
+        bandageItems = aggregate and aggregate.bandageItems, transfers = {}}
 end
 
 -- Check both decisions in the same pass. Only the second permits ownership
@@ -59,8 +66,8 @@ function Selection.match(origin, args)
     for i = origin.arguments.n + 2, args.n do if args[i] ~= nil then return false end end
     local selected, aggregate = items(origin.arguments)
     if selected ~= origin.selected or aggregate ~= origin.aggregate or getmetatable(selected)
-        or aggregate and (aggregate.washYourself ~= origin.washYourself or aggregate.cleanBandages ~= origin.cleanBandages) then return false end
-    local count, exact = 0, true
+        or aggregate and (aggregate.washYourself ~= origin.washYourself or aggregate.bandageItems ~= origin.bandageItems) then return false end
+    local count, exact = 0, not Selection.clothing(origin) or not aggregate or empty(aggregate.bandageItems)
     for key, item in pairs(selected) do
         if type(key) ~= "number" or key < 1 or key % 1 ~= 0 or key > #selected
             or not instanceof(item, "InventoryItem") or not item.getItemAfterCleaning then return false end

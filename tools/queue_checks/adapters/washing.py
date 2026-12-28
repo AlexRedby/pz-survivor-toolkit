@@ -1,10 +1,14 @@
 """Real WashFix flat clothing menus, finite resources and native reset isolation."""
 import json
 import math
+import os
 from pathlib import Path
 import re
+import shutil
+import zipfile
 
 from . import craft
+from .. import preparation_process
 
 BATCH_CASES = ['borrowed-batch', 'borrowed-batch-partial', 'borrowed-batch-empty', 'borrowed-batch-lost']
 CLOTHING_CASES = BATCH_CASES + ['borrowed-single-soap', 'cancel-after-pickup']
@@ -13,7 +17,12 @@ MIXED_PARTIAL = 'mixed-partial'
 MIXED_CASES = ['mixed-all', MIXED_PARTIAL, 'mixed-reset-after-body']
 BANDAGE_MULTIPLE = 'bandage-multiple'
 BANDAGE_CASES = ['bandage-all', 'bandage-reset-after-body', BANDAGE_MULTIPLE]
-CASES = CLOTHING_CASES + BODY_CASES + MIXED_CASES + BANDAGE_CASES
+DELAY_CASES = ['all-delayed-replica', 'all-delayed-replica-reset']
+ALL_CASES = ['all-mixed-inventory', 'all-changed-endpoint', 'all-reset-after-first', 'all-bandage-capacity',
+             'all-bandage-reset', 'all-bandage-lost-destination', *DELAY_CASES]
+ALL_CHANGE_CASES = {'all-changed-endpoint', 'all-bandage-capacity'}
+HISTORICAL_CASES = {'mixed-reset-after-body', 'bandage-reset-after-body'}
+CASES = CLOTHING_CASES + BODY_CASES + MIXED_CASES + BANDAGE_CASES + ALL_CASES
 MODS = craft.MODS + ['WashFix']
 GARMENTS = ['Base.Tshirt_DefaultTEXTURE_TINT', 'Base.Shirt_FormalWhite']
 BEHAVIOR = 'compat.wash-clothing'
@@ -21,8 +30,43 @@ BEHAVIOR = 'compat.wash-clothing'
 
 def definitions():
     return {'washing': {'status': 'ready', 'clients': 1, 'default_mods': MODS,
-                        'cases': [dict(id=case, producer='fixture', capability='effect', kinds=['sp', 'mp'],
-                                       languages=['EN'], modes=['native', 'toolkit']) for case in CASES]}}
+                        'scenario_actions': {
+                            'all-clothing': dict(mods=list(MODS),
+                                scope='WashFix All with one root and one worn-bag garment. Exact native '
+                                      'pickup/return or changed endpoint, live water and soap, independent reading. '
+                                      'Delayed replication holds the paid pickup add, not the wash result.',
+                                checks={
+                                    'return-items': {'all-mixed-inventory': dict(returnsBeforeRead=True, tailRead=True)},
+                                    'server-authority': {case: dict(washFixAllSourceVerified=True, tailRead=True)
+                                                         for case in ('all-mixed-inventory', 'all-changed-endpoint')},
+                                    'cancel-after-effect': {'all-reset-after-first': dict(reset=True,
+                                                               originalTailStarted=False, tailRead=True)},
+                                    'delayed-response': {case: dict(reset=case.endswith('-reset'), tailRead=True)
+                                                         for case in DELAY_CASES}}),
+                            'all-bandage-competition': dict(mods=list(MODS),
+                                option_flags={'washing_bandage_competing_result': True},
+                                scope='Exchange two clean bandages during OnWaterAmountChange. '
+                                      'The competing item must stay in the root, with one native water debit.',
+                                checks={'server-authority': {'all-bandage-capacity': dict(
+                                    bandageMode=True, newBandageTransfers=0, tailRead=True)},
+                                    'return-items': {'all-bandage-capacity': dict(
+                                        bandageMode=True, newBandageTransfers=0, returnsBeforeRead=True)}}),
+                            'all-bandages': dict(mods=list(MODS), option_flags={'washing_bandage_competing_result': False},
+                                scope='One paid transforming WashFix All bandage, exact clean output, favorite '
+                                      'and baseline items. Full or lost bag retains the new item in root. '
+                                      'Reset uses native clear and a fresh reader, not queue reconstruction.',
+                                checks={
+                                    'capacity': {'all-bandage-capacity': dict(bandageMode=True, newBandageTransfers=0)},
+                                    'return-unavailable': {
+                                        'all-bandage-capacity': dict(bandageMode=True, tailRead=True),
+                                        'all-bandage-lost-destination': dict(destinationLossObserved=True, tailRead=True)},
+                                    'cancel-after-effect': {'all-bandage-reset': dict(reset=True, originalTailStarted=False,
+                                                                bandageMode=True, newBandageTransfers=0, tailRead=True)},
+                                    'server-authority': {case: dict(bandageMode=True, tailRead=True)
+                                                         for case in ('all-bandage-capacity', 'all-bandage-reset',
+                                                                      'all-bandage-lost-destination')}})},
+                        'cases': [dict(id=case, producer='fixture', capability='effect', kinds=['mp'] if case in DELAY_CASES else ['sp', 'mp'],
+                                       languages=['EN'], modes=['native', 'toolkit']) for case in CASES if case not in HISTORICAL_CASES]}}
 
 
 def editor_enabled(selection, case):
@@ -38,10 +82,18 @@ def validate(selection):
             or selection.get('actor', 'client1') != 'client1' or not set(MODS) <= set(selection.get('mods', []))
             or selection.get('kind') == 'mp' and options.get('mp_host') is not True):
         raise ValueError('Washing requires ordered cases, fresh SP/menu Host, one EN client and WashFix')
+    if selection['kind'] != 'mp' and any(case in DELAY_CASES for case in cases):
+        raise ValueError('Delayed native inventory replication requires menu Host')
+    competition = options.get('washing_bandage_competing_result', False)
+    if type(competition) is not bool or competition and cases != ['all-bandage-capacity']:
+        raise ValueError('Washing bandage competition requires only the All bandage destination case')
+    transition = options.get('washing_body_soap_transition', False)
+    if type(transition) is not bool or transition and cases != ['body-full']:
+        raise ValueError('Body soap rotation requires an isolated body-full case')
     if 'P4TidyUpMeister' in selection['mods'] or options.get('washing_without_p4', True) is not True:
         raise ValueError('Washing requires P4 absent')
     disabled = options.get('washing_editor_off_cases', [])
-    if (type(disabled) is not list or disabled != [case for case in CLOTHING_CASES + [MIXED_PARTIAL, BANDAGE_MULTIPLE]
+    if (type(disabled) is not list or disabled != [case for case in CLOTHING_CASES + [MIXED_PARTIAL, BANDAGE_MULTIPLE] + ALL_CASES
                                                    if case in disabled]
             or any(case not in cases for case in disabled) or disabled and selection['mode'] != 'toolkit'):
         raise ValueError('Washing editor-off controls require ordered supported cases')
@@ -49,14 +101,44 @@ def validate(selection):
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
-    return [Path(__file__), Path(craft.__file__), *sorted((root / 'washing').rglob('*.lua')),
+    probe = [root / 'washing/java/ReplicaGate.java'] if any(case in DELAY_CASES for case in selection['cases']) else []
+    return [Path(__file__), Path(__file__).with_name('washing_all.py'), Path(craft.__file__), *probe, *sorted((root / 'washing').rglob('*.lua')),
             *sorted((root / 'craft/scripts').rglob('*.txt')), root / 'health/shared/QueueHealthEvents.lua',
             *sorted((root / 'startup').rglob('*.lua'))]
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
     validate(selection)
+    if HISTORICAL_CASES.intersection(selection['cases']):
+        raise ValueError('Current WashFix All appends the body wash last. Use all-reset-after-first.')
     craft.stage_common(project, output, game, jdk, selection, locations, runtime)
+    if any(case in DELAY_CASES for case in selection['cases']):
+        stage_replica_gate(project, output, game, jdk, runtime)
+
+
+def stage_replica_gate(project, output, game, jdk, runtime):
+    name = 'WashingReplicaGate'
+    source = Path(project) / 'tests/native_queue/washing/java/ReplicaGate.java'
+    classes = Path(output) / 'washing-replica-gate/classes'
+    classes.mkdir(parents=True)
+    classpath = os.pathsep.join(str(Path(game) / item) for item in ('projectzomboid.jar', 'ZombieBuddy.jar'))
+    preparation_process.run([str(Path(jdk) / 'bin/javac'), '--release', '25', '-cp', classpath, '-d', str(classes), str(source)],
+                             check=True, capture_output=True, text=True, timeout=60)
+    compiled = sorted(classes.rglob('*.class'))
+    if not compiled:
+        raise ValueError('Washing replica gate produced no classes')
+    jar = classes.parent / (name + '.jar')
+    with zipfile.ZipFile(jar, 'x', zipfile.ZIP_DEFLATED) as archive:
+        for path in compiled:
+            archive.write(path, path.relative_to(classes).as_posix())
+    runtime['fixture'].setdefault('mods', []).append(name)
+    for role in runtime['roles'].values():
+        layer = Path(role['cache']) / 'mods' / name / '42'
+        (layer / 'media/java').mkdir(parents=True)
+        (layer / 'mod.info').write_text('name=Disposable washing replica gate\nid=WashingReplicaGate\nversionMin=42.23\n'
+                                      'require=\\ZombieBuddy\njavaPkgName=org.pzsurvivortoolkit.washingfixture\n'
+                                      'javaJarFile=media/java/WashingReplicaGate.jar\n')
+        shutil.copy2(jar, layer / 'media/java' / jar.name)
 
 
 def complete(selection, role, text):
@@ -128,7 +210,7 @@ def clothing(value):
 def prepared(value, case):
     if not isinstance(value, dict) or value.get('case') != case or case not in CASES:
         return False
-    count = 2 if case in BATCH_CASES + MIXED_CASES else 1
+    count = 2 if case in BATCH_CASES + MIXED_CASES or case in ALL_CASES and not case.startswith('all-bandage-') else 1
     sink, soap, garments = value.get('sink'), value.get('soap'), value.get('garments')
     partial_uses = {'borrowed-batch-partial': 1, MIXED_PARTIAL: 2}.get(case)
     if case == 'borrowed-batch-empty':
@@ -201,22 +283,41 @@ def check_body_case(selection, row, p, receipt):
     if not isinstance(row, dict) or not isinstance(receipt, dict): return ['Body actor/server evidence is not an object']
     cancel, enabled = p['case'] == 'body-cancel', selection['mode'] == 'toolkit'
     charged = 0 if cancel else 1 if p['case'] == 'body-water-limited' else 2
+    modern = p.get('bodySource') == 'WMI_WashYourself'
+    rotating = selection.get('options', {}).get('washing_body_soap_transition', False)
+    kept_makeup = cancel or modern and charged < p['requiredWater']
     issues = []
     def fail(reason): issues.append(reason + ': ' + p['case'])
     soap_list = dict(shape='java-list', count=1, ownOnly=True, items=[p['soap']])
+    body_soap_list = soap_list
+    expected_soap = dict(p['soap'], uses=p['soap']['uses'] - int(not cancel), rootCount=1, totalCount=1)
+    if p.get('bodySoapTransition', False) is not rotating:
+        fail('Body soap transition differs from selected variant')
     if (not matches(row, dict(status='passed', sourceMethodsUnchanged=True, nativeSourceVerified=True, localDeferrals=0,
             tailProgress=True, tailIndependent=True, originalTailStarted=not cancel, reset=cancel, lateSourceActions=0))
             or not matches(row.get('menu'), dict(method='WS.WMI_BuildWashMenu+ISContextMenu.onMouseUp', choice='yourself', exactArguments=True,
                 actorMatches=True, sinkMatches=True, closeContextMatches=True, soapList=soap_list))
             or not isinstance(row.get('menu', {}).get('callback'), str)):
         fail('Real native Yourself menu/progress/reset evidence differs')
-    expected_parts = [dict(v, blood=0, dirt=0) if i < charged else dict(v) for i, v in enumerate(p['body']['parts'])]
-    remaining_ids = p['allIds'] if cancel else [v for v in p['allIds'] if v != p['makeup']['id']]
+    if modern:
+        expected_parts = [dict(v, **{region: math.floor(round(v[region] * 255) * (1 - charged / 2) + .5) / 255
+                                      for region in ('blood', 'dirt')}) for v in p['body']['parts']]
+    else:
+        expected_parts = [dict(v, blood=0, dirt=0) if i < charged else dict(v) for i, v in enumerate(p['body']['parts'])]
+    remaining_ids = p['allIds'] if kept_makeup else [v for v in p['allIds'] if v != p['makeup']['id']]
+    if rotating:
+        try:
+            retained, late = check_body_soap_transition(row, p, receipt)
+        except ValueError as error:
+            return issues + [str(error)]
+        body_soap_list = dict(shape='java-list', count=2, ownOnly=False, items=receipt['bodySoapMenu']['issued'])
+        expected_soap = dict(p['soap'], uses=0, rootCount=0, totalCount=0)
+        remaining_ids = sorted([v for v in remaining_ids if v != p['soap']['id']] + [retained, late])
     water = p['sink']['amount'] - charged
     if (not matches(receipt, dict(case=p['case'], actorId=p['actorId'], bookId=p['book'], tailRead=True, allIds=remaining_ids,
-            weather=p['weather'], body=dict(parts=expected_parts, makeupIds=[p['makeup']['id']] if cancel else []),
-            soap=dict(p['soap'], uses=p['soap']['uses'] - int(not cancel), rootCount=1, totalCount=1),
-            makeup=dict(p['makeup'], rootCount=int(cancel), totalCount=int(cancel), worn=cancel),
+            weather=p['weather'], body=dict(parts=expected_parts, makeupIds=[p['makeup']['id']] if kept_makeup else []),
+            soap=expected_soap,
+            makeup=dict(p['makeup'], rootCount=int(kept_makeup), totalCount=int(kept_makeup), worn=kept_makeup),
             sink=dict(source=p['sink'], amount=water, fluidAmount=water, pureWater=water > 0,
                 moved=True, usesExternalWaterSource=False, canBeWaterPiped=True, inputLocked=True)))
             or not matches(row, {k: v for k, v in receipt.items() if k != 'case'}) or not same(row.get('actualResources'), receipt)):
@@ -225,9 +326,12 @@ def check_body_case(selection, row, p, receipt):
     if type(records) is not list or len(records) != 1 or not isinstance(records[0], dict):
         return issues + ['Exactly one original native body action required']
     record = records[0]
-    if (not matches(record, dict(kind='ISWashYourself', actorId=p['actorId'], duration=p['expectedDuration'], progress=True,
-            behavior='native.ISWashYourself', sourceProof=True, methodsUnchanged=True, sinkMatches=True,
-            soaps=soap_list, requiredWater=2, requiredSoap=1)) or record.get('failedBoundary')):
+    if (not matches(record, dict(kind='WMI_WashYourself' if modern else 'ISWashYourself', actorId=p['actorId'],
+            duration=p['expectedDuration'], progress=True, sourceProof=not modern, methodsUnchanged=True, sinkMatches=True,
+            soaps=body_soap_list, requiredWater=2, requiredSoap=1)) or record.get('failedBoundary')
+            or record.get('behavior') != (None if modern else 'native.ISWashYourself')
+            or modern and (row.get('bodySource') != p['bodySource'] or not matches(record, dict(waterLimit=2))
+                           or not started_timer(record, p['expectedDuration'], adjusted_duration=False))):
         fail('Original native body class, actor, soap selection, duration or progress differs')
     begin, finish, shared = record.get('begin'), record.get('finish'), record.get('sharedFinish')
     for values in (begin, finish, shared):
@@ -248,6 +352,42 @@ def check_body_case(selection, row, p, receipt):
         if not same(begin, phases) or not same(shared, {k: int(enabled) * v for k, v in phases.items()}):
             fail('Body bypassed common native lifecycle or entered legacy completion scope')
     return issues
+
+
+def check_body_soap_transition(row, prepared, receipt):
+    """Verify both real inventory transitions and which exact bar paid."""
+    menu, running = receipt.get('bodySoapMenu'), receipt.get('bodySoapRunning')
+    for stage, record, size in (('menu', menu, 2), ('running', running, 1)):
+        if not matches(record, dict(case='body-full', actorId=prepared['actorId'], stage=stage,
+                                    waterBefore=prepared['sink']['amount'])):
+            raise ValueError('Body soap rotation was not recorded before payment')
+        new = record.get('issued')
+        if (type(new) is not list or len(new) != size
+                or any(not matches(soap, dict(kind='Base.Soap2')) or type(soap.get('id')) is not int
+                       or type(soap.get('uses')) is not int or soap['uses'] <= 1 for soap in new)):
+            raise ValueError('Physical replacement soap identities or uses differ')
+    started, reserve = menu['issued']
+    late = running['issued'][0]
+    new_ids = [item['id'] for item in (started, reserve, late)]
+    if not ids(new_ids) or set(new_ids) & set(prepared['allIds']):
+        raise ValueError('Body rotations reused a prepared or earlier soap identity')
+    native = running.get('captured')
+    if (prepared.get('bodySource') != 'WMI_WashYourself' or not same(menu.get('removed'), prepared['soap'])
+            or menu.get('captured') is not False or not same(running.get('removed'), started)
+            or not matches(native, dict(kind='WMI_WashYourself', items=[started, reserve]))
+            or not number(native.get('progress')) or not 0 <= native['progress'] < 1):
+        raise ValueError('The authority did not lose the exact captured soap during the native body')
+    active = row.get('bodySoapActive')
+    if (not matches(row.get('bodySoapClick'), dict(retainedMenuId=prepared['soap']['id'],
+                    bodyIds=[started['id'], reserve['id']], sameMenu=True))
+            or not matches(active, dict(staleId=started['id'], originalTailWaiting=True))
+            or not all(number(active.get(key)) for key in ('requestProgress', 'progress'))
+            or not 0 < active['requestProgress'] <= active['progress'] < 1):
+        raise ValueError('Client did not observe the same menu and running body with its original reader')
+    if not same(receipt.get('bodySoapsAfter'), dict(removedMenu=prepared['soap'], removedRunning=started,
+                reserve=dict(reserve, uses=reserve['uses'] - 1), late=late, capturedRestored=True)):
+        raise ValueError('Soap payment did not use only the remaining captured reserve')
+    return reserve['id'], late['id']
 
 
 def bandage_snapshot(value, kind=None):
@@ -321,6 +461,7 @@ def check_mixed_case(selection, row, p, receipt):
     if not prepared(p, p.get('case')) or not body_prepared(p, p.get('case')):
         return ['Mixed washing preparation differs']
     if not isinstance(row, dict) or not isinstance(receipt, dict): return ['Mixed evidence is not an object']
+    modern = p.get('bodySource') == 'WMI_WashYourself'
     is_bandage = p['case'] in BANDAGE_CASES
     if is_bandage and not bandage_prepared(p): return ['Native bandage preparation/source identity differs']
     multiple = p['case'] == BANDAGE_MULTIPLE
@@ -395,10 +536,12 @@ def check_mixed_case(selection, row, p, receipt):
     phases=dict(perform=1,complete=int(selection['kind']=='sp'),stop=0)
     if (not matches(body,dict(sourceMethodsUnchanged=True,nativeSourceVerified=True,localDeferrals=0,tailProgress=True,tailIndependent=True,
             originalTailStarted=not reset,reset=False,lateSourceActions=0)) or type(records)is not list or len(records)!=1
-            or not matches(records[0],dict(kind='ISWashYourself',actorId=p['actorId'],duration=140,progress=True,behavior='native.ISWashYourself',
-                sourceProof=True,methodsUnchanged=True,sinkMatches=True,requiredWater=2,requiredSoap=1,
+            or not matches(records[0],dict(kind='WMI_WashYourself' if modern else 'ISWashYourself',actorId=p['actorId'],duration=140,progress=True,
+                sourceProof=not modern,methodsUnchanged=True,sinkMatches=True,requiredWater=2,requiredSoap=1,
                 soaps=dict(shape='java-list',count=1,ownOnly=True,items=[p['soap']]),begin=phases,finish=phases,
-                sharedFinish={k:int(enabled)*v for k,v in phases.items()})) or records[0].get('failedBoundary')):
+                sharedFinish={k:int(enabled)*v for k,v in phases.items()})) or records[0].get('failedBoundary')
+            or records[0].get('behavior') != (None if modern else 'native.ISWashYourself')
+            or modern and not matches(records[0],dict(waterLimit=2))):
         fail('Mixed body did not pay through the unchanged common native lifecycle')
     elif partial and not started_timer(records[0], p['expectedDuration'], adjusted_duration=False):
         fail('Mixed partial body timer did not start at the native paid duration')
@@ -408,10 +551,10 @@ def check_mixed_case(selection, row, p, receipt):
     before_by_id.update({item['id']: dict(item, dirt=0) for item in bandages})
     washes=[v for v in records if v.get('kind')=='ISWashClothing']
     if not reset and [v.get('id')for v in washes]!=inputs+bandage_ids: fail('Mixed native washes missing/duplicated/reordered')
-    if partial:
-        expected_progress = [dict(kind='body'), *[
-            dict(id=item_id, kind=phase) for item_id in inputs for phase in ('pickup', 'wash', 'return')
-        ]]
+    if partial or modern:
+        garment_steps = [dict(id=item_id, kind=phase) for item_id in inputs for phase in ('pickup', 'wash', 'return')]
+        bandage_steps = [dict(id=item_id, kind=phase) for item_id in bandage_ids for phase in ('pickup', 'wash')]
+        expected_progress = garment_steps + bandage_steps + [dict(kind='body')] if modern else [dict(kind='body')] + garment_steps
         if not same(row.get('progression'), expected_progress):
             fail('Mixed partial body, pickup, wash and original-container return progression differs')
     for value in records:
@@ -420,7 +563,7 @@ def check_mixed_case(selection, row, p, receipt):
         if original is None or kind not in ('ISWashClothing','ISInventoryTransferAction','WMI_WaitForInvUpdate')or value.get('revivedAfterReset')or value.get('methodsUnchanged')is not True: fail('Mixed foreign/revived/changed action');continue
         begin=value.get('begin'); finish=value.get('finish')
         if not isinstance(begin,dict)or set(begin)!={'perform','complete','stop'}or not all(type(n)is int and 0<=n<=1 for n in begin.values())or not same(begin,finish)or value.get('failedBoundary'): fail('Mixed native clothing lifecycle repeated/incomplete')
-        if is_bandage:
+        if is_bandage and not modern:
             legacy=enabled and matches(value,dict(behavior='compat.selected-chains',sourceProof=True))
             fallback=value.get('behavior')is None and value.get('sourceProof')is False and value.get('reviewedNativeFallback')is True
             if fallback and kind=='ISInventoryTransferAction': fallback=matches(value.get('fallbackFacts'),dict(classMatches=True,constructorMatches=True,classCompleteNil=True,instanceCompleteNil=True,approvedConstructor=True))
@@ -430,17 +573,19 @@ def check_mixed_case(selection, row, p, receipt):
             if type(expected_perform)is not int or expected_perform not in (0,1): fail('Bandage repeated legacy boundary')
             if not matches(value,dict(legacyBegin=expected_perform,legacyFinish=expected_perform,privateDeferrals=expected_perform)):
                 fail('Bandage legacy perform/private deferral differs')
+        elif is_bandage:
+            if value.get('behavior') == BEHAVIOR: fail('Current transforming All entered shared clothing completion')
         elif enabled:
             if not sealed_wash_action(selection, value): fail('Mixed clothes lack sealed shared producer or native return')
         elif not(value.get('behavior')is None and value.get('sourceProof')is False or kind=='ISInventoryTransferAction'and matches(value,dict(behavior='native.ISInventoryTransferAction',sourceProof=True))): fail('Mixed queue-off ownership differs')
         if (not enabled or is_bandage)and not same(begin,dict(perform=0,complete=0,stop=0)): fail('Mixed native cleanup claimed shared lifecycle')
         if kind=='ISWashClothing':
-            no_soap = partial and item_id == inputs[1]
+            no_soap = partial and not modern and item_id == inputs[1]
             duration = max(100, min(800, min(500, (original['blood'] + original['dirt']) * 15) * (5 if no_soap else 1)))
             if not matches(value,dict(noSoap=no_soap,bloodAmount=original['blood'],dirtAmount=original['dirt']))or not number(value.get('duration'))or value['duration']<duration: fail('Mixed native washing timing/profile differs')
             if partial:
                 soap_at_start = (dict(present=False, ownRoot=False, uses=0) if no_soap
-                                 else dict(present=True, ownRoot=True, id=p['soap']['id'], uses=1))
+                                 else dict(present=True, ownRoot=True, id=p['soap']['id'], uses=2 - inputs.index(item_id) if modern else 1))
                 if (not started_timer(value, duration) or value.get('sinkMatches') is not True
                         or not same(value.get('soapAtStart'), soap_at_start)):
                     fail('Mixed partial native Java timer, sink or last soap dose differs')
@@ -470,8 +615,12 @@ def check_mixed_case(selection, row, p, receipt):
         for item in bandages:
             transfers = [v for v in records if v.get('kind') == 'ISInventoryTransferAction'
                          and v.get('id') == item['id'] and not v.get('postReset')]
-            if not reset and (len(transfers) != 1 or not matches(
-                    transfers[0], dict(pickup=True, returned=False, progress=True, reviewedBandagePickup=True))):
+            expected_pickup = dict(pickup=True, returned=False, progress=True)
+            if modern:
+                expected_pickup.update(wmiSelectedId=item['id'], endpointsMatch=True, nativePickup=True, allowMissingItems=False)
+            else:
+                expected_pickup['reviewedBandagePickup'] = True
+            if not reset and (len(transfers) != 1 or not matches(transfers[0], expected_pickup)):
                 fail('Bandage exact native pickup/direct return path differs')
     elif row.get('localDeferrals')!=0: fail('Shared mixed clothing entered private completion scope')
     if row.get('waitsObserved')!=sum(v.get('kind')=='WMI_WaitForInvUpdate'for v in records): fail('Mixed natural wait count differs')
@@ -522,6 +671,9 @@ def check_case(selection, row, prep, receipt):
             or any(v.get('postReset', False) is not False or v.get('revivedAfterReset', False) is not False
                    or 'ownedRestore' in v or 'creation' in v for v in records)):
         return ['Unexpected action or obsolete cleanup evidence after washing reset']
+    if case in ALL_CASES:
+        from .washing_all import check_all
+        return check_all(selection, row, prep, receipt)
     if case in MIXED_CASES + BANDAGE_CASES:
         return check_mixed_case(selection, row, prep, receipt)
     if case in BODY_CASES:
@@ -688,7 +840,7 @@ def verify(root, selection, catalog):
     text = (root / 'client1-launch.log').read_text(errors='replace')
     authority = (root / 'server-launch.log').read_text(errors='replace') if selection['kind'] == 'mp' else text
     records, raw = events(text), []
-    for match in re.finditer(r'\[WASHING_TEST\] (PREPARED|VERIFIED) (.*)', authority):
+    for match in re.finditer(r'\[WASHING_TEST\] (PREPARED|INVENTORY_CHANGED|DESTINATION_LOST|BANDAGE_COMPETITION|REPLICA_HELD|REPLICA_RELEASED|BODY_SOAP_CHANGED|VERIFIED) (.*)', authority):
         try:
             value = json.loads(match.group(2))
             if not isinstance(value, dict): raise ValueError('not an object')
@@ -698,7 +850,19 @@ def verify(root, selection, catalog):
     cases = selection['cases']
     if [v.get('event') for v in records] != ['setup'] + ['case'] * len(cases) + ['complete']:
         issues.append('Missing, duplicated or reordered washing events')
-    if [(k, v.get('case')) for k, v in raw] != [(k, c) for c in cases for k in ('PREPARED', 'VERIFIED')]:
+    intermediate = dict.fromkeys(ALL_CHANGE_CASES, ('INVENTORY_CHANGED',))
+    intermediate['all-bandage-lost-destination'] = ('DESTINATION_LOST',)
+    if selection.get('options', {}).get('washing_bandage_competing_result') is True:
+        intermediate['all-bandage-capacity'] = ('INVENTORY_CHANGED', 'BANDAGE_COMPETITION')
+    intermediate.update(dict.fromkeys(DELAY_CASES, ('REPLICA_HELD', 'REPLICA_RELEASED')))
+    if selection.get('options', {}).get('washing_body_soap_transition'):
+        intermediate['body-full'] = ('BODY_SOAP_CHANGED', 'BODY_SOAP_CHANGED')
+    fields = dict(INVENTORY_CHANGED='inventoryChange', DESTINATION_LOST='destinationLoss',
+                  BANDAGE_COMPETITION='bandageCompetition',
+                  REPLICA_HELD='replicaHeld', REPLICA_RELEASED='replicaRelease')
+    expected_log_order = [(event, case) for case in cases
+                          for event in ('PREPARED', *intermediate.get(case, ()), 'VERIFIED')]
+    if [(k, v.get('case')) for k, v in raw] != expected_log_order:
         issues.append('Missing, duplicated or reordered washing authority')
     if not complete(selection, 'client1', text) or '[QUEUE_TEST] FAIL ' in text + authority:
         issues.append('Native washing fixture failed or completion missing')
@@ -717,6 +881,15 @@ def verify(root, selection, catalog):
         prep = next((v for k, v in raw if k == 'PREPARED' and v.get('case') == case), {})
         receipt = next((v for k, v in raw if k == 'VERIFIED' and v.get('case') == case), {})
         failures = check_case(selection, row, prep, receipt)
+        for event in dict.fromkeys(intermediate.get(case, ())):
+            if event == 'BODY_SOAP_CHANGED':
+                changes = [v for k, v in raw if k == event and v.get('case') == case]
+                if not same(changes, [receipt.get('bodySoapMenu'), receipt.get('bodySoapRunning')]):
+                    failures.append('Missing separately logged body soap rotations: ' + case)
+                continue
+            change = next((v for k, v in raw if k == event and v.get('case') == case), None)
+            if change is None or not same(change, receipt.get(fields[event])):
+                failures.append('Missing separately logged All authority inventory change: ' + case)
         options = selection.get('options', {})
         if options.get('washing_editor_off_cases') and row.get('editor') is not editor_enabled(selection, case):
             failures.append('Live washing editor setting differs: ' + case)
@@ -727,10 +900,11 @@ def verify(root, selection, catalog):
         for row in outcomes: row.update(status='failed', reason='; '.join(issues))
     evidence = {'limits': [
         'Ordinary non-transforming Clothing from a genuinely worn bag through the public WashFix flat menu; finite native sink, soap and same-ID endpoints.',
-        'waitsObserved counts only naturally observed one-tick inventory waits; zero does not establish delayed-replication coverage.',
+        'Ordinary waitsObserved counts natural one-tick waits. The separate Host gate delays the exact native destination add, keeping source removal, transaction completion and retries live.',
         'Bag aggregates use the unchanged WashFix menu callback. Each native wash records the live soap mode and Java duration, and the authority verifies consumption, depletion or explicit removal and the final endpoints.',
         'After native clear only the fresh independent reader may run. Dirty items must stay where the reset found them.',
         'Mixed cases check paid body effects before washing clothes. The partial budget case checks both live soap modes and Java timers after the body wash.',
         'Bandage cases require exact new clean IDs in the original bag, with favorite flags carried over. The multiple case also tracks a preexisting clean ID in the root inventory.',
-        'Body cases exercise the real Yourself menu with dirty body parts, worn makeup, limited water and native reset.']}
+        'Body cases exercise the real Yourself menu with dirty body parts, worn makeup, limited water and native reset.',
+        'Current All cases trace mixed root/bag IDs, preserved controls after a changed endpoint and late same-type item, resets after paid garment and bandage washes, root retention when a live bag rejects the exact clean bandage, and loss of the original bag during the native transforming action.']}
     return dict(issues=issues, outcomes=outcomes, evidence=evidence)

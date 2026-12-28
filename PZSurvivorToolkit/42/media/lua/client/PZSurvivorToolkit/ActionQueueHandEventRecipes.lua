@@ -227,11 +227,19 @@ function Recipes.archeryCanMutatePlayer()
     return recipe("41ef56daed4a4abc8b7be41f7b2baca39c0e1b8ad2faf0a9998ed2e033419603", 1, 0)
 end
 
+local function archeryPrimary(captures)
+    return recipe("120f5a9ca69ede731c33fab5f38d2a46f5c6d9aa2c92b198eeb2a9346e83698a", 2, 8, captures)
+end
+
+local function archerySecondary(captures)
+    return recipe("1790ecf60c6036ad702cfc9f0c4a08f5cf510d97128d26b3a804f7d5520465c8", 2, 6, captures)
+end
+
 function Recipes.archeryPrimary(contract, bowReload)
-    -- Tracking absence is a separate live native fact. With no previous bow,
-    -- the exact refresh guard returns before optional Gunworks helper calls.
+    -- With no previous bow, the exact refresh guard returns before optional
+    -- Gunworks helper calls. The effect consumer must also prove live absence.
     local refresh = recipe("95c95bef73fc8d17d278fdc0f0363bb14638d94823292f2eea9e7de8c443c336", 2, 1)
-    return recipe("120f5a9ca69ede731c33fab5f38d2a46f5c6d9aa2c92b198eeb2a9346e83698a", 2, 8, {
+    return archeryPrimary({
         {slot=0, test="identity", value=contract},
         {slot=1, test="closure", recipe=Recipes.archeryCanMutatePlayer()},
         {slot=2, test="identity", value=bowReload},
@@ -240,11 +248,26 @@ function Recipes.archeryPrimary(contract, bowReload)
 end
 
 function Recipes.archerySecondary(contract, bowReload)
-    return recipe("1790ecf60c6036ad702cfc9f0c4a08f5cf510d97128d26b3a804f7d5520465c8", 2, 6, {
+    return archerySecondary({
         {slot=0, test="identity", value=contract},
         {slot=1, test="closure", recipe=Recipes.archeryCanMutatePlayer()},
         {slot=2, test="identity", value=bowReload},
     })
+end
+
+function Recipes.archeryTracking(actor, primaryEffects, secondaryEffects)
+    -- The selected root binds equip slots 3 and markUpdated slot 0 to the
+    -- same register. clearTracking rebinds that cell. Read the current table
+    -- and require the actual shared UpValue across the three supplied roots.
+    local primary = primaryEffects or archeryPrimary()
+    local secondary = secondaryEffects or archerySecondary()
+    local updated = recipe("e61143b702c849ba70423e19d4397d280381b9efaca325c735e11b5a995b5922", 2, 2,
+        {{slot=0, test="cell", cell="archeryTracking"}})
+    primary.captures[#primary.captures + 1] = {
+        slot=3, test="absent-entry", key=actor, keyKind="player", cell="archeryTracking",
+    }
+    secondary.captures[#secondary.captures + 1] = {slot=3, test="cell", cell="archeryTracking"}
+    return {roots={primary, secondary, updated}}
 end
 
 -- Both selected wrappers delegate to the same source-owned Contract helper.

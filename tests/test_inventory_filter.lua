@@ -33,6 +33,7 @@ require = function(name)
         or name == "PZSurvivorToolkit/ItemBrokenTags"
         or name == "PZSurvivorToolkit/ItemMediaTags" or name == "PZSurvivorToolkit/ItemCategories"
         or name == "PZSurvivorToolkit/ItemCategoryRules" or name == "PZSurvivorToolkit/ItemCategoryData"
+        or name == "PZSurvivorToolkit/ItemCategoryUpdates"
         or name == "PZSurvivorToolkit/LegacyItemCategories"
         or name == "PZSurvivorToolkit/InventoryMembership" or name == "PZSurvivorToolkit/InventorySelectionItems"
         or name == "PZSurvivorToolkit/ItemTagProperties" then

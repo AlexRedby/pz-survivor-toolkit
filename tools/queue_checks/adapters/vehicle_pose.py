@@ -7,8 +7,8 @@ from .. import preparation_process
 import zipfile
 import shutil
 import json
-from queue_checks.vehicle_pose_samples import analyze
-from queue_checks.vehicle_step_samples import analyze as analyze_steps
+from ..vehicle_pose_samples import analyze
+from ..vehicle_step_samples import analyze as analyze_steps
 
 MARKER = '[VEHICLE_POSE] '
 CHECKS = ['enter-driver', 'cancel-exit', 'exit-driver', 'cancel-enter', 'enter-passenger', 'exit-passenger']

@@ -28,21 +28,31 @@ local function fixture(change)
     CharacterTrait={DEXTROUS='dex',ALL_THUMBS='thumbs'}
     player.hasTrait=function()return false end;player.isWearingAwkwardGloves=function()return false end
     player.getPerkLevel=function()return 0 end;player.isRecipeActuallyKnown=function()return false end
+    player.getCurrentSquare=function()end
     local function container()
         local value={values={}}
         function value:getItemById(id)for _,item in ipairs(self.values)do if item:getID()==id then return item end end end
         function value:contains(item)for _,candidate in ipairs(self.values)do if candidate==item then return true end end return false end
         function value:getItems()return list(self.values)end
         function value:getType()return 'container'end
-        function value:isInCharacterInventory()return true end
+        function value:isInCharacterInventory()return not self.unreachable end
+        function value:isExistYet()return not self.unavailable end
+        function value:isItemAllowed()return true end
+        function value:hasRoomFor()return not self.full end
         function value:getCapacityWeight()return 0 end
         function value:getMaxWeight()return 100 end
         function value:isVehicleSeat()return false end
+        function value:Remove(item)
+            for index,candidate in ipairs(self.values)do
+                if candidate==item then table.remove(self.values,index);item.container=nil;return end
+            end
+            error('attempt to remove a noncanonical item')
+        end
         return value
     end
     local root,bag=container(),container();player.inventory=root
     local function food(id,kind,hunger)
-        local value={item=true,class='Food',id=id,kind=kind,hunger=hunger or -.2,container=root,contained=0,spices=0}
+        local value={item=true,class='Food',id=id,kind=kind,hunger=hunger or -.2,container=root,contained=0,spices=0,modData={}}
         function value:getID()return self.id end
         function value:getType()return self.kind end
         function value:getFullType()return 'Base.'..self.kind end
@@ -50,6 +60,7 @@ local function fixture(change)
         value.getDisplayName=value.getName
         function value:isFavorite()return false end
         function value:getContainer()return self.container end
+        function value:getModData()return self.modData end
         function value:getHungerChange()return self.hunger end
         value.getHungChange=value.getHungerChange
         function value:getActualWeight()return math.abs(self.hunger)*5 end
@@ -106,7 +117,8 @@ command:start()
 assert(queue.queue[2].Type=='ISAddItemInRecipe'and queue.queue[2].usedItem==a,'strict execution selected a different group member')
 PZSurvivorToolkit.ActionQueuePolicy={addContainerResources=function()end}
 local contract=PZSurvivorToolkit.ActionQueueDefinitions.inspect(queue.queue[2])
-assert(contract and contract.cancelOperation==false and contract.unknownOutputs==true,
+assert(contract and contract.cancelOperation==false and contract.knownInputs==false
+    and contract.unknownOutputs==true and not contract.interrupt,
     'ingredient application acquired cancellation or output edit authority')
 local cleanup=PZSurvivorToolkit.ActionQueueDefinitions.inspect(queue.queue[3])
 assert(cleanup and cleanup.deferred==true and cleanup.knownInputs==false and cleanup.cancelOperation==false,
@@ -122,22 +134,34 @@ input.getSelectedCount=function()return 0 end
 assert(not input:canAddItem(a,true),'unknown input instance dropped strictInstance when delegating to native')
 input.getSelectedCount=nil
 a.hunger=-.01;panel:invalidateInputCaches();panel:getInputList('Ingredient')
--- A missing exact source must yield even when its logical group still has food.
-queue=f.queue();a.container=nil
+-- Another actor takes the selected member after enqueue. Its remaining
+-- logical sibling cannot lend an edit or a paid serving to the strict request.
+queue=f.queue()
 panel:addIngredients({strict},recipe,base)
-command=queue.queue[1];command:start()
+command=queue.queue[1]
+assert(PZSurvivorToolkit.ActionQueueDefinitions.inspect(command).knownInputs==false)
+a.container=nil;root.values={base,b}
+command:start()
 assert(queue.queue[2].Type=='PJCK_SequenceWaitAction','missing strict physical source substituted a group member')
-a.container=root
+a.container=root;root.values={base,a,b}
 -- A logical request follows native full/partial preference rather than displayed identity.
 queue=f.queue();panel:addIngredients({logical},recipe,base);command=queue.queue[1];command:start()
 assert(queue.queue[2].usedItem==b,'logical group request ignored native full-first preference')
--- Automatic final return and manual return use the same selected physical dish,
--- original target and native callback; no handcraft edit authority is involved.
+-- Both return paths recheck the selected dish and original target through the
+-- stock queued container-transfer callback.
 PJCK_Config.get().baseItemHandling='return_source';panel.baseItemOriginalContainer=bag
 queue=f.queue();panel:addIngredients({logical},recipe,base)
-local final=queue.queue[2];assert(final and final.Type=='ISQueueActionsAction')
-queue.queue={final};queue.current=final;final:begin();final:start()
-local returning=queue.queue[2]
+local function expand(command)
+    assert(command and command.Type=='ISQueueActionsAction')
+    queue.queue={command};queue.current=command;command:begin();command:start()
+    return queue.queue[2]
+end
+local final=queue.queue[3]
+assert(queue.queue[2].Type=='ISQueueActionsAction'and final.toolkitQueueOperation==queue.queue[1].toolkitQueueOperation,
+    'ingredient returns must stay in the original sequence ahead of the dish return')
+final.toolkitQueueOperation.toolkitStarted=true
+local checked=expand(final)
+local returning=expand(checked)
 assert(returning.Type=='ISInventoryTransferAction'and returning.item==base and returning.destContainer==bag
     and returning.toolkitQueueOperation==final.toolkitQueueOperation,'automatic dish return lost native destination or ownership')
 -- The returned dish remains selected and remembers its origin for another addition.
@@ -149,12 +173,74 @@ assert(panel.baseItem==base and panel.baseItemOriginalContainer==bag and panel.r
 assert(not panel:canReturnBaseItem(),'return offered again after arriving at its source')
 base.container=root;root.values={base,a,b};bag.values={};queue=f.queue()
 assert(panel:returnBaseItemToOriginalContainer())
-returning=queue.queue[1]
+returning=expand(queue.queue[1])
 assert(returning.item==base and returning.srcContainer==root and returning.destContainer==bag,
     'manual return changed native physical dish selection')
+queue=f.queue();assert(panel:returnBaseItemToOriginalContainer())
+local pendingReturn=queue.queue[1];bag.unreachable=true
+assert(expand(pendingReturn).Type=='PJCK_ReturnNoopAction'and base:getContainer()==root,
+    'checked return transferred the dish to an unreachable destination')
+bag.unreachable=nil;bag.full=true;queue=f.queue()
+assert(not panel:returnBaseItemToOriginalContainer()and #queue.queue==0,'full destination acquired a transfer')
+bag.full=nil
+
+for _,host in ipairs({false,true})do
+    local _,env,ui,_,dish,spice,other,selectedRecipe,inventory=fixture()
+    PZSurvivorToolkit.ActionQueuePolicy={addContainerResources=function()end}
+    dish.kind='Sandwich'
+    ui.cookingInfoPanel.contentType='showNutrition'
+    spice.isSpice=function()return true end
+    other.isSpice=function()return true end
+    ui:invalidateInputCaches();ui:getInputList('Seasoning')
+    local request=assert(ui:addPreCookItems(spice,'Seasoning',true))
+    local q=env.queue();ui:addIngredients({request},selectedRecipe,dish)
+    local choose=q.queue[1];choose:begin();choose:start()
+    local apply,post=q.queue[2],q.queue[3]
+    assert(apply.Type=='ISAddItemInRecipe'and apply.usedItem==spice and post.Type=='ISQueueActionsAction')
+    local deferred=q.queue[4];local token=post.toolkitQueueOperation
+    token.toolkitStarted=true
+    assert(PZSurvivorToolkit.ActionQueueDefinitions.inspect(deferred).cancelOperation==false,
+        'active deferred returns acquired cancellation permission')
+    -- Stand in for the native Java recipe effect. The real source cleanup
+    -- must survive revoking the editor while that exact command is live.
+    dish.spices=1;spice.hunger=.04;other.hunger=.04
+    local removed=0
+    env.player.removeFromHands=function(_,item)assert(item==spice);removed=removed+1 end
+    local messages={}
+    sendClientCommand=function(actor,module,command,args)
+        assert(actor==env.player and module=='ProjectCook'and command=='removeInvalidConsumedSpice')
+        messages[#messages+1]=args
+    end
+    isClient=function()return host end
+    if host then
+        PJCK_Compat.registerGroupProfileProvider('unreviewed',function()return {capacityLimit=99}end)
+        assert(not PZSurvivorToolkit.ActionQueueDefinitions.inspect(post),'changed provider retained cleanup edit authority')
+    else
+        PZSurvivorToolkit.Settings.actionQueue=function()return false end
+    end
+    q.queue={post,deferred};q.current=post;post:begin();post:start();post:start()
+    assert(q.queue[2].Type=='PJCK_SequenceWaitAction'and q.queue[3]==deferred,
+        'required cleanup lost its native continuation ordering')
+    if host then
+        assert(removed==0 and #messages==1 and messages[1].itemId==spice.id
+            and messages[1].fullType==spice:getFullType(),'Host cleanup did not request the exact paid spice')
+        local handler
+        Events.OnClientCommand={Add=function(callback)handler=callback end}
+        require('Project_Cook/PJCK_EvolvedSpiceGuardServer')
+        sendRemoveItemFromContainer=function(container,item)assert(container==inventory and item==spice)end
+        isClient=function()return false end;isServer=function()return true end
+        handler('ProjectCook','removeInvalidConsumedSpice',env.player,messages[1])
+        handler('ProjectCook','removeInvalidConsumedSpice',env.player,messages[1])
+    else
+        assert(#messages==0,'SP cleanup issued a network command')
+    end
+    assert(removed==1 and inventory:getItemById(spice.id)==nil and inventory:getItemById(other.id)==other,
+        'required cleanup did not remove exactly the consumed spice once')
+end
 -- Native source/closure refusal is separate from the independent balance repair.
 for _,changed in ipairs({'PJCK_EvoPanel.lua','PJCK_Config.lua','PJCK_CookingEligibility.lua','PJCK_Compat.lua',
-    'PJCK_EvolvedSpiceGuard.lua','foreign-evo','preloaded-evo'})do
+    'PJCK_EvolvedSpiceGuard.lua','PJCK_EvolvedSpiceGuardServer.lua','PJCK_ReturnToWorld.lua',
+    'PJCK_ReturnPlacedItemAction.lua','foreign-evo','preloaded-evo'})do
     local selected,env=fixture(changed)
     assert(not selected.isInstalled('Project_Cook')and not selected.isInstalled('Project_Cook_FirstAddition'),
         'unknown evolved source acquired a contract: '..changed)

@@ -1814,6 +1814,45 @@ do
     end
     print('Cold cookable world edits: constant ambient, native outermost, dormant replacements, state/callback barriers and global capacity prefix passed.')
 end
+-- Stock Icecream is non-cookable. Native Food.updateRotting still replaces
+-- the original ID, so a transfer or a capacity prefix cannot model it as inert.
+do
+    for _,client in ipairs({false,true})do
+        local s=setup();isClient=function()return client end
+        local storage=s.world()
+        local icecream=s.food()
+        icecream.container=storage
+        icecream.getType=function()return 'Icecream'end
+        icecream.getFullType=function()return 'Base.Icecream'end
+        icecream.getReplaceOnRotten=function()return 'Base.IcecreamMelted'end
+        local pickup=s.transfer(icecream,storage,s.root)
+        local returning=s.transfer(icecream,s.root,storage)
+        assert(not s.adapters.transfer(pickup),'a meltable world pickup must not attest survival of its original ID')
+        icecream.container=s.root
+        assert(not s.adapters.transfer(returning),'a meltable world return must not attest survival of its original ID')
+        s.water.container=s.root
+        local anchor=s.drink();anchor.action={}
+        local first,second=s.item(),s.item();first.container=s.root;second.container=s.root
+        local a,b=s.transfer(first,s.root,s.bagInventory),s.transfer(second,s.root,s.bagInventory)
+        local shared=s.f.queue(anchor,pickup,returning)
+        assert(not s.policy.evaluateMove(shared,returning,pickup,false).allowed,
+            'two moves of the same meltable ID cannot receive an exact dependency proof')
+        local prefix=s.f.queue(anchor,returning,a,b)
+        assert(not s.policy.evaluateMove(prefix,b,a,false).allowed,
+            'an independent edit cannot borrow a complete capacity prefix from an unmodeled replacement')
+        local independent=s.f.queue(anchor,a,b)
+        assert(s.policy.evaluateMove(independent,b,a,false).allowed,
+            'unrelated handled transfers do not inherit an absent replacement dependency')
+        local melted=s.food()
+        melted.getType=function()return 'IcecreamMelted'end
+        melted.getFullType=function()return 'Base.IcecreamMelted'end
+        local knownReturn=s.transfer(melted,s.root,storage)
+        assert(s.adapters.transfer(knownReturn) and s.policy.evaluateMove(s.f.queue(anchor,knownReturn,a,b),b,a,false).allowed,
+            'an ordinary non-cookable return with no replacement retains the exact movement/capacity proof')
+        assert(icecream.container==s.root and icecream:getHungChange()==-.4,
+            'dependency inspection neither moves nor consumes the original food')
+    end
+end
 do
     local function fullFood(s)
         local food=s.food();food.base=-.1;food.hunger=-.1

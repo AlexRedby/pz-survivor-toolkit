@@ -20,8 +20,10 @@ DROP_SOURCE = 'media/lua/shared/TimedActions/ISDropWorldItemAction.lua'
 HANDCRAFT_SOURCE = 'shared/Entity/TimedActions/ISHandcraftAction.lua'
 HANDCRAFT_SHA256 = 'f00613e1f2fb8b0f2b1297fa5aada0935ef22ecda104243a2f2364ec0c67b4c7'
 SOURCES = {
-    'client/Neat_Crafting/NC_CraftActionPanel.lua': 'd059c49a7f7f3d1dc09b4583ebed2b00ae8667d7155525a27954c667a898f430',
-    'client/Neat_Crafting/NC_VanillaInputTransfer.lua': '1a52a453f68d4a7777860c2eee06e4f3dbb574188abcccf1004b980d829d330f',
+    'client/Neat_Crafting/NC_CraftActionPanel.lua': '5fd1d990edf98061dbd6be203140b9920b83cf4468ea0c789b847ed4d59a3d0a',
+    'client/Neat_Crafting/NC_VanillaInputTransfer.lua': 'e4faf5017b147a8f36e7f05269f7d1d6acae06cafd82e7748d9fafc9ab71a6ec',
+    'client/Neat_Crafting/NC_BatchInputSelection.lua': '32e680a995d571a0be79b4436fd5a8a0f68e479a91f5f15b58e09c057d273a97',
+    'client/Neat_Crafting/NC_InputUseFilter.lua': 'b2885b21468eb806664994c98cc6579c365c9a08727681e9d04f38db6845644d',
     'client/Neat_Crafting/NC_OutputDestination.lua': 'fd0c76e73e73e55e7d68014e8cf653f3eb0f577b2b5824187231ae316b7fb49a',
     'client/Neat_Crafting/NC_ReturnToPlace.lua': '8989f28e0bdebe9f410be546772b681ac49ba25903e7aee0281ea7db96d6f08f',
     'shared/Neat_Crafting/NC_ReturnPlacedItemAction.lua': '0a9eb12be8fc90ecbfee4a4f55edb99c0601f11a10f13fd60eb55162c9fc4088',
@@ -136,6 +138,10 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
     def test_adapter_binds_native_single_and_enrolls_continuation_before_reader(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterSingleBehavior(source.read_text())
+
+    def test_native_first_refresh_cannot_grant_edits_for_a_reselected_root_item(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.globals().adapterInitialReselection(source.read_text())
 
     def test_exact_book_return_keeps_native_putback_job_while_unrelated_tail_spends_grace(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'

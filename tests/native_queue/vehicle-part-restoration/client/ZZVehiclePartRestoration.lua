@@ -7,6 +7,10 @@ local F = require 'QueueVehiclePartRestoration'
 local Placement = require 'QueueEnergyPlacement'
 local Json = require 'QueueHealthEvents'
 local config = require 'QueueTestSelection'
+if config.cases[1] == 'repair-installed-identity' then
+    require('QueueVehicleRepairIdentityClient').start(config)
+    return
+end
 local Toolkit = PZSurvivorToolkit
 local ItemAdapters = require 'PZSurvivorToolkit/ActionQueueItemEditAdapters'
 local phase, index, since, started, done = 'layout', 1, getTimestampMs(), false, false

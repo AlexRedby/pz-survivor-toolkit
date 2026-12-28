@@ -255,3 +255,100 @@ for _,client in ipairs({false,true})do
     end
 end
 if TestCoverage then TestCoverage('return-failure','passed')end
+
+-- Real Lua producer/admission and stop paths. The Java request receipt and
+-- capacity change are explicit offline inputs, independent of production Lua.
+local function submitPickup(f,action)
+    local e=f.env
+    local receipt=newproxy(true)
+    local phase='before'
+    local episode,tx=action.action,action.transactionId
+    local instance=e.instanceof
+    e.instanceof=function(value,kind)
+        if value==receipt then return kind=='NativeTransferRequestReceipt' end
+        return instance(value,kind)
+    end
+    getmetatable(receipt).__index={
+        getActor=function()return f.player end,getAction=function()return action end,
+        getSource=function()return action.srcContainer end,getDestination=function()return action.destContainer end,
+        getItems=function()return action.queueList[1].items end,getPhase=function()return phase end,
+        getTransaction=function()return tx end,hasNativeHandle=function()return true end,
+        matchesTransaction=function(_,row,id)return row==action and id==tx and row.action==episode end,
+        isCurrent=function(_,row)return row==action and row.action==episode end,
+        claim=function(_,row)return row==action end,hasNestedRequest=function()return false end,
+        isWireAmbiguous=function()return false end,
+    }
+    local toolkit=e.PZSurvivorToolkit
+    toolkit.ActionQueueTransferRequests.observe(receipt)
+    phase='submitted'
+    toolkit.ActionQueueTransferRequests.observe(receipt)
+    e.instanceof=instance
+    assert(toolkit.ActionQueuePickupFailure.nativeRequestState(action),'expected one exact modeled refusal receipt')
+end
+
+local function independentGrab(case)
+    local enabled=case~='disabled'
+    local f=create(true,{anchored=true,queue=enabled,beforeQueueLoad=function(_,_,nativeFunction)
+        nativeFunction('client/ISUI/ISInventoryPaneContextMenu.lua','ISInventoryPaneContextMenu.onGrabItems = function(')
+    end})
+    local e,q,t=f.env,f.queue,f.env.PZSurvivorToolkit
+    local first=f.book(301)
+    local shelf,parent={},{}
+    for key,value in pairs(f.source)do shelf[key]=value end
+    for key,value in pairs(f.world)do parent[key]=value end
+    shelf.parent,parent.container=parent,shelf
+    parent.getContainerByIndex=function(self,index)if index==0 then return self.container end end
+    f.world.fixtureObjects[2]=parent
+    e.SafeHouse={isSafehouseAllowLoot=function()return true end}
+    f.player.canAccessContainer=function()return true end
+    local source=case=='same-shelf'and f.source or shelf
+    local other=f.book(case=='shared-id'and first:getID()or 302,source)
+    other.getFluidContainer=function()end
+    local menu=e.ISInventoryPaneContextMenu
+    menu.onLiteratureItems({first},0)
+    local approach,head,reader,returning=unpack(q.queue)
+    if approach.Type=='ISInventoryTransferAction'then approach,head,reader,returning=nil,approach,head,reader end
+    local before=#q.queue
+    t.ActionQueueOperations.run(menu.onGrabItems,{other},0)
+    local tail=q.queue[#q.queue]
+    local prep=#q.queue==before+2 and q.queue[before+1]or nil
+    assert(tail.Type=='ISInventoryTransferAction'and tail.item==other and tail.toolkitQueueOperation~=head.toolkitQueueOperation)
+    assert(not enabled or prep and t.ActionQueueApproach.isContainer(prep,source,f.player))
+    if approach then f.start(approach);f.dispatch(approach,'perform')end
+    assert(q.current==head and not tail.action)
+    local eligible=enabled and case~='same-shelf'and case~='shared-id'
+    local plan=t.ActionQueueTransferRequests.pending[f.player]
+    assert((plan==head)==eligible,case..': unexpected first request observation')
+    f.start(head)
+    local tx=head.transactionId
+    assert(#f.transactions==1 and #f.transactions[tx].items==1 and f.transactions[tx].items[1]==first)
+    if eligible then submitPickup(f,head)end
+    if case=='owner-lost'then f.world.fixtureObjects[2]=nil end
+    if case=='out-of-reach'then f.player.square=f.origin end
+    if case=='capacity'then f.inventory.room=false end
+    f.transactions[tx].status='rejected'
+    f.phase(head,'stop');f.remove(head);q:tick()
+    assert(not reader.action and not returning.action and #f.effects==0 and first.container==f.source)
+    local kept=eligible and case~='owner-lost'and case~='out-of-reach'
+    if not kept then
+        assert(#q.queue==0 and not tail.action and other.container==source and #f.transactions==1)
+        return
+    end
+    assert(q.current==prep and #q.queue==2 and q.queue[2]==tail)
+    f.start(prep);f.dispatch(prep,'perform')
+    assert(q.current==tail and #q.queue==1,'the reviewed adjacent helper added a route')
+    assert(tail:isValid()==(case~='capacity'),'native admission ignored current root capacity')
+    if case=='capacity'then
+        local invalid
+        e.DebugType.Action.warn=function(_,message)invalid=message end
+        f.remove(tail);q:tick()
+        assert(invalid and #q.queue==0 and #f.transactions==1 and #f.effects==0 and other.container==source)
+        return
+    end
+    f.start(tail);f.deliver(tail);f.dispatch(tail,'perform')
+    assert(#q.queue==0 and #f.transactions==2 and #f.effects==1 and other.container==f.inventory)
+end
+for _,case in ipairs({'keep','disabled','same-shelf','shared-id','owner-lost','out-of-reach','capacity'})do
+    independentGrab(case)
+end
+print('Independent native Grab after a refused pickup: exact adjacent shelf pair, queue-off reset, current capacity and lost owner/reachability.')

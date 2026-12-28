@@ -437,7 +437,8 @@ do
    ['PZSurvivorToolkit/InventoryRows']='client',['PZSurvivorToolkit/InventorySelection']='client',
    ['PZSurvivorToolkit/InventoryMembership']='shared',['PZSurvivorToolkit/InventorySelectionItems']='shared',
    ['PZSurvivorToolkit/ItemCategories']='shared',['PZSurvivorToolkit/ItemCategoryRules']='shared',
-   ['PZSurvivorToolkit/ItemCategoryData']='shared',['PZSurvivorToolkit/LegacyItemCategories']='shared'}
+   ['PZSurvivorToolkit/ItemCategoryData']='shared',['PZSurvivorToolkit/ItemCategoryUpdates']='shared',
+   ['PZSurvivorToolkit/LegacyItemCategories']='shared'}
   env.require=function(name)
    if name=='PZSurvivorToolkit/InventoryPresentation'then return refreshOwner end
    if presentation[name]then return presentation[name]end

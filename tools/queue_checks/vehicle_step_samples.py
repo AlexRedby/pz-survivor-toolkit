@@ -1,7 +1,7 @@
 """Check measured draw-palette contacts, not the requested animation/IK goals."""
 import math
 import re
-from queue_checks.vehicle_pose_samples import FULL, NUMBER
+from .vehicle_pose_samples import FULL, NUMBER
 
 
 def span(points):

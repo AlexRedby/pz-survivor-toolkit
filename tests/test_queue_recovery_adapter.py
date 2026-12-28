@@ -256,7 +256,8 @@ class RecoveryAdapterTests(unittest.TestCase):
         self.assertIsInstance(expected['scenario_actions']['cancelled-remainder']['mods'],list)
         mods=mod_ids(metadata(ROOT/'SurvivorQoL-selected.ini')['Mods'])
         expected['default_mods']=mods
-        expected['scenario_actions']['cancelled-remainder']['mods']=mods
+        for definition in expected['scenario_actions'].values():
+            definition['mods']=mods
         self.assertEqual(a.definitions()['queue-recovery'],expected)
         self.assertTrue(all(p.is_file()for p in a.sources(ROOT,self.selection())))
         for key,value in [('cases',[a.CASES[0]]),('cases',list(reversed(a.CASES))),('mods',[]),('clients',2),('options',{})]:

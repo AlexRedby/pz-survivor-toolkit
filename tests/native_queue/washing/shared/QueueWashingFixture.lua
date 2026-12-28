@@ -1,7 +1,12 @@
 require 'TimedActions/ISWashClothing'
 local JSON=require 'QueueHealthEvents'
+local allCases={['all-mixed-inventory']=true,['all-changed-endpoint']=true,['all-reset-after-first']=true,['all-bandage-capacity']=true,['all-bandage-reset']=true,['all-bandage-lost-destination']=true,['all-delayed-replica']=true,['all-delayed-replica-reset']=true}
 local function bandageCase(case)return case=='bandage-all'or case=='bandage-reset-after-body'or case=='bandage-multiple'end
 local function bandageFixture()return require 'QueueWashingBandageFixture'end
+local function competingBandage()
+ local options=require('QueueTestSelection').options
+ return type(options)=='table'and options.washing_bandage_competing_result==true
+end
 local function mixedCase(case)return case=='mixed-all'or case=='mixed-partial'or case=='mixed-reset-after-body'or bandageCase(case)end
 local function bodyCase(case)return case=='body-full'or case=='body-water-limited'or case=='body-cancel'end
 local function bodyFixture()return require 'QueueWashingBodyFixture'end
@@ -11,6 +16,9 @@ local function all(c,r)r=r or {};for _,v in ipairs(array(c:getItems()))do r[#r+1
 local function count(c,id)local n=0;for _,v in ipairs(all(c))do if v:getID()==id then n=n+1 end end;return n end
 local function itemIds(c)local r={};for _,v in ipairs(all(c))do r[#r+1]=v:getID()end;table.sort(r);return r end
 function F.isMixed(case)return mixedCase(case)end
+function F.isAll(case)return allCases[case]==true end
+function F.isDelayedReplica(case)return case=='all-delayed-replica'or case=='all-delayed-replica-reset'end
+function F.isAllReset(case)return case=='all-reset-after-first'or case=='all-bandage-reset'end
 function F.isCancel(case)return case=='cancel-after-pickup'end
 function F.isBatch(case)
  return case=='borrowed-batch'or case=='borrowed-batch-partial'or case=='borrowed-batch-empty'or case=='borrowed-batch-lost'
@@ -22,6 +30,15 @@ function F.snapshot(item)
  local after=item:getItemAfterCleaning();assert(not after or after=='','fixture garment transforms when cleaned')
  for _,part in ipairs(array(covered))do r.parts[#r.parts+1]={index=part:index(),blood=item:getBlood(part),dirt=item:getDirt(part)}end
  return r
+end
+local function seedGarment(container,kind)
+ local item=assert(container:AddItem(kind));assert(instanceof(item,'Clothing'))
+ local parts=assert(BloodClothingType.getCoveredParts(item:getBloodClothingType()));assert(parts:size()>0)
+ for i=0,parts:size()-1 do item:setBlood(parts:get(i),i==0 and .15 or 0);item:setDirt(parts:get(i),i==0 and .10 or 0)end
+ BloodClothingType.calcTotalBloodLevel(item);BloodClothingType.calcTotalDirtLevel(item);item:setWetness(0)
+ local meta=F.snapshot(item);meta.requiredWater=ISWashClothing.GetRequiredWater(item);meta.requiredSoap=ISWashClothing.GetRequiredSoap(item)
+ assert(meta.blood>0 and meta.dirt>0 and meta.requiredWater>0 and meta.requiredSoap==1,'dirty clothing seed differs')
+ return item,meta
 end
 function F.resolveSink(spec)
  local sq=getCell():getGridSquare(spec.x,spec.y,spec.z)
@@ -107,16 +124,18 @@ local function cleanup(s)
  if bodyCase(s.case)then return bodyFixture().cleanup(s,F)end
  if mixedCase(s.case)then assert(not s.root:getItemById(s.ids.makeup.id)and not s.player:getWornItem(ItemBodyLocation.MAKE_UP_EYES),'paid mixed body makeup survived')end
  assert(s.verified and s.player:getInventory()==s.root,'previous washing fixture was not verified')
- local bag=assert(s.root:getItemById(s.ids.bagId));assert(bag:getContainer()==s.root and bag:getFullType()==s.ids.bagType
-  and count(s.root,bag:getID())==1 and not s.player:isEquipped(bag),'previous washing bag changed or remains equipped')
+ local lost=s.case=='all-bandage-lost-destination'
+ local bag=assert(lost and s.bag or s.root:getItemById(s.ids.bagId))
+ assert((lost or bag:getContainer()==s.root)and bag:getFullType()==s.ids.bagType
+  and count(s.root,bag:getID())==(lost and 0 or 1)and not s.player:isEquipped(bag),'previous washing bag changed or remains equipped')
  local receipt=assert(s.verifiedReceipt,'previous washing receipt missing')
  assert(receipt.case==s.case and receipt.actorId==s.player:getOnlineID()and receipt.bagId==s.ids.bagId
-  and receipt.bagType==s.ids.bagType and receipt.bagRootCount==1 and #receipt.garments==#s.ids.garments,'previous washing receipt identity changed')
+  and receipt.bagType==s.ids.bagType and receipt.bagRootCount==(lost and 0 or 1)and #receipt.garments==#s.ids.garments,'previous washing receipt identity changed')
  local verified={};for _,value in ipairs(receipt.garments)do
   assert(not verified[value.id]and value.totalCount==1 and(value.rootCount==1 and value.sourceCount==0 or value.rootCount==0 and value.sourceCount==1),'previous garment receipt endpoint invalid')
   verified[value.id]=value
  end
- local rootIds={s.ids.bagId,s.ids.book}
+ local rootIds={s.ids.book};if not lost then rootIds[#rootIds+1]=s.ids.bagId end
  local soapId=s.ids.soap.id
  if soapId then
   assert(receipt.soap.id==soapId and count(s.root,soapId)==receipt.soap.totalCount,'previous soap identity or count changed')
@@ -124,7 +143,26 @@ local function cleanup(s)
  end
  local allowed={};for _,meta in ipairs(s.ids.garments)do allowed[meta.id]=meta.kind end
  local bandageId
- if s.case=='bandage-multiple'then
+ if F.isAll(s.case)then
+  for _,item in ipairs(receipt.interveningItems)do
+   assert(count(s.root,item.id)==1,'intervening item missing from previous fixture');allowed[item.id]=item.kind
+   if item.rootCount==1 then rootIds[#rootIds+1]=item.id end
+  end
+  if s.ids.bandage then
+   if s.ids.bandage.controlId then rootIds[#rootIds+1]=s.ids.bandage.controlId end
+   for _,item in ipairs(receipt.bandage.inputs or {})do
+    if item.totalCount==1 then
+     assert(count(s.root,item.id)==1 and item.rootCount==1,'unpaid bandage left its verified root endpoint')
+     rootIds[#rootIds+1]=item.id
+    end
+   end
+   local retained=lost or s.case=='all-bandage-capacity'and not competingBandage()
+   for _,item in ipairs(receipt.bandage.created)do
+    assert(item.sourceCount==(retained and 0 or 1)and item.totalCount==1,'previous transformed item endpoint changed')
+    if retained then rootIds[#rootIds+1]=item.id else allowed[item.id]=item.kind end
+   end
+  end
+ elseif s.case=='bandage-multiple'then
   for _,item in ipairs(bandageFixture().cleanupMultiple(s))do allowed[item.id]=item.kind end
   rootIds[#rootIds+1]=s.ids.bandage.controlId
  elseif bandageCase(s.case)then
@@ -154,20 +192,25 @@ end
 function F.prepare(player,case,previous)
  if bodyCase(case)then if previous then cleanup(previous)end;return bodyFixture().prepare(player,case,F)end
  local mixedPartial=case=='mixed-partial'
- assert(F.isBatch(case)or mixedPartial or case=='borrowed-single-soap'or F.isCancel(case),'unknown washing case')
+ local aggregate=F.isAll(case)
+ assert(F.isBatch(case)or mixedPartial or case=='borrowed-single-soap'or F.isCancel(case)or aggregate,'unknown washing case')
  if previous then cleanup(previous)end
  local root=player:getInventory();local s={player=player,root=root,case=case}
  s.sink,s.sinkSpec=sink(player,case)
  local bag=assert(root:AddItem(F.bagType));local source=bag:getItemContainer();local garments={}
- for _,kind in ipairs((F.isBatch(case)or mixedPartial)and {'Base.Tshirt_DefaultTEXTURE_TINT','Base.Shirt_FormalWhite'}or {'Base.Tshirt_DefaultTEXTURE_TINT'})do
-  local item=assert(source:AddItem(kind));assert(instanceof(item,'Clothing'))
-  local parts=assert(BloodClothingType.getCoveredParts(item:getBloodClothingType()));assert(parts:size()>0)
-  for j=0,parts:size()-1 do item:setBlood(parts:get(j),j==0 and .15 or 0);item:setDirt(parts:get(j),j==0 and .10 or 0)end
-  BloodClothingType.calcTotalBloodLevel(item);BloodClothingType.calcTotalDirtLevel(item)
-  item:setWetness(0)
-  local meta=F.snapshot(item);meta.requiredWater=ISWashClothing.GetRequiredWater(item);meta.requiredSoap=ISWashClothing.GetRequiredSoap(item)
-  assert(meta.blood>0 and meta.dirt>0 and meta.requiredWater>0 and meta.requiredSoap==1,'dirty clothing seed differs')
+ local hasBandages=case=='all-bandage-capacity'or case=='all-bandage-reset'or case=='all-bandage-lost-destination'
+ local two=F.isBatch(case)or mixedPartial or aggregate and not hasBandages
+ for index,kind in ipairs(two and {'Base.Tshirt_DefaultTEXTURE_TINT','Base.Shirt_FormalWhite'}or {'Base.Tshirt_DefaultTEXTURE_TINT'})do
+  local inRoot=aggregate and index==1
+  local item,meta=seedGarment(inRoot and root or source,kind)
+  if aggregate then meta.initialEndpoint=inRoot and 'root'or 'bag'end
   garments[#garments+1]=meta
+  if inRoot and isServer()then sendAddItemToContainer(root,item)end
+ end
+ if aggregate then
+  local visual=player:getHumanVisual()
+  for i=0,BloodBodyPartType.MAX:index()-1 do local part=BloodBodyPartType.FromIndex(i);visual:setBlood(part,0);visual:setDirt(part,0)end
+  if isServer()then sendHumanVisual(player)end
  end
  local soap,soapSeed
  if case=='borrowed-batch-empty'then soapSeed={uses=0}
@@ -187,9 +230,15 @@ function F.prepare(player,case,previous)
  assert(s.sink:getFluidAmount()>water,'fixture lacks washing water')
  s.ids={case=case,actorId=player:getOnlineID(),bagId=bag:getID(),bagType=bag:getFullType(),sink=s.sinkSpec,
   garments=garments,soap=soapSeed,book=book:getID(),allIds=itemIds(root)}
+ s.bag,s.source=bag,source
  if isServer()then
   sendAddItemToContainer(root,bag);if soap then sendAddItemToContainer(root,soap)end;sendAddItemToContainer(root,book)
   s.sink:transmitCompleteItemToClients();s.sink:transmitModData();s.sink:sendSyncEntity(nil)
+ end
+ if hasBandages then
+  local bandage=bandageFixture()
+  s.ids.bandage=bandage.seed(s,case);s.ids.allIds=itemIds(root)
+  assert(s.ids.sink.amount>=water+#bandage.inputs(s.ids.bandage)*s.ids.bandage.waterOverride,'bandage water fixture cannot offer the intended batch')
  end
  return s
 end
@@ -205,10 +254,11 @@ function F.resolve(player,ids)
  local source=bag:getItemContainer()
  for _,meta in ipairs(ids.garments)do
   local item=root:getItemById(meta.id)
-  if not item or item:getContainer()~=source or item:getFullType()~=meta.kind or math.abs(item:getBloodLevel()-meta.blood)>.00001
+  if not item or item:getContainer()~=(meta.initialEndpoint=='root'and root or source)or item:getFullType()~=meta.kind or math.abs(item:getBloodLevel()-meta.blood)>.00001
    or math.abs(item:getDirtiness()-meta.dirt)>.00001 then return end
  end
- return {root=root,bag=bag,source=source,soap=soap,book=book,sink=obj}
+ if ids.bandage and F.isAll(ids.case)and not bandageFixture().resolve(player,ids)then return end
+ return {player=player,case=ids.case,ids=ids,root=root,bag=bag,source=source,soap=soap,book=book,sink=obj}
 end
 function F.removeSoap(s,firstId,secondId)
  assert(s.case=='borrowed-batch-lost'and not s.soapRemoval and firstId~=secondId,'unexpected soap removal')
@@ -242,13 +292,160 @@ function F.removeSoap(s,firstId,secondId)
   firstId=firstId,secondId=secondId,sourceBagId=bag:getID(),waterAmount=water,authorityAbsent=true}
  return s.soapRemoval
 end
+-- Only fixtures publish these inventory edits. The WashFix menu and callbacks
+-- remain the actions that select, wash and return the input.
+local function observeBandageCompetition(s,control)
+ local function observe(sink,before)
+  if sink~=s.sink or s.bandageCompetition or s.bandageCompetitionError then return end
+  local selected=s.ids.bandage
+  if s.root:getItemById(selected.id)then return end
+  local ok,value=pcall(function()
+   local root,source=s.root,s.source
+   local cost=selected.waterOverride
+   local paid=s.ids.sink.amount-s.ids.garments[1].requiredWater
+   local after=sink:getFluidAmount()
+   assert(math.abs(before-paid)<.00001 and math.abs(after-(before-cost))<.00001,'competition missed the paid native bandage event')
+   assert(s.player:isEquipped(s.bag)and control:getContainer()==source and count(root,control:getID())==1,
+    'competing clean bandage left its original fixture bag early')
+   local result=bandageFixture().snapshot(s.player,s.ids,s.inventoryChange.intervening,source)
+   local new=result.created[1]
+   assert(#result.created==1 and new.favorite and new.rootCount==1 and new.totalCount==1,'event did not see the exact native output')
+   local clean=assert(root:getItemById(new.id))
+   assert(source:hasRoomFor(s.player,clean)and source:AddItem(clean)==clean and clean:getContainer()==source,
+    'competition failed to move the actual paid output')
+   assert(root:AddItem(control)==control and control:getContainer()==root and source:hasRoomFor(s.player,control),
+    'competition failed to introduce the independent clean item into root')
+   if isServer()then
+    sendRemoveItemFromContainer(root,clean);sendAddItemToContainer(source,clean)
+    sendRemoveItemFromContainer(source,control);sendAddItemToContainer(root,control)
+   end
+   return {case=s.case,actorId=s.ids.actorId,bagId=s.ids.bagId,method='OnWaterAmountChange',
+    inputId=selected.id,outputId=new.id,controlId=control:getID(),before=before,after=after,
+    outputInBag=true,controlInRoot=true,roomForControl=true}
+  end)
+  if not ok then s.bandageCompetitionError=tostring(value);return end
+  s.bandageCompetition=value
+  print('[WASHING_TEST] BANDAGE_COMPETITION '..require('QueueHealthEvents').encode(value))
+ end
+ s.bandageCompetitionHook=observe;Events.OnWaterAmountChange.Add(observe)
+end
+function F.changeAllInventory(s)
+ assert(F.isAll(s.case)and not s.inventoryChange and s.player:isEquipped(s.bag),'unexpected All inventory change')
+ local change={case=s.case,actorId=s.ids.actorId,bagId=s.ids.bagId,intervening={}}
+ if s.case=='all-changed-endpoint'then
+  local before=s.ids.garments[2];local original=assert(s.root:getItemById(before.id))
+  assert(original:getContainer()==s.root and count(s.root,before.id)==1 and not s.source:getItemById(before.id),
+   'native move of the original selection did not reach authority')
+  local rival,meta=seedGarment(s.source,before.kind)
+  if isServer()then sendAddItemToContainer(s.source,rival)end
+  change.movedId,change.before,change.after=before.id,'bag','root'
+  change.intervening={meta}
+ elseif s.case=='all-bandage-capacity'then
+  local competing=competingBandage()
+  local initial=competing and s.source or s.root
+  local control=assert(initial:AddItem('Base.Bandage'));control:setFavorite(competing)
+  local fits=s.source:hasRoomFor(s.player,control)
+  change.capacityBefore=s.source:getCapacity()
+  if not competing then s.source:setCapacity(0)end
+  local roomAfter=s.source:hasRoomFor(s.player,control)
+  assert(fits and roomAfter==competing,'original bag has unexpected room before the transforming wash')
+  change.capacityAfter,change.roomBefore,change.roomAfter=s.source:getCapacity(),fits,roomAfter
+  if competing then change.competingResult=true;observeBandageCompetition(s,control)end
+  change.intervening={{id=control:getID(),kind=control:getFullType(),favorite=control:isFavorite(),blood=control:getBloodLevel()}}
+  if isServer()then sendAddItemToContainer(initial,control)end
+ else error('case has no controlled All inventory change')end
+ s.inventoryChange=change
+ return change
+end
+function F.observeAllInventory(s,change)
+ if not change or change.actorId~=s.ids.actorId or change.bagId~=s.ids.bagId or not s.player:isEquipped(s.bag)then return false end
+ local control=change.intervening[1];local item=s.root:getItemById(control.id)
+ if not item or item:getFullType()~=control.kind or count(s.root,control.id)~=1 then return false end
+ if change.movedId then
+  local original=s.root:getItemById(change.movedId)
+  if not original or original:getContainer()~=s.root or count(s.root,change.movedId)~=1 or item:getContainer()~=s.source then return false end
+ elseif change.competingResult then
+  if not competingBandage()or item:getContainer()~=s.source or item:isFavorite()~=true
+   or not s.source:hasRoomFor(s.player,item)then return false end
+ else
+  if item:getContainer()~=s.root or item:isFavorite()~=control.favorite then return false end
+  -- ItemContainer capacity is fixture state, not an inventory update packet.
+  -- Apply the identical limit to the client replica after the real item arrives.
+  if isClient()then
+   assert(s.source:getCapacity()==change.capacityBefore,'client destination capacity baseline differs')
+   s.source:setCapacity(change.capacityAfter)
+  end
+  assert(not s.source:hasRoomFor(s.player,item),'client destination still admits the clean item')
+ end
+ s.inventoryChange=change
+ return true
+end
+function F.armReplica(s)
+ local expected=s.ids.garments[2]
+ local item=assert(s.source:getItemById(expected.id))
+ assert(isServer()and F.isDelayedReplica(s.case)and type(washingReplicaArm)=='function'
+  and washingReplicaArm(s.player,s.source,item),'native selected-replica gate did not arm')
+ s.replicaItem=item
+end
+function F.inspectHeldReplica(s)
+ if not s.replicaItem or s.replicaHeld or not washingReplicaHeld(s.player,s.replicaItem)then return end
+ local item=s.replicaItem;local first=s.ids.garments[1];local original=s.ids.garments[2]
+ local soap,water=s.soap:getCurrentUses(),s.sink:getFluidAmount()
+ assert(s.player:isEquipped(s.bag)and s.root:getItemById(original.id)==item and item:getContainer()==s.root
+  and not s.source:getItemById(original.id)and item:getBloodLevel()==original.blood and item:getDirtiness()==original.dirt
+  and soap==s.ids.soap.uses-first.requiredSoap and math.abs(water-(s.ids.sink.amount-first.requiredWater))<.00001,
+  'held native replica did not follow one paid wash and real authority pickup')
+ local rival,meta=seedGarment(s.root,original.kind)
+ sendAddItemToContainer(s.root,rival)
+ s.replicaHeld={case=s.case,actorId=s.ids.actorId,bagId=s.ids.bagId,selectedId=original.id,
+  selectedKind=original.kind,rival=meta,selectedRoot=true,selectedSourceAbsent=true,soapUses=soap,waterAmount=water,heldAt=getTimestampMs()}
+ return s.replicaHeld
+end
+function F.releaseReplica(s,id,rivalId,reset)
+ local held=assert(s.replicaHeld,'release before native replica was held')
+ assert(not s.replicaRelease and id==held.selectedId and rivalId==held.rival.id and reset==(s.case=='all-delayed-replica-reset')
+  and s.replicaItem:getContainer()==s.root and washingReplicaRelease(s.player,s.replicaItem),'exact native replica release failed')
+ s.replicaRelease={case=s.case,actorId=held.actorId,selectedId=id,rivalId=rivalId,reset=reset,releasedAt=getTimestampMs()}
+ return s.replicaRelease
+end
+function F.loseDestination(s,id)
+ assert(s.case=='all-bandage-lost-destination'and not s.destinationLoss and id==s.ids.bandage.id,'unexpected destination loss')
+ local input=assert(s.root:getItemById(id));local garment=s.ids.garments[1]
+ local cleaned=assert(s.root:getItemById(garment.id));local bag=s.bag
+ local beforeWater=s.sink:getFluidAmount();local beforeSoap=s.soap:getCurrentUses()
+ assert(s.player:isEquipped(bag)and bag:getContainer()==s.root and s.source:getItems():isEmpty()
+  and input:getContainer()==s.root and input:getFullType()==s.ids.bandage.kind and input:isFavorite()==s.ids.bandage.favorite
+  and cleaned:getContainer()==s.root and cleaned:getBloodLevel()==0 and cleaned:getDirtiness()==0
+  and beforeSoap==s.ids.soap.uses-garment.requiredSoap
+  and math.abs(beforeWater-(s.ids.sink.amount-garment.requiredWater))<.00001,
+  'lost destination missed the paid garment and unpaid native bandage boundary')
+ local slot=bag:canBeEquipped();s.player:setWornItem(slot,nil)
+ if isServer()then sendClothing(s.player,slot,nil)end
+ s.root:Remove(bag);if isServer()then sendRemoveItemFromContainer(s.root,bag)end
+ assert(not s.root:getItemById(bag:getID())and not s.player:isEquipped(bag),'authority still owns the removed bag')
+ s.destinationLoss={case=s.case,actorId=s.ids.actorId,bagId=bag:getID(),inputId=id,bagAbsent=true,unworn=true,
+  inputRoot=true,destinationEmpty=true,waterBefore=beforeWater,soapBefore=beforeSoap}
+ return s.destinationLoss
+end
+function F.observeDestinationLoss(s,receipt)
+ if receipt and receipt.actorId==s.ids.actorId and receipt.inputId==s.ids.bandage.id and receipt.bagId==s.ids.bagId
+  and not s.root:getItemById(receipt.bagId)and not s.player:isEquipped(s.bag)then
+  s.destinationLoss=receipt
+  return true
+ end
+end
 function F.verify(s)
  if bodyCase(s.case)then return bodyFixture().verify(s,F)end
  local ids,root=s.ids,s.root;local bag=root:getItemById(ids.bagId);local soap=ids.soap.id and root:getItemById(ids.soap.id)
+ local lost=s.case=='all-bandage-lost-destination'
+ if lost then
+  if bag or not s.destinationLoss or s.player:isEquipped(s.bag)then return nil,'lost destination is still attached'end
+  bag=s.bag
+ end
  local book=root:getItemById(ids.book)
  local depleted=s.case=='borrowed-batch-partial'or s.case=='mixed-partial'
  local absent=s.case=='borrowed-batch-empty'or s.case=='borrowed-batch-lost'or depleted
- if not bag or bag:getContainer()~=root or not book or book:getContainer()~=root or F.resolveSink(ids.sink)~=s.sink
+ if not bag or not lost and bag:getContainer()~=root or not book or book:getContainer()~=root or F.resolveSink(ids.sink)~=s.sink
   or absent and soap or not absent and (not soap or soap:getContainer()~=root) then return nil,'washing owned root resources differ'end
  if depleted and not isClient()and(not s.soap or s.soap:getCurrentUses()~=0)then return nil,'Soap2 disappeared without native depletion'end
  local r={case=s.case,actorId=s.player:getOnlineID(),bagId=bag:getID(),bagType=bag:getFullType(),bagRootCount=count(root,bag:getID()),
@@ -263,10 +460,46 @@ function F.verify(s)
   local v=F.snapshot(item);v.rootCount=item:getContainer()==root and 1 or 0;v.sourceCount=item:getContainer()==bag:getItemContainer()and 1 or 0;v.totalCount=count(root,meta.id)
   r.garments[#r.garments+1]=v
  end
+ if F.isAll(s.case)then
+  r.inventoryChange=s.inventoryChange;r.destinationLoss=s.destinationLoss
+  if competingBandage()then
+   assert(not s.bandageCompetitionError,s.bandageCompetitionError)
+   if not s.bandageCompetition then return nil,'native bandage water event did not observe the transformation'end
+   r.bandageCompetition=s.bandageCompetition
+  end
+  r.replicaHeld,r.replicaRelease=s.replicaHeld,s.replicaRelease
+  r.interveningItems={}
+  local intervening=s.replicaHeld and {s.replicaHeld.rival}or s.inventoryChange and s.inventoryChange.intervening or {}
+  for _,meta in ipairs(intervening)do
+   local item=root:getItemById(meta.id);if not item then return nil,'intervening All item missing'end
+   local value=instanceof(item,'Clothing')and F.snapshot(item)or{id=meta.id,kind=item:getFullType(),favorite=item:isFavorite(),blood=item:getBloodLevel()}
+   value.rootCount=item:getContainer()==root and 1 or 0;value.sourceCount=item:getContainer()==bag:getItemContainer()and 1 or 0
+   value.totalCount=count(root,meta.id);r.interveningItems[#r.interveningItems+1]=value
+  end
+  if ids.bandage then
+   local source=bag:getItemContainer()
+   r.bandage=bandageFixture().snapshot(s.player,ids,s.inventoryChange and s.inventoryChange.intervening,source)
+   r.destinationCapacity=source:getCapacity()
+   if lost then r.detachedBagEmpty=source:getItems():isEmpty()end
+   if s.case=='all-bandage-capacity'and #r.bandage.created==1 then
+    local clean=assert(root:getItemById(r.bandage.created[1].id))
+    r.destinationWorn=s.player:isEquipped(bag)
+    r.destinationRoomForResult=source:hasRoomFor(s.player,clean)
+   end
+  end
+ end
  if not r.tailRead then return nil,'independent washing reader incomplete'end
+ if F.isAll(s.case)and s.ids.bandage and #r.bandage.created~=1 then return nil,'waiting for the exact clean bandage result'end
+ if s.bandageCompetitionHook then
+  Events.OnWaterAmountChange.Remove(s.bandageCompetitionHook);s.bandageCompetitionHook=nil
+ end
  s.verified=true;s.verifiedReceipt=r;return r
 end
 function F.checkSources(case,evidence)
+ if F.isAll(case)then
+  assert(require('PZSurvivorToolkit/SourceProof').matches('media/lua/shared/TimedActions/WMI_WashYourself.lua',3094612012,'WashFix',true),'current WashFix body source differs')
+  evidence.washFixAllSourceVerified=true
+ end
  evidence.p4Absent=not getActivatedMods():contains('P4TidyUpMeister')
  assert(evidence.p4Absent,'washing requires P4 absent')
  if not bodyCase(case)then
