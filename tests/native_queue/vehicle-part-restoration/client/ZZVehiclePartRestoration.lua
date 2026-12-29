@@ -11,6 +11,10 @@ if config.cases[1] == 'repair-installed-identity' then
     require('QueueVehicleRepairIdentityClient').start(config)
     return
 end
+if config.cases[1] == 'equip-repeated-wrench' then
+    require('QueueVehicleEquipRepeatClient').start(config)
+    return
+end
 local Toolkit = PZSurvivorToolkit
 local ItemAdapters = require 'PZSurvivorToolkit/ActionQueueItemEditAdapters'
 local phase, index, since, started, done = 'layout', 1, getTimestampMs(), false, false

@@ -251,13 +251,7 @@ def _source_inputs(project, game, jdk, selection, workshop=(), *, pack_cache=Non
     if locked:
         if not isinstance(locked, str) or not Path(locked).is_absolute():
             raise ValueError('pack_lock must be an absolute lock-file path')
-        key = (str(project), str(game), str(Path(locked).resolve()), tuple(selection['mods']))
-        if pack_cache is not None and key in pack_cache:
-            pinned = pack_cache[key]
-        else:
-            pinned = pack.validate(locked, project, game, selection['mods'])
-            if pack_cache is not None:
-                pack_cache[key] = pinned
+        pinned = pack.validate_selection(locked, project, game, selection, cache=pack_cache)
         if any(id not in pinned or Path(path).resolve() != Path(pinned[id]).resolve() for id, path in overrides.items()):
             raise ValueError('Mod override differs from pack lock; regenerate the lock explicitly')
         overrides = pinned
@@ -565,7 +559,7 @@ def _prepare(project: Path, output: Path, game: Path, jdk: Path,
                                     output=output / 'lua-compatibility.json')
     _json(output / "selection.json", selection)
     if locked:
-        pack.validate(locked, project, game, selection['mods'])
+        pack.validate_selection(locked, project, game, selection)
     _json(output / "manifest.json", manifest)
     _json(output / "source-manifest.json", source_manifest)
     _json(output / provenance.SOURCE_ROLES, source_roles)

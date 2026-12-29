@@ -7,39 +7,96 @@ from .razor_restoration import MODS, audit_bridge
 SUITE = 'vehicle-part-restoration'
 PREFIX = '[VEHICLE_PART_RESTORATION] '
 REPAIR_IDENTITY = 'repair-installed-identity'
+REPEATED_EQUIP = 'equip-repeated-wrench'
 RESTORATION_CASES = ['uninstall-bag', 'install-bag', 'uninstall-ground', 'uninstall-nearby', 'install-failed-host']
-CASES = [*RESTORATION_CASES, REPAIR_IDENTITY]
+ISOLATED_CASES = [REPAIR_IDENTITY, REPEATED_EQUIP]
+CASES = [*RESTORATION_CASES, *ISOLATED_CASES]
+REPAIR_SOURCE = 'vehicle_repair_source'
+REPAIR_EXCLUSIONS = {'VehicleRepairOverhaul', 'VehicleSalvageOverhaulB42'}
+# VRO hides Fix Hood Welding unconditionally. Keep the two original repair
+# producers in separate stands and keep the ordinary restoration pack intact.
+REPAIR_MODS = {
+    'cleanui': [identifier for identifier in MODS if identifier not in REPAIR_EXCLUSIONS],
+    'stock': [identifier for identifier in MODS if identifier not in REPAIR_EXCLUSIONS | {'CleanUI'}],
+}
+
+
+def _repair_scenario(source):
+    profile = {REPAIR_SOURCE: source}
+    return dict(mods=list(REPAIR_MODS[source]), option_values=profile,
+        scope=(f'{source} hood welding callback with the overhaul menus disabled. Move the waiting repair across '
+               'an unrelated reader and back. Reject a conflicting donor and a stale move after a real hood swap. '
+               'Remove the unpaid repair before execution and finish the separate approach and reader. '
+               'The native control removes the probes directly. No grouped repair or paid welding claim.'),
+        checks={
+            'move-independent': {REPAIR_IDENTITY: dict(fittedMoveReversed=True, readerCompleted=True)},
+            'move-dependent': {REPAIR_IDENTITY: dict(donorMoveDenied=True, staleMoveDenied=True)},
+            'replaced-target': {REPAIR_IDENTITY: dict(replacementUntouched=True, unpaidRepairRemoved=True,
+                                                      staleMoveDenied=True, approachCompleted=True)},
+            'server-authority': {REPAIR_IDENTITY: dict(authoritySwapVerified=True, inputsPreserved=True)},
+        }, toolkit_only=['replaced-target'])
 
 
 def definitions():
-    return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
+    repeated = dict(mods=list(MODS), checks={
+        'repeat-same': {REPEATED_EQUIP: dict(effectsVerified=True, exactPrimary=True, repeatDeclined=True)},
+        'success-queued': {REPEATED_EQUIP: dict(effectsVerified=True, tailDelivered=True)},
+        'server-authority': {REPEATED_EQUIP: dict(firstReceipt='completed', repeatReceipt='rejected', authorityMatched=True)},
+    }, scope='The stock menu requests the same wrench twice between independent transfers. '
+             'The second request returns false in single player or receives a distinct Host rejection. '
+             'Both transfers complete with the exact wrench still held.')
+    scenarios = {REPEATED_EQUIP: repeated}
+    scenarios.update({REPAIR_IDENTITY + '-' + source: _repair_scenario(source) for source in REPAIR_MODS})
+    return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS),
+                        scenario_actions=scenarios, cases=[
         dict(id=case, kinds=['mp'] if case == 'install-failed-host' else ['sp', 'mp'], modes=['toolkit'], languages=['EN'], producer='fixture', capability='effect')
         for case in RESTORATION_CASES] + [
-        dict(id=REPAIR_IDENTITY, kinds=['sp', 'mp'], modes=['native', 'toolkit'], languages=['EN'], producer='fixture', capability='capture')
+        dict(id=case, kinds=['sp', 'mp'], modes=['native', 'toolkit'], languages=['EN'], producer='fixture',
+             capability='effect')
+        for case in ISOLATED_CASES
     ])}
 
 
 def validate(selection):
     cases = selection.get('cases')
     identity = cases == [REPAIR_IDENTITY]
+    isolated = identity or cases == [REPEATED_EQUIP]
+    options = selection.get('options', {})
+    repair_source = options.get(REPAIR_SOURCE)
+    if identity:
+        if (not isinstance(repair_source, str) or repair_source not in REPAIR_MODS
+                or selection.get('mods') != REPAIR_MODS[repair_source]):
+            raise ValueError('Repair identity requires the exact stock or cleanui vehicle_repair_source pack')
+    elif REPAIR_SOURCE in options or selection.get('mods') != MODS:
+        raise ValueError('Vehicle part restoration requires the selected pack without P4')
     if (not isinstance(cases, list) or not cases or any(case not in CASES for case in cases)
             or len(cases) != len(set(cases))
             or ('uninstall-bag' in cases and 'install-bag' in cases and cases[:2] != ['uninstall-bag', 'install-bag'])
-            or REPAIR_IDENTITY in cases and not identity
+            or any(case in ISOLATED_CASES for case in cases) and not isolated
             or selection.get('kind') not in ('sp', 'mp')
-            or selection.get('mode') not in (('native', 'toolkit') if identity else ('toolkit',))
+            or selection.get('mode') not in (('native', 'toolkit') if isolated else ('toolkit',))
             or 'install-failed-host' in cases and selection.get('kind') != 'mp'
-            or selection.get('clients') != 1 or selection.get('languages') != ['EN'] or selection.get('mods') != MODS
-            or selection.get('options', {}).get('world_template')
-            or selection['kind'] == 'mp' and selection.get('options', {}).get('mp_host') is not True):
-        raise ValueError('Vehicle part restoration requires ordered fresh SP/menu Host cases and the selected pack without P4')
+            or selection.get('clients') != 1 or selection.get('languages') != ['EN']
+            or options.get('world_template') or selection['kind'] == 'mp' and options.get('mp_host') is not True):
+        raise ValueError('Vehicle part restoration requires ordered fresh SP/menu Host cases')
+
+
+def locked_mods(selection):
+    """The isolated producers still require the complete selected source lock."""
+    validate(selection)
+    return MODS
+
+
+def verifier_pair(selection):
+    if selection['cases'] == [REPAIR_IDENTITY]:
+        return 'vehicle_repair_identity_verifier.py', 'test_queue_vehicle_repair_identity.py'
+    if selection['cases'] == [REPEATED_EQUIP]:
+        return 'vehicle_equip_repeat_verifier.py', 'test_queue_vehicle_equip_repeat.py'
+    return 'vehicle_part_restoration_verifier.py', 'test_queue_vehicle_part_restoration.py'
 
 
 def verifier_sources(project, selection):
-    if selection['cases'] == [REPAIR_IDENTITY]:
-        verifier, test = 'vehicle_repair_identity_verifier.py', 'test_queue_vehicle_repair_identity.py'
-    else:
-        verifier, test = 'vehicle_part_restoration_verifier.py', 'test_queue_vehicle_part_restoration.py'
+    verifier, test = verifier_pair(selection)
     return [Path(project) / 'tests' / test, Path(__file__).with_name(verifier), Path(placement.__file__), Path(receipts.__file__)]
 
 
@@ -73,5 +130,5 @@ def complete(selection, role, text):
 
 def verify(root, selection, catalog):
     from ..provenance import run_verifier
-    verifier = 'vehicle_repair_identity_verifier.py' if selection['cases'] == [REPAIR_IDENTITY] else 'vehicle_part_restoration_verifier.py'
+    verifier, _ = verifier_pair(selection)
     return run_verifier(Path(__file__).with_name(verifier), __package__, root, selection, catalog)

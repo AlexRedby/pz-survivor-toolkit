@@ -64,6 +64,27 @@ def read(path):
     return value
 
 
+def validate_selection(path, project, game, selection, *, cache=None):
+    """Verify the complete source pack before selecting a declared fixture profile."""
+    from . import adapters
+
+    selected = selection['mods']
+    profile = getattr(adapters.get(selection.get('suite')), 'locked_mods', None)
+    required = profile(selection) if profile else selected
+    if required != selected and [name for name in required if name in selected] != selected:
+        raise ValueError('Fixture mods must retain the locked order')
+    key = (str(project), str(game), str(Path(path).resolve()), tuple(required))
+    if cache is not None and key in cache:
+        pinned = cache[key]
+    else:
+        pinned = validate(path, project, game, required)
+        if cache is not None:
+            cache[key] = pinned
+    if required == selected:
+        return pinned
+    return {name: pinned[name] for name in selected}
+
+
 @progress.operation('verify-selected-pack')
 def validate(path, project, game, mods):
     from .native import sha256, _metadata

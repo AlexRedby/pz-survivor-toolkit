@@ -33,6 +33,32 @@ class PackLockTests(unittest.TestCase):
     def validate(self, mods=None):
         return pack.validate(self.output, self.root, self.game, mods or ['First', 'Second'])
 
+    def test_isolated_repair_loads_only_its_profile_but_checks_every_locked_source(self):
+        from queue_checks.adapters import vehicle_part_restoration as vehicle
+
+        self.ini.write_text('Mods=' + ';'.join(vehicle.MODS) + '\n')
+        for name in vehicle.MODS:
+            layer = self.root / name / '42'
+            layer.mkdir(parents=True)
+            (layer / 'mod.info').write_text('id=' + name + '\n')
+        self.create()
+        cache = {}
+        for source, mods in vehicle.REPAIR_MODS.items():
+            selection = dict(suite=vehicle.SUITE, cases=[vehicle.REPAIR_IDENTITY], kind='sp', mode='toolkit',
+                             clients=1, languages=['EN'], mods=mods, options={vehicle.REPAIR_SOURCE: source})
+            selected = pack.validate_selection(self.output, self.root, self.game, selection, cache=cache)
+            self.assertEqual(list(selected), mods)
+            self.assertEqual(selected, {name: str(self.root / name) for name in mods})
+            for other in (mods[:-1], list(reversed(mods)), vehicle.MODS):
+                with self.assertRaisesRegex(ValueError, 'exact stock or cleanui'):
+                    pack.validate_selection(self.output, self.root, self.game, dict(selection, mods=other), cache=cache)
+            with self.assertRaisesRegex(ValueError, 'ordered Mod IDs differ'):
+                pack.validate_selection(self.output, self.root, self.game, dict(selection, suite='startup'), cache=cache)
+        # A fresh launch must also detect changes to a mod omitted from both profiles.
+        (self.root / 'VehicleRepairOverhaul/42/extra.lua').write_text('return true\n')
+        with self.assertRaisesRegex(ValueError, 'changed locked mod: VehicleRepairOverhaul'):
+            pack.validate_selection(self.output, self.root, self.game, selection)
+
     def test_lock_preserves_actual_order_versions_settings_and_exact_sources(self):
         value = self.create()
         self.assertEqual(2, value['schema_version'])

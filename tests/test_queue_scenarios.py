@@ -130,6 +130,29 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'option_flags'):
             scenarios.validate(self.suite)
 
+    def test_variant_evidence_is_separate_from_default_and_other_values(self):
+        actions = self.suite['scenario_actions']
+        actions['equip-hands']['option_values'] = {'loss': None}
+        for value in ('early', 'late'):
+            actions[value] = dict(actions['equip-hands'], option_values={'loss': value})
+        default = self.recorded(independentMoveVerified=True)
+        early = self.recorded(independentMoveVerified=False)
+        early['selection']['options'] = {'loss': 'early'}
+        self.assertEqual(self.row(default, early)['status'], 'passed')
+        self.assertEqual(self.row(default, early, action='early')['status'], 'missing-evidence')
+        self.assertEqual(self.row(default, early, action='late')['status'], 'not-run')
+        for value in (None, '', 1, False, 'unknown'):
+            early['selection']['options']['loss'] = value
+            for name in ('equip-hands', 'early', 'late'):
+                self.assertEqual(self.row(early, action=name)['status'], 'not-run')
+        for values in ({'loss': ''}, {'loss': True}, {'loss': []}, []):
+            actions['early']['option_values'] = values
+            with self.assertRaisesRegex(ValueError, 'option_values'):
+                scenarios.validate(self.suite)
+        actions['early'].update(option_values={'loss': None}, option_flags={'loss': False})
+        with self.assertRaisesRegex(ValueError, 'option_values'):
+            scenarios.validate(self.suite)
+
     def test_batch_scenario_selection_keeps_control_cases_and_rejects_ambiguous_options(self):
         base = dict(id='equipment', suite='equipment', kind='mp', actions='equip-hands',
                     scenarios='cancel-waiting,success-queued')

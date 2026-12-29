@@ -1,3 +1,5 @@
+require 'Vehicles/TimedActions/ISFixVehiclePartAction'
+
 local Layout = require 'QueueVehicleServiceLayout'
 local Placement = require 'QueueEnergyPlacement'
 local Json = require 'QueueHealthEvents'
@@ -10,8 +12,23 @@ local R = {
 R.items = {
     {'materialA', 'Base.SheetMetal'}, {'materialB', 'Base.SheetMetal'}, {'torch', 'Base.BlowTorch'},
     {'wrench', 'Base.Wrench'}, {'bag', 'Base.Bag_Military'}, {'front', 'Base.BookCarpentry1', 2},
-    {'gate', 'Base.BookCooking1', 6}, {'cross', 'Base.BookFarming1', 2},
+    {'between', 'Base.BookForaging1', 2}, {'gate', 'Base.BookCooking1', 6}, {'cross', 'Base.BookFarming1', 2},
 }
+
+function R.source(callback)
+    return getFilenameOfClosure(callback):gsub('\\', '/')
+end
+
+function R.repairSource(config)
+    local source = config.options.vehicle_repair_source
+    local mods = getActivatedMods()
+    assert(source == 'stock' or source == 'cleanui', 'missing repair source selection')
+    assert(mods:contains('CleanUI') == (source == 'cleanui'), 'wrong repair source mod selection')
+    assert(not mods:contains('P4TidyUpMeister') and not mods:contains('VehicleRepairOverhaul')
+        and not mods:contains('VehicleSalvageOverhaulB42'), 'repair source mods conflict')
+    assert((CleanUI_FixingHelper ~= nil) == (source == 'cleanui'), 'wrong repair lookup provider')
+    return source
+end
 
 function R.raw(event, value)
     print('[VEHICLE_PART_RESTORATION] ' .. event .. ' ' .. Json.encode(value))
@@ -106,7 +123,8 @@ function R.expected(ids, complete)
         after.items[key] = copy
     end
     for key, row in pairs(baseline.readers) do
-        after.readers[key] = {id=row.id, total=row.total, pages=(complete or key == 'front') and row.total or row.pages}
+        local finished = complete or key == 'front' or key == 'between'
+        after.readers[key] = {id=row.id, total=row.total, pages=finished and row.total or row.pages}
     end
     return after
 end
@@ -118,7 +136,17 @@ function R.matchesSwap(actual, expected)
     return R.same(actual, expected)
 end
 
-function R.prepare(state, player, layout, proof)
+function R.hostIdentity(player, ids)
+    return {case=R.case, actor=player:getUsername(), onlineId=player:getOnlineID(),
+        vehicleId=ids.vehicleId, part=R.partId, old=ids.items.old, replacement=ids.items.replacement}
+end
+
+function R.physical(snapshot)
+    return {case=snapshot.case, vehicleId=snapshot.vehicleId, part=snapshot.part, script=snapshot.script,
+        fitted=snapshot.fitted, partCondition=snapshot.partCondition, items=snapshot.items}
+end
+
+function R.prepare(state, player, layout, proof, repairSource)
     assert(not isClient() and Placement.atCentered(player, layout.placement), 'authority placement differs')
     assert(not player:isMechanicsCheat() and not player:isTimedActionInstant(), 'stock timing and permissions required')
     R.train(player)
@@ -152,6 +180,11 @@ function R.prepare(state, player, layout, proof)
     local perks = assert(part:getTable('install').skills)
     ids.chance = VehicleUtils.calculateInstallationSuccess(perks, player, VehicleUtils.getPerksTableForChr(perks, player))
     assert(ids.chance == 100, 'native hood trial must satisfy stock skill requirements')
+    ids.repairSource = repairSource
+    ids.repairConstructor = R.source(ISFixVehiclePartAction.new)
+    ids.repairCompletion = R.source(ISFixVehiclePartAction.complete)
+    ids.repairConstructorLine = getFirstLineOfClosure(ISFixVehiclePartAction.new)
+    ids.repairCompletionLine = getFirstLineOfClosure(ISFixVehiclePartAction.complete)
     ids.baseline = assert(R.snapshot(player, ids, state))
     assert(ids.baseline.items.torch.uses >= 2, 'stock repair fuel absent')
     if isServer() then

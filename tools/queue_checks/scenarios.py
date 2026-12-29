@@ -72,6 +72,11 @@ def validate(suite):
         if not isinstance(flags, dict) or any(not isinstance(k, str) or not k or type(v) is not bool
                                               for k, v in flags.items()):
             raise ValueError('Scenario option_flags must map opt-in option names to booleans')
+        values = action.get('option_values', {})
+        if (not isinstance(values, dict) or set(flags).intersection(values)
+                or any(not isinstance(k, str) or not k or v is not None and (not isinstance(v, str) or not v)
+                       for k, v in values.items())):
+            raise ValueError('Scenario option_values require distinct names and nonempty strings or null for absence')
         modes = action.get('modes', ['native', 'toolkit'])
         if (not isinstance(modes, list) or not modes or any(m not in ('native', 'toolkit') for m in modes)
                 or len(modes) != len(set(modes))):
@@ -84,10 +89,14 @@ def validate(suite):
     return actions
 
 
-def _matches_flags(options, flags):
+def _matches_options(options, flags, values):
     # These are opt-ins. An omitted flag selects the ordinary case. A string
     # or integer is neither mode, even when it compares equal to a boolean.
-    return isinstance(options, dict) and all(options.get(key, False) is value for key, value in flags)
+    if not isinstance(options, dict) or not all(options.get(key, False) is value for key, value in flags):
+        return False
+    # A default run omits the variant entirely. An explicit JSON null or an
+    # invalid value must never qualify as a default run.
+    return all(key not in options if value is None else options.get(key) == value for key, value in values)
 
 
 def select(suite, requested, actions, kind, mode, options=None):
@@ -102,8 +111,9 @@ def select(suite, requested, actions, kind, mode, options=None):
         if mode not in definition.get('modes', ('native', 'toolkit')):
             raise ValueError(f'{name} has no {mode} scenario implementation')
         flags = definition.get('option_flags', {})
-        if not _matches_flags(options if options is not None else {}, flags.items()):
-            raise ValueError(f'{name} requires suite options {flags}')
+        values = definition.get('option_values', {})
+        if not _matches_options(options if options is not None else {}, flags.items(), values.items()):
+            raise ValueError(f'{name} requires suite options {dict(flags, **values)}')
         for scenario in scenarios:
             if scenario in MP_ONLY and kind != 'mp':
                 raise ValueError(scenario + ' requires MP')
@@ -129,9 +139,10 @@ def matrix(catalog, reports, case_matrix):
         for name, action in actions.items():
             mods = tuple(sorted(action.get('mods', [])))
             flags = tuple(sorted(action.get('option_flags', {}).items()))
+            values = tuple(sorted(action.get('option_values', {}).items()))
             eligible = [r for r in reports if set(mods) <= set(r.get('selection', {}).get('mods', []))
-                        and _matches_flags(r.get('selection', {}).get('options', {}), flags)]
-            key = mods, flags
+                        and _matches_options(r.get('selection', {}).get('options', {}), flags, values)]
+            key = mods, flags, values
             if key not in cache:
                 cache[key] = {(r['suite'], r.get('case'), r.get('kind'), r.get('mode')): r
                               for r in case_matrix(catalog, eligible)['rows']}
@@ -142,6 +153,8 @@ def matrix(catalog, reports, case_matrix):
                                    description=description, kind=kind, mode=mode, status='unimplemented')
                         if flags:
                             row['option_flags'] = dict(flags)
+                        if values:
+                            row['option_values'] = dict(values)
                         reason = action.get('not_applicable', {}).get(scenario)
                         if mode not in action.get('modes', ('native', 'toolkit')):
                             reason = 'This fixture variant is unavailable in this queue mode'

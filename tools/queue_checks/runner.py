@@ -135,7 +135,7 @@ def _verify_live_inputs(root, selection, runtime):
     _verify_initial_settings(root, selection, runtime)
     locked = selection.get('options', {}).get('pack_lock')
     if locked:
-        pack.validate(locked, runtime['project'], runtime['game'], selection['mods'])
+        pack.validate_selection(locked, runtime['project'], runtime['game'], selection)
     template = selection.get('options', {}).get('world_template')
     if template:
         _path, state = worlds.validate(template, selection, Path(runtime['game']))

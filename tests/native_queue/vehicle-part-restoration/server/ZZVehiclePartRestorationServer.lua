@@ -7,6 +7,10 @@ if config.cases[1] == 'repair-installed-identity' then
     require('QueueVehicleRepairIdentityServer').start(config)
     return
 end
+if config.cases[1] == 'equip-repeated-wrench' then
+    require('QueueVehicleEquipRepeatServer').start()
+    return
+end
 local index, state, previous, pending = 1, nil, nil, nil
 local function raw(name, value) print('[VEHICLE_PART_RESTORATION] ' .. name .. ' ' .. Json.encode(value)) end
 local function fail(player, problem)
