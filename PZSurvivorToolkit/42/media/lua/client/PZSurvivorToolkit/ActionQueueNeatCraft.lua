@@ -132,7 +132,12 @@ local function wrapWait(action, record, cleanupOnly)
             local added = member._numAddedActions
             member:endAddingActions()
             if not ok then error(result, 0) end
-            if currentBatch(batch) then enroll(batch, 2, 1 + added) end
+            if currentBatch(batch) then
+                enroll(batch, 2, 1 + added)
+                -- Once stock consumes the first snapshot, only the native
+                -- craft and later iteration's own inputs qualify further edits.
+                if not batch.panel.ncIterationInputs then batch.initialInputs = nil end
+            end
             return result
         end, ...)
     end
@@ -311,30 +316,41 @@ local function exactItemInputs(panel, trackOrigins, allowFixedWorld, allowWaitin
     return recipe, resources, inputTypes, carriedOrigins, worldInputs, waitingOnlyInputs
 end
 
-local function initialIterationMatches(panel, selectedInputs)
-    -- Neat can reselect both consumables and Keep tools during its first
-    -- refresh. The stock barrier restores this snapshot, including root items
-    -- that never produced a pickup action. An equal ID is not object identity.
+local function captureIterationInputs(panel, selectedInputs, root)
+    -- Neat can reselect consumables and Keep tools during a refresh. Preserve
+    -- the exact root items that will not have pickup records to revalidate.
     local snapshot = panel.ncIterationInputs
-    if type(snapshot) ~= "table" or getmetatable(snapshot) ~= nil then return false end
-    local seen = {}
+    if type(snapshot) ~= "table" or getmetatable(snapshot) ~= nil then return end
+    local seen, rootItems = {}, {}
     for _, input in ipairs(snapshot) do
         if type(input) ~= "table" or getmetatable(input) ~= nil
-            or type(input.items) ~= "table" or getmetatable(input.items) ~= nil then return false end
+            or type(input.items) ~= "table" or getmetatable(input.items) ~= nil then return end
         for _, selected in ipairs(input.items) do
-            if type(selected) ~= "table" or getmetatable(selected) ~= nil then return false end
+            if type(selected) ~= "table" or getmetatable(selected) ~= nil then return end
             local id, item = selected.id, selected.item
-            if type(id) ~= "number" or not item or not rawequal(selectedInputs[id], item) then return false end
+            if type(id) ~= "number" or not item or not rawequal(selectedInputs[id], item) then return end
             local world, source = item:getWorldItem(), item:getContainer()
             local canonical
             if world then canonical = world:getItem()
             elseif source then canonical = source:getItemById(id) end
-            if not rawequal(item, canonical) then return false end
+            if not rawequal(item, canonical) then return end
+            if not world and source == root then rootItems[id] = item end
             seen[id] = true
         end
     end
     for id in pairs(selectedInputs) do
-        if not seen[id] then return false end
+        if not seen[id] then return end
+    end
+    return {snapshot = snapshot, rootItems = rootItems}
+end
+
+local function iterationInputsCurrent(batch, inputs)
+    local root = batch.root
+    if not inputs or batch.panel.ncIterationInputs ~= inputs.snapshot
+        or batch.actor:getInventory() ~= root then return false end
+    for id, item in pairs(inputs.rootItems) do
+        if item:getContainer() ~= root or not rawequal(root:getItemById(id), item)
+            or item:getIsCraftingConsumed() then return false end
     end
     return true
 end
@@ -530,7 +546,8 @@ end
 
 local function originalPreparation(batch)
     local original, panel = batch.initialPreparation, batch.panel
-    if not original or panel.logic ~= batch.logic or panel.craftTimes ~= batch.quantity then return end
+    if not original or panel.logic ~= batch.logic or panel.craftTimes ~= batch.quantity
+        or not iterationInputsCurrent(batch, batch.initialInputs) then return end
     if batch.allCompatible and (not batch.state.useVanillaTransfers
         or panel.logic:getRecipe() ~= batch.recipe or not inventoryOutput(panel)
         or panel.ncPendingTransferIds ~= batch.initialTransferIds) then return end
@@ -590,6 +607,7 @@ local function laterPreparationCurrent(batch, preparation)
         and preparation.episode == batch.nextIteration and preparation.wait == batch.wait
         and panel.ncPendingTransferIds == preparation.ids and panel.logic:getRecipe() == batch.recipe
         and not panel.logic:isCraftActionInProgress() and denseSequence(preparation.ids, #preparation.actions - 1)
+        and iterationInputsCurrent(batch, preparation.inputs)
 end
 
 local function pendingAfterRun(batch, run, first)
@@ -744,7 +762,9 @@ local function pickupCanFinish(batch)
         if not batch.worldInputs or not nextRecord or nextRecord.kind ~= "ISInventoryTransferAction"
             or nextRecord.source == record.source then return false end
     end
-    if not batch.allCompatible then return pendingPreparationMatches(batch, 2, #list) end
+    if not batch.allCompatible then
+        return iterationInputsCurrent(batch, batch.initialInputs) and pendingPreparationMatches(batch, 2, #list)
+    end
 
     local original = originalPreparation(batch)
     if not original then return false end
@@ -941,10 +961,13 @@ local function enrollLaterPreparation(batch, first, last, episode)
         or wait.action or wait.started or wait.onStartFunc or wait.onCancelFunc or wait.onFailFunc
         or not Proof.closure(wait.perform, transferSource) or not Proof.closure(wait.stop, transferSource)
         or wait.onCompleteFunc ~= panelMethods.onNCInputTransfersReady or not waitArgsMatch(wait.onCompleteArgs, panel) then return end
-    local recipe, resources, inputTypes, origins, worldInputs = exactItemInputs(panel, true, true)
+    local selectedInputs = {}
+    local recipe, resources, inputTypes, origins, worldInputs = exactItemInputs(panel, true, true, false, selectedInputs)
     if recipe ~= batch.recipe or not includePendingReturns(batch, resources, origins) then return end
+    local inputs = captureIterationInputs(panel, selectedInputs, batch.root)
+    if not inputs then return end
     local policy, seen = Toolkit.ActionQueuePolicy, {}
-    local preparation = {episode = episode, wait = wait, ids = ids, actions = {}, runs = {}}
+    local preparation = {episode = episode, wait = wait, ids = ids, inputs = inputs, actions = {}, runs = {}}
     local sourceRun, previousSource
     for index = first, last - 1 do
         local action = list[index]
@@ -1264,6 +1287,7 @@ local function inspect(action, context)
             preparationFinish = activePickup or ready, finishPickupGroup = activePickup and allowed == "merged"}
     end
     local prepared = fullContract and single and active and record.kind == pendingType
+        and iterationInputsCurrent(batch, batch.initialInputs)
         and NC_VanillaInputTransfer.arePendingTransfersInMain(batch.panel) == true
     local mode = record.kind ~= "ISHandcraftAction" and not prepared
         and preparationMode(batch, context, fullContract or batch.finishPickupOnly)
@@ -2280,12 +2304,15 @@ function Neat.install()
         end
         if not recipe then return start(panel, force, quantity) end
         local actor, logic, token = panel.player, panel.logic, {}
+        local root = actor:getInventory()
         local result = Operations.runWith(token, start, panel, force, quantity)
         local state = panel.progressiveCraftBatch
         local queue = ISTimedActionQueue.queues[actor]
         if queue and state and state.useVanillaTransfers and state.allCompatible == allCompatible
             and panel.craftTimes == requested and panel.player == actor and panel.logic == logic
-            and logic:getRecipe() == recipe and panelIsCurrent(panel) and initialIterationMatches(panel, selectedInputs) then
+            and logic:getRecipe() == recipe and actor:getInventory() == root and panelIsCurrent(panel) then
+            local initialInputs = captureIterationInputs(panel, selectedInputs, root)
+            if not initialInputs then return result end
             -- Native startup can replace the original list. Claim only the
             -- suffix stamped by this exact producer invocation.
             local list = queue.queue
@@ -2294,9 +2321,9 @@ function Neat.install()
             while first > 0 and list[first].toolkitQueueOperation == token do first = first - 1 end
             if first < last then
                 local batch = {panel = panel, actor = actor, token = token, queue = queue, list = list,
-                    state = state, allCompatible = allCompatible, root = actor:getInventory(), recipe = recipe,
+                    state = state, allCompatible = allCompatible, root = root, recipe = recipe,
                     logic = logic, quantity = requested,
-                    resources = resources, inputTypes = inputTypes, carriedOrigins = carriedOrigins,
+                    resources = resources, inputTypes = inputTypes, initialInputs = initialInputs, carriedOrigins = carriedOrigins,
                     worldInputs = worldInputs, placedInputs = waitingOnlyInputs and waitingOnlyInputs.placed,
                     finishPickupOnly = routedOutput or waitingOnlyInputs and waitingOnlyInputs.fluids and not waitingOnlyInputs.placed,
                     waitingCancelOnly = routedOutput or waitingOnlyInputs ~= nil, approaches = {}}

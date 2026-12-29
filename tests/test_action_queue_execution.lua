@@ -157,6 +157,20 @@ end
 local function count(values)local n=0;for _ in pairs(values)do n=n+1 end;return n end
 
 do
+    local s=setup()
+    local saved=ISHandcraftAction
+    ISHandcraftAction={Type='ISHandcraftAction'}
+    local probes=0
+    local function foreign()probes=probes+1 end
+    for _,class in ipairs({{__index=foreign},{__index=foreign,__metatable=ISHandcraftAction}})do
+        local unrelated=setmetatable({character=s.actor},class)
+        assert(not s.execution.rejectBeforeStart(s.queue,unrelated))
+    end
+    ISHandcraftAction=saved
+    assert(probes==0,'craft recovery looked up inherited fields on an unrelated action')
+end
+
+do
     local s=setup();local e,a=s.execution,s.action
     assert(e.matches(a)and not e.inspect(a),'preview must not install a merge guard')
     assert(not s.guards and #s.calls==0)

@@ -553,7 +553,40 @@ local function checkReuse(client, editor, grip, variant)
     end
 end
 
+local function checkPairedStockToolPreparation(client)
+    local f = fixture(client, false)
+    local e, player = f.env, f.player
+    e.PZSurvivorToolkit.Settings.automaticRestoration = function() return false end
+    e.VehicleUtils.getContainers = function() return {f.inventory} end
+    local tool = f.tool(2896, 'Base.Screwdriver', f.inventory)
+    tool.getCondition = function() return 10 end
+    tool.getTags = function() return {toArray=function() return {} end} end
+    local replacement = f.tool(2897, 'Base.CarBattery1', f.inventory)
+    replacement.getCondition = tool.getCondition
+    replacement.getTags = tool.getTags
+    f.bag.getCondition = tool.getCondition
+    f.bag.getTags = tool.getTags
+    for _, prepared in ipairs({false, true}) do
+        player.primary = prepared and tool or nil
+        local equips = {}
+        e.ISTimedActionQueue.add = function(action)
+            if action.Type == 'ISEquipWeaponAction' then equips[#equips + 1] = action end
+        end
+        e.ISVehiclePartMenu.onUninstallPart(player, f.part)
+        e.ISVehiclePartMenu.onInstallPart(player, f.part, replacement)
+        if prepared then
+            assert(#equips == 0, 'both stock callbacks must reuse the held tool')
+        else
+            assert(#equips == 2 and equips[1].item == tool and equips[2].item == tool
+                and equips[1].primary and equips[2].primary, 'stock callbacks no longer queue duplicate initial equips')
+            player.primary = tool
+            assert(equips[2]:complete() == false, 'already-satisfied equip no longer reports failed completion')
+        end
+    end
+end
+
 for _, mode in ipairs({'sp', 'host'}) do
+    checkPairedStockToolPreparation(mode == 'host')
     for _, editor in ipairs({true, false}) do
         checkLateSatisfiedEquip(mode == 'host', editor, 'root')
         checkLateSatisfiedEquip(mode == 'host', editor, 'bag')

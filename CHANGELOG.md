@@ -55,6 +55,15 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.253
+
+- Restore a waiting sheet-rope craft selected from the inventory menu. If the selected sheet disappears before crafting starts, skip that craft and continue independent actions.
+- Cancel an inventory craft only when it still owns the pending action. A copied completion callback can no longer stop another craft.
+- Keep a waiting Neat Crafting batch in place when an input in the player's main inventory disappears or is replaced.
+- Reduce temporary memory use when previewing cancellation, dragging an action or checking whether it can take priority.
+- In single-player, continue the queue when an equip request finds the exact tool already in the requested hand.
+- Ignore late completion results from a previous action when the game reuses its Lua table.
+
 ### 0.2.252
 
 - Reuse recent drag hints when moving between queue rows. Dropping an action still checks the current queue.
@@ -2815,6 +2824,11 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.68
+
+- Distinguish an explicit single-player completion refusal from a callback error so the queue can recognize an already equipped tool. Multiplayer continues to use the server's outcome.
+- Pass the original native action to the queue so that only its own callback can complete it.
 
 ### 0.2.67
 

@@ -6,6 +6,102 @@ if not NativeActionRoot then
 end
 NativeKahluaTableLookup=true
 local setup=assert(loadfile(ProjectRoot..'/tests/support/queue_equip.lua'))()
+-- The stock callback declines an already satisfied grip. Only that short
+-- circuit can advance the queue without a newly successful SP complete.
+do
+ local function finishRepeat(change,grip)
+  local s=setup()
+  local lifecycle=s.f.project('ActionQueueLifecycle')
+  local ordinary=grip=='omitted' or grip=='implicit-secondary'
+  local actor,item=s.actor,s.item(ordinary and 'ComboItem' or 'HandWeapon',grip=='both')
+  local action
+  if ordinary then
+   -- The native context menu's equip2 omits the twoHands argument.
+   if grip=='omitted'then action=s.action(item,true)else action=s.action(item)end
+   assert(action.twoHands==nil)
+  else action=s.action(item,grip~='secondary',grip=='both')end
+  action.action={}
+  local present=true
+  actor.getCharacterActions=function()return {contains=function()return present end}end
+  if action.primary or action.twoHands then actor.primary=item end
+  if not action.primary or action.twoHands then actor.secondary=item end
+  local tail={character=actor}
+  local q={queue={action,tail},character=actor,current=action}
+  ISTimedActionQueue.queues[actor]=q
+  local advances=0
+  function q:onCompleted(completed)
+   assert(completed==action and self.current==completed)
+   if lifecycle.deferCompletion(self,completed)then return end
+   advances=advances+1
+   table.remove(self.queue,1)
+   self.current=self.queue[1]
+  end
+  local reported
+  assert(lifecycle.registerObserver('grip-outcome',{begin=function(member)return member==action end,finish=function(member,phase,ok)
+   if member==action and phase=='complete'then reported=ok end
+  end}))
+  assert(lifecycle.begin(action,'perform',action.action))
+  if change~='no-request'then q:onCompleted(action)end
+  lifecycle.finish(action,'perform',change~='failed-perform')
+  if change=='not-already-held'then actor.primary=nil end
+  if change=='server'then s.mode(false,true)end
+  if change=='hotbar'then action.fromHotbar=true end
+  if change=='other-callback'then action.complete=function()return false end end
+  local foreignReads=0
+  if change=='foreign'or change=='hidden'then
+   action.fromHotbar=nil
+   if change=='hidden'then action.Type='ISEquipWeaponAction'end
+   setmetatable(action,{__index=function(_,key)
+    if key=='fromHotbar'or key=='Type'then foreignReads=foreignReads+1 end
+    return ISEquipWeaponAction[key]
+   end})
+  end
+  if change=='invalid-flag'then action.twoHands=0;actor.secondary=item end
+  if change=='late'then
+   -- The former native action still has this table, now owned by a new action.
+   assert(lifecycle.begin(action,'complete',{}))
+   lifecycle.finish(action,'complete',false,true)
+   present=false
+   assert(reported==false and lifecycle.flush(q)=='waiting'and advances==0,'old callback completed a new equip')
+   present=true
+   reported=nil
+  end
+  local native=action.action
+  if change=='unbound'then native=nil end
+  assert(lifecycle.begin(action,'complete',native))
+  assert(foreignReads==0,'repeat proof called a foreign lookup')
+  if change=='foreign'or change=='hidden'then setmetatable(action,ISEquipWeaponAction)end
+  if change=='not-already-held'then actor.primary=item end
+  assert(action:complete()==false,'stock already-equipped callback must decline')
+  if change=='replaced'then s.root.items[item:getID()]=s.item()end
+  if change=='released'then actor.primary=nil end
+  if change=='off-hand'then actor.secondary=s.item()end
+  if change=='slot'then action.primary=false;actor.primary=nil;actor.secondary=item end
+  if change=='nil-to-false'then action.twoHands=false end
+  if change=='source'then ISEquipWeaponAction.isAlreadyEquipped=function()return true end end
+  lifecycle.finish(action,'complete',false,change~='exception')
+  assert(reported==false and advances==0 and lifecycle.flush(q)=='waiting')
+  present=false
+  local result=lifecycle.flush(q)
+  local allowed=not change or change=='late'
+  assert(result==(allowed and 'completed' or 'failed'),tostring(change or grip or 'primary')..' resulted in '..tostring(result))
+  assert(advances==(allowed and 1 or 0)and q.current==(allowed and tail or action))
+  assert(lifecycle.flush(q)==nil and s.effects()==0,'repeat replayed or performed an extra effect')
+ end
+ finishRepeat()
+ finishRepeat(nil,'secondary')
+ finishRepeat(nil,'both')
+ finishRepeat('late')
+ finishRepeat('unbound')
+ finishRepeat('foreign')
+ finishRepeat('hidden')
+ finishRepeat(nil,'omitted')
+ finishRepeat(nil,'implicit-secondary')
+ finishRepeat('nil-to-false','omitted')
+ finishRepeat('invalid-flag','both')
+ for _,change in ipairs({'no-request','failed-perform','not-already-held','server','other-callback','hotbar','off-hand',
+  'replaced','released','slot','source','exception'})do finishRepeat(change)end
+end
 -- Native-schedule permission is not a renamed SP effect certificate. It
 -- reads only the incoming canonical root item and leaves native hooks alone.
 do

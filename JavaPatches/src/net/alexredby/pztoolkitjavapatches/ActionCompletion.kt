@@ -13,6 +13,7 @@ import zombie.core.ActionManager
 import zombie.core.NetTimedAction
 import zombie.core.Transaction.TransactionState
 import zombie.network.GameClient
+import zombie.network.GameServer
 import zombie.network.fields.character.ConnectionPlayer
 
 object ActionCompletion {
@@ -221,6 +222,8 @@ object ActionCompletion {
         @JvmField val finish = finish
         @JvmField val phase = phase
         @JvmField var failed = false
+        internal var observedComplete = false
+        internal var declined = false
         internal var nativeWait: Any? = null
     }
 
@@ -234,7 +237,7 @@ object ActionCompletion {
         val finish = lifecycle.rawget("finish")
         if (begin == null || finish == null) return null
         val action: KahluaTable? = (nativeAction ?: throw NullPointerException()).getTable()
-        val result = LuaManager.caller.pcall(LuaManager.thread, begin, action, phase)
+        val result = LuaManager.caller.pcall(LuaManager.thread, begin, action, phase, nativeAction)
         if (result.size < 2 || !true.equals(result[0]) || !true.equals(result[1])) return null
         val scope =
             Scope(
@@ -260,18 +263,17 @@ object ActionCompletion {
 
     @JvmStatic
     fun observe(callback: Any?, argument: Any?, result: Array<out Any?>?) {
-        val scope = current.get()
-        if (
-            scope != null &&
-                scope.callback != null &&
-                scope.callback === callback &&
-                scope.action === argument &&
-                (result == null ||
-                    result.isEmpty() ||
-                    !true.equals(result[0]) ||
-                    "complete" == scope.phase && result.size > 1 && false.equals(result[1]))
-        )
-            scope.failed = true
+        val scope = current.get() ?: return
+        if (callback == null || scope.callback !== callback || scope.action !== argument) return
+        val protectedCall = result != null && result.isNotEmpty() && true.equals(result[0])
+        val returnedFalse = "complete" == scope.phase && result != null && result.size > 1 && false.equals(result[1])
+        if (!protectedCall || returnedFalse) scope.failed = true
+        // Preserve the reported failure. Only one exact [true, false] result
+        // can distinguish a stock refusal from an exception or a nested call.
+        if ("complete" == scope.phase) {
+            scope.declined = !scope.observedComplete && protectedCall && returnedFalse && result?.size == 2
+            scope.observedComplete = true
+        }
     }
 
     @JvmStatic
@@ -285,6 +287,7 @@ object ActionCompletion {
                 scope.action,
                 scope.phase,
                 failure == null && !scope.failed,
+                failure == null && scope.declined && !GameClient.client && !GameServer.server,
             )
     }
 }

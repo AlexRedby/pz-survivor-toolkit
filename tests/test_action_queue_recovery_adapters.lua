@@ -218,11 +218,49 @@ local function setup(changed,binding,loadQueue,lightSwitch,loadCraft)
         f.native('shared/TimedActions/ISFixAction.lua')
         f.native('shared/TimedActions/ISCraftAction.lua')
         f.native('shared/Entity/TimedActions/ISHandcraftAction.lua')
+        Events.OnPostSave,Events.OnElectricityChanged=Events.OnTick,Events.OnTick
+        getTextManager=function()return {getFontHeight=function()return 12 end}end
+        UIFont={Small='Small'};ISToolTip=ISBaseObject:derive('ISToolTip')
+        f.native('client/Entity/ISEntityUI.lua')
+        f.native('client/ISUI/ISInventoryPaneContextMenu.lua')
+        getFirstLineOfClosure=NativeFirstLineOfClosure or function(callback)return debug.getinfo(callback,'S').linedefined+1 end
         convertToPZNetTable=function(value)return value end
-        HandcraftLogic={new=function()error('preview must not allocate craft logic')end}
+        ResourceType={Item='Item'}
+        HandcraftLogic={new=function(player)
+            state.craftOwners=(state.craftOwners or 0)+1
+            local owner={class='HandcraftLogic',stops=0}
+            local function none()end
+            owner.findCraftSurface,owner.getIsoObject,owner.getCraftBench=none,none,none
+            owner.setIsoObject=function(_,object)assert(not object)end
+            owner.getPlayer=function()return player end
+            owner.getContainers=function(self)return self.containers end
+            owner.setContainers=function(self,containers)self.containers=containers end
+            owner.getRecipe=function(self)return self.recipe end
+            owner.setRecipeFromContextClick=function(self,recipe,item)self.recipe,self.item=recipe,item end
+            owner.isManualSelectInputs=function()return true end
+            owner.isUsingRecipeAtHandBenefit=function()return false end
+            owner.canPerformCurrentRecipe=function(self)return self.item:getContainer()==player:getInventory()end
+            owner.getRecipeData=function(self)return self end
+            owner.getAllInputItems=function(self)return ArrayList.new(self.item)end
+            owner.getAllPutBackInputItems=function()return ArrayList.new()end
+            owner.getVariableInputRatio=function()return 1 end
+            owner.getManualInputsFor=function(self,_,items)items:add(self.item);return items end
+            owner.getCraftActionTable=function(self)return self.pending end
+            owner.isCraftActionInProgress=function(self)return self.pending~=nil end
+            owner.startCraftAction=function(self,action)assert(not self.pending);self.pending=action end
+            owner.stopCraftAction=function(self,cancelled)
+                assert(self.pending)
+                self.pending,self.cancelled=nil,cancelled
+                self.stops=self.stops+1
+            end
+            return owner
+        end}
         Actions={addOrDropItem=function()error('preview must not add craft output')end}
         log=function()end;DebugType={CraftLogic='CraftLogic'}
         f.player.hasAwkwardHands=function()return false end
+        f.player.isLocalPlayer=function()return true end
+        f.player.isDraggingCorpse=function()return false end
+        f.player.isFarming=function()return false end
         f.player.getPrimaryHandItem=function(self)return self.primary end
         f.player.getSecondaryHandItem=function(self)return self.secondary end
         f.project('ActionQueueCraft')
@@ -326,6 +364,7 @@ do
     local function list(...)
         local values={...}
         return {class='List',size=function()return #values end,get=function(_,i)return values[i+1]end,
+            contains=function(_,value)for _,item in ipairs(values)do if item==value then return true end end;return false end,
             add=function(_,item)values[#values+1]=item end}
     end
     ArrayList={new=list}
@@ -338,7 +377,7 @@ do
         return value
     end
     local material=sheet()
-    local input={containsItem=function(_,value)return value==script end}
+    local input={containsItem=function(_,value)return value==script end,getResourceType=function()return ResourceType.Item end}
     local body=[[craftRecipe CraftSheetRope {
         timedAction = Making,
         time = 50,
@@ -370,6 +409,100 @@ do
     assert(not s.recovery.capture(native(material,list(s.root,s.world))))
     local automatic=native(material);automatic.manualInputs=nil;assert(not s.recovery.capture(automatic))
     local function plan(...)return s.recovery.plan({...},player)end
+
+    -- The stock inventory producer ties the completion callback to one pending body.
+    getPlayerInventory=function()return {inventoryPane={inventoryPage={backpacks={{inventory=s.root}}}}}end
+    getPlayerLoot=function()return {inventoryPane={inventoryPage={backpacks={}}}}end
+    ISCraftingUI={ReturnItemsToOriginalContainer=function(_,items)assert(#items==0)end}
+    local priorRequire=require
+    local refill=s.f.project('TorchRefill')
+    require=function(name)
+        if name=='PZSurvivorToolkit/TorchRefill'then return refill end
+        return priorRequire(name)
+    end
+    local menu=s.f.project('TorchRefillReturn')
+    require=priorRequire
+    assert(menu.install())
+    local anchor={character=player,begin=function()end}
+    local queue=s.f.queue(anchor)
+    ISInventoryPaneContextMenu.OnNewCraft(material,recipe,0,false)
+    local waiting=assert(queue.queue[2],'stock inventory producer did not enqueue a body')
+    local owner=waiting.onCompleteTarget
+    local context=capture(s,waiting)
+    assert(context.kind=='inventory-handcraft' and not plan(context),'a pending menu owner has no cancellation proof')
+    local copied={}
+    for key,value in pairs(context)do copied[key]=value end
+    assert(not plan(copied),'copying the record must not bypass owner cancellation')
+    local craft=PZSurvivorToolkit.ActionQueueCraft
+    local impostor=native(material)
+    impostor.force=false
+    impostor:setOnComplete(waiting.onCompleteFunc,owner)
+    assert(not s.recovery.capture(impostor),'the stock callback does not prove inventory provenance')
+    assert(craft.cancelWaiting(waiting) and craft.cancelWaiting(waiting))
+    queue:removeFromQueue(waiting)
+    assert(not owner:getCraftActionTable() and owner.cancelled and owner.stops==1)
+    assert(not plan(copied),'a copied record cannot inherit the original cancellation proof')
+    local menuCommand=assert(plan(context))[1]
+    assert(s.state.craftOwners==1,'planning must leave native owner allocation to execution')
+    local recaptured=capture(s,menuCommand)
+    assert(recaptured.itemId==material:getID() and plan(recaptured),'an untouched replay command remains recoverable')
+    local otherSheet=sheet()
+    context.itemId=otherSheet:getID()
+    assert(not plan(context),'a cancelled selection cannot authorize a different sheet')
+    context.itemId=material:getID()
+    local tail={character=player,begin=function(self)self.began=true end,
+        isValidStart=function()return true end}
+    local function expand(command,completeIfEmpty)
+        tail.began=false
+        command.toolkitQueueOperation={}
+        local executionQueue=s.f.queue(command,tail)
+        command.action={forceComplete=function()
+            if completeIfEmpty and executionQueue.queue[2]==tail then executionQueue:onCompleted(command)end
+        end}
+        command:start()
+        return executionQueue
+    end
+    local tampered=assert(plan(context))[1]
+    tampered.toolkitQueueCommand.snapshot.itemId=otherSheet:getID()
+    assert(expand(tampered,true).current==tail and tail.began and s.state.craftOwners==1,
+        'changing a planned command must not bind or consume a different sheet')
+    for _,binding in ipairs({{ISInventoryPaneContextMenu,'OnNewCraftComplete'},{ISTimedActionQueue,'add'}})do
+        local target,key=unpack(binding)
+        local callback=target[key]
+        local command=assert(plan(context))[1]
+        target[key]=function()error('replaced inventory binding must not execute')end
+        assert(not plan(context),'restore accepted replaced inventory binding '..key)
+        assert(expand(command,true).current==tail and tail.began and s.state.craftOwners==1,
+            'deferred command accepted replaced inventory binding '..key)
+        target[key]=callback
+    end
+    material.container=nil
+    assert(expand(menuCommand,true).current==tail and tail.began and s.state.craftOwners==1 and otherSheet.container==s.root,
+        'losing the selected sheet before rebinding must skip the craft and preserve the independent suffix')
+    material.container=s.root
+    local rebindCommand=assert(plan(context))[1]
+    local restored=expand(rebindCommand,false)
+    local rebound=assert(restored.queue[2])
+    local freshOwner=assert(rebound.onCompleteTarget)
+    assert(freshOwner~=owner and freshOwner:getCraftActionTable()==rebound and rebound.items:get(0)==material
+        and rebound.toolkitQueueOperation==rebindCommand.toolkitQueueOperation and restored.queue[3]==tail)
+    assert(not s.recovery.rejectMenuCraftBeforeStart(restored,rebound),'the guard requires the current queue head')
+    restored:removeFromQueue(rebindCommand)
+    restored.current=rebound
+    assert(not s.recovery.rejectMenuCraftBeforeStart(restored,rebound),'the selected sheet is still in inventory')
+    material.container=nil
+    assert(s.recovery.rejectMenuCraftBeforeStart(restored,rebound) and freshOwner.cancelled and freshOwner.stops==1
+        and not freshOwner:getCraftActionTable() and not rebound.action and restored.queue[2]==tail
+        and otherSheet.container==s.root,
+        'losing the bound sheet must clean the fresh owner before allocation and keep the independent suffix')
+    material.container=s.root
+
+    -- Retagging a direct craft must not confer the inventory producer's
+    -- right to skip a missing Sheet and continue the independent suffix.
+    local forged={}
+    for key,value in pairs(intent)do forged[key]=value end
+    forged.kind='inventory-handcraft';forged.inventoryCraftIntent={}
+    assert(not plan(forged) and not s.recovery.validate({forged},player))
     assert(not plan(intent,intent),'cannot consume the same craft input twice')
     local commands=assert(plan(intent))
     assert(s.state.writes==0)

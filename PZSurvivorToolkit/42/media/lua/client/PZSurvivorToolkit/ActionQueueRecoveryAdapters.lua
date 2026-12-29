@@ -6,6 +6,7 @@ require "TimedActions/ISDeviceMediaAction"
 require "TimedActions/ISDeviceBatteryAction"
 require "TimedActions/ISTrimBeard"
 require "PZSurvivorToolkit/ActionQueueOperations"
+require "Entity/ISEntityUI"
 local Proof = require "PZSurvivorToolkit/SourceProof"
 local Toolkit = PZSurvivorToolkit
 local Grooming = Toolkit.ActionQueueGrooming
@@ -13,7 +14,7 @@ local recoverTrim = Grooming and Grooming.canRecoverTrim
 local Recovery = {}
 Toolkit.ActionQueueRecoveryAdapters = Recovery
 local pins = {}
-local enqueueRead,enqueueConsumption,enqueueHandcraft,plainRecord,copy
+local enqueueRead,enqueueConsumption,enqueueHandcraft,enqueueMenuHandcraft,plainRecord,copy
 local ItemAdapters = Toolkit.ActionQueueItemEditAdapters
 local foodEdit = ItemAdapters and ItemAdapters.food
 local drinkEdit = ItemAdapters and ItemAdapters.drink
@@ -23,7 +24,21 @@ local base=ISBaseTimedAction
 local baseBegin,baseStop=base.begin,base.stop
 local Craft=Toolkit.ActionQueueCraft
 local craftBinding=Craft and Craft.recoveryBinding
+local watchInventoryStop=Craft and Craft.watchInventoryStop
 local handcraftClass=ISHandcraftAction
+local menu=ISInventoryPaneContextMenu
+local menuProducer=menu and menu.OnNewCraft
+local menuCompletion=menu and menu.OnNewCraftComplete
+local entity=ISEntityUI
+local menuStart=entity and entity.HandcraftStart
+local logicClass=HandcraftLogic
+local logicNew=logicClass and logicClass.new
+local lineOf=getFirstLineOfClosure
+local queueClass=ISTimedActionQueue
+local menuMarker={}
+local menuWrapper,menuAdd
+local sourceMenu="ISInventoryPaneContextMenu.lua"
+local menuPath="media/lua/client/ISUI/"..sourceMenu
 local sheetRopeScript="craftRecipeCraftSheetRope{timedAction=Making,time=50,Tags=InHandCraft;CanBeDoneInDark,inputs{item1[Base.Sheet],}outputs{item1Base.SheetRope,}}"
 local lifecycle = {"new", "begin", "create", "adjustMaxTime", "isValid", "isValidStart", "waitToStart", "start", "update",
     "stop", "perform", "complete", "getDuration", "serverStart", "serverStop", "animEvent", "forceComplete", "forceStop",
@@ -45,8 +60,9 @@ local function pinned(path, value, mod)
     if pins[key] == nil then pins[key] = Proof.matches(path,value,mod,true) end
     return pins[key]
 end
-local function clearCallbacks(action)
-    return not action.onStartFunc and not action.onCompleteFunc and not action.onCancelFunc and not action.onFailFunc
+local function clearCallbacks(action,inventoryContext)
+    return not action.onStartFunc and (not action.onCompleteFunc or inventoryContext and action.onCompleteFunc==menuCompletion)
+        and not action.onCancelFunc and not action.onFailFunc
         and not action.additionalTest and not action.additionalContext and not action.retriggerLastAction
         and not action._isAddingActions and not action.toolkitQueueLinked
 end
@@ -240,10 +256,10 @@ local function handcraftItem(character,item,input)
         and not script:hasComponents()
 end
 
-local function handcraftTrusted(action)
+local function handcraftTrusted(action,inventoryContext)
     if not Craft or Toolkit.ActionQueueCraft~=Craft or Craft.recoveryBinding~=craftBinding
         or not Proof.closure(craftBinding,"ActionQueueCraft.lua") or ISHandcraftAction~=handcraftClass
-        or not handcraftClass or not clearCallbacks(action) or action.craftStarted~=false
+        or not handcraftClass or not clearCallbacks(action,inventoryContext) or action.craftStarted~=false
         or action.logic or action.force or action.craftBench or action.isoObject or action.recipeItem
         or action.eatPercentage~=0 or action.variableInputRatio~=1
         or action.stopOnWalk~=true or action.stopOnRun~=true or action.stopOnAim~=false
@@ -252,7 +268,7 @@ local function handcraftTrusted(action)
         or not (Proof.closure(baseBegin,"ActionQueue.lua") or Proof.closure(baseBegin,"ISBaseTimedAction.lua"))
         or not (Proof.closure(baseStop,"ActionQueue.lua") or Proof.closure(baseStop,"ISBaseTimedAction.lua"))
         or not pinned("media/lua/shared/TimedActions/ISBaseTimedAction.lua",3104185167)
-        or not craftBinding(action) then return false end
+        or not craftBinding(action,inventoryContext) then return false end
     for _, name in ipairs({"new","create","adjustMaxTime","beginAddingActions","endAddingActions",
         "setOverrideHandModels","setActionAnim","setAnimVariable","getJobDelta"}) do
         if not Proof.closure(base[name],"ISBaseTimedAction.lua")
@@ -261,28 +277,135 @@ local function handcraftTrusted(action)
     return true
 end
 
-local function fixedHandcraftItem(action)
-    if not handcraftTrusted(action) then return end
+local function fixedHandcraftItem(action,inventoryContext)
+    if not handcraftTrusted(action,inventoryContext) then return end
     local recipe,input,index=handcraftRecipe()
     local actor,containers=action.character,action.containers
     if not recipe or action.craftRecipe~=recipe or action.actionScript~=recipe:getTimedActionScript()
-        or not instanceof(containers,"List")
-        or containers:size()~=1 or containers:get(0)~=actor:getInventory() then return end
+        or not instanceof(containers,"List") then return end
+    local root=actor:getInventory()
+    if inventoryContext then
+        if not containers:contains(root) then return end
+    elseif containers:size()~=1 or containers:get(0)~=root then return end
     local selected=action.manualInputs
     if type(selected)~="table" or getmetatable(selected) then return end
     for key in pairs(selected) do if key~=index then return end end
     local values=selected[index]
     if not instanceof(values,"List") or values:size()~=1 then return end
     local item=values:get(0)
-    if action.items and (not instanceof(action.items,"List") or action.items:size()~=1 or action.items:get(0)~=item) then return end
+    if (inventoryContext or action.items) and (not instanceof(action.items,"List") or action.items:size()~=1
+        or action.items:get(0)~=item) then return end
     if handcraftItem(actor,item,input) then return item end
+end
+
+local function menuBindings(wrapper)
+    if not menu or ISInventoryPaneContextMenu~=menu or not entity or ISEntityUI~=entity
+        or not watchInventoryStop or Craft.watchInventoryStop~=watchInventoryStop
+        or not wrapper or menu.OnNewCraft~=wrapper or not Proof.closure(wrapper,"TorchRefillReturn.lua")
+        or ISTimedActionQueue~=queueClass or menuWrapper and (menuWrapper~=wrapper or queueClass.add~=menuAdd)
+        or HandcraftLogic~=logicClass or not logicNew or logicClass.new~=logicNew
+        or not lineOf or getFirstLineOfClosure~=lineOf or entity.HandcraftStart~=menuStart
+        or menu.OnNewCraftComplete~=menuCompletion
+        or not Proof.closure(menuStart,"ISEntityUI.lua") or lineOf(menuStart)~=108
+        or not pinned("media/lua/client/Entity/ISEntityUI.lua",1804788353)
+        or not Proof.closure(menuProducer,sourceMenu) or not Proof.closure(menuCompletion,sourceMenu) then return false end
+    local line=lineOf(menuProducer)
+    if line==3896 then
+        return lineOf(menuCompletion)==3946 and pinned(menuPath,467570979)
+    end
+    -- Keep stock and effective CleanUI bindings separate.
+    return line==3421 and lineOf(menuCompletion)==3471 and pinned(menuPath,2963565921)
+end
+
+local function menuOwner(action,owner)
+    return action.force==false and action.onCompleteFunc==menuCompletion and action.onCompleteTarget==owner
+        and not action.onCompleteArgs and not action.onStartTarget and not action.onCancelTarget
+        and instanceof(owner,"HandcraftLogic") and owner:getPlayer()==action.character
+        and owner:getRecipe()==action.craftRecipe and not owner:getIsoObject() and not owner:getCraftBench()
+        and owner:getContainers()==action.containers and owner:isManualSelectInputs()
+        and owner:isCraftActionInProgress() and owner:getCraftActionTable()==action
+end
+
+local function bindMenuOwner(action,owner,itemId,container)
+    local binding={owner=owner,itemId=itemId,container=container,itemType="Base.Sheet"}
+    local retired=watchInventoryStop(action,owner,binding)
+    binding[menuMarker]=function(candidate,handle)
+        if candidate==action and handle==binding and handle.owner==owner and handle.itemId==itemId
+            and handle.container==container and handle.itemType=="Base.Sheet" then return retired end
+    end
+    return binding
+end
+
+local function menuStopReceipt(action,binding)
+    if type(binding)~="table" or getmetatable(binding) then return end
+    local check=binding[menuMarker]
+    if Proof.closure(check,"ActionQueueRecoveryAdapters.lua","transient") then return check(action,binding) end
+end
+
+local function menuItem(action)
+    local binding=action.toolkitInventoryCraft or action.toolkitRecoveredInventoryCraft
+    local retired=menuStopReceipt(action,binding)
+    if not retired or not menuBindings(menuWrapper) or not menuOwner(action,binding.owner) then return end
+    local item=fixedHandcraftItem(action,true)
+    if item and item:getID()==binding.itemId then return item,retired end
+end
+
+local function watchMenu(wrapper,native,item,recipe,playerNum,all)
+    if not Toolkit.Settings.actionQueue() or all~=false or native~=menuProducer or not menuBindings(wrapper) then return end
+    local add=queueClass.add
+    if not (Proof.closure(add,"ActionQueueOperations.lua") or Proof.closure(add,"ActionQueueTidyIntent.lua")) then return end
+    local player=getSpecificPlayer(playerNum)
+    local expected,input=handcraftRecipe()
+    if not player or not expected or recipe~=expected or not handcraftItem(player,item,input)
+        or player:getInventory():getItemById(item:getID())~=item then return end
+    local queue=queueClass.queues[player]
+    local list=queue and queue.queue
+    local current=queue and queue.current
+    if current and list[1]==current then return queue,list,current,#list,add end
+end
+
+local function bindMenu(queue,list,current,count,item,wrapper,add)
+    if queueClass.queues[queue.character]~=queue or queue.queue~=list or queue.current~=current
+        or list[1]~=current or #list~=count+1 or queueClass.add~=add or not menuBindings(wrapper) then return end
+    local action=list[count+1]
+    if action.character~=queue.character or action.action or action.started or action.force~=false
+        or fixedHandcraftItem(action,true)~=item then return end
+    local owner=action.onCompleteTarget
+    if not menuOwner(action,owner) then return end
+    local first,last=Toolkit.ActionQueueOperations.bounds(queue,action)
+    if first==count+1 and last==first then
+        menuWrapper,menuAdd=wrapper,add
+        action.toolkitInventoryCraft=bindMenuOwner(action,owner,item:getID(),item:getContainer())
+    end
+end
+
+-- The wrapper calls the ordinary producer exactly once. It may add a single
+-- waiting body before it registers the context owner and returns.
+function Recovery.runInventoryHandcraft(wrapper,native,item,recipe,playerNum,all,...)
+    local ok,queue,list,current,count,add=pcall(watchMenu,wrapper,native,item,recipe,playerNum,all)
+    local result=native(item,recipe,playerNum,all,...)
+    if ok and queue then pcall(bindMenu,queue,list,current,count,item,wrapper,add) end
+    return result
+end
+
+-- A record cannot be retargeted to a different Sheet or copied to shed its
+-- pending cleanup. A validated command gets its own, already released intent.
+local function bindMenuRecord(record,retired)
+    local actor,root,id=record.character,record.container,record.itemId
+    record.inventoryCraftIntent=function(candidate)
+        return candidate==record and candidate.character==actor and candidate.container==root
+            and candidate.itemId==id and candidate.itemType=="Base.Sheet" and candidate.singleton==true
+            and candidate.kind=="inventory-handcraft" and (not retired or retired()) and menuMarker
+    end
 end
 
 local function liveHandcraft(character,item,record)
     local recipe,input,index=handcraftRecipe()
     if not recipe or record.singleton~=true or record.container~=character:getInventory()
-        or character:getPrimaryHandItem() or character:getSecondaryHandItem()
         or not handcraftItem(character,item,input) then return end
+    -- The inventory producer asks HandcraftStart to validate the fresh logic.
+    -- Only the direct constructor needs the extra empty-hand restriction.
+    if record.kind~="inventory-handcraft" and (character:getPrimaryHandItem() or character:getSecondaryHandItem()) then return end
     local candidate=setmetatable({Type="ISHandcraftAction",character=character,craftRecipe=recipe,
         craftStarted=false,variableInputRatio=1,eatPercentage=0,stopOnWalk=true,stopOnRun=true,stopOnAim=false,
         maxTime=1},handcraftClass)
@@ -290,7 +413,9 @@ local function liveHandcraft(character,item,record)
 end
 
 local function capture(action,active)
-    if type(action)~="table" or not instanceof(action.character,"IsoPlayer") or not clearCallbacks(action) then return nil,"unsupported" end
+    if type(action)~="table" or not instanceof(action.character,"IsoPlayer") then return nil,"unsupported" end
+    local context=action.Type=="ISHandcraftAction" and action.onCompleteFunc==menuCompletion and menuCompletion~=nil
+    if not clearCallbacks(action,context) then return nil,"unsupported" end
     local record={version=1,character=action.character}
     if action.Type=="ISQueueActionsAction" and not active and not action.action then
         local operations=Toolkit.ActionQueueOperations
@@ -299,7 +424,8 @@ local function capture(action,active)
             local kind=command.snapshot.kind
             if (kind=="read" and command.callback==enqueueRead)
                 or (consumptionKind(kind) and command.callback==enqueueConsumption)
-                or (kind=="handcraft" and command.callback==enqueueHandcraft) then return copy(command.snapshot) end
+                or (kind=="handcraft" and command.callback==enqueueHandcraft)
+                or (kind=="inventory-handcraft" and command.callback==enqueueMenuHandcraft) then return copy(command.snapshot) end
         end
         local approach=Toolkit.ActionQueueApproach
         local intent=approach and approach.capture(action)
@@ -321,8 +447,11 @@ local function capture(action,active)
             record.kind,record.singleton=kind,true
             for key,value in pairs(state) do record[key]=value end
         elseif action.Type=="ISHandcraftAction" then
-            if not itemIntent(record,fixedHandcraftItem(action)) then return nil,"unsupported" end
-            record.kind,record.singleton="handcraft",true
+            local item,retired
+            if context then item,retired=menuItem(action) else item=fixedHandcraftItem(action) end
+            if not itemIntent(record,item) then return nil,"unsupported" end
+            record.kind,record.singleton=context and "inventory-handcraft" or "handcraft",true
+            if context then bindMenuRecord(record,retired) end
         elseif action.Type=="ISTrimBeard" then
             if not trimTrusted(action) or not itemIntent(record,action.item) then return nil,"unsupported" end
             record.kind,record.beardStyle,record.singleton="trim",action.beardStyle,true
@@ -374,11 +503,15 @@ end
 local fields={version=true,character=true,kind=true,approach=true,itemId=true,itemType=true,container=true,active=true,
     device=true,data=true,square=true,parameter=true,x=true,y=true,z=true,mode=true,value=true,remove=true,mediaIndex=true,
     source=true,destination=true,allowMissing=true,beardStyle=true,singleton=true,portion=true,hunger=true,baseHunger=true,
-    eatType=true,cooked=true,fluidAmount=true,fluidCapacity=true,startRatio=true}
+    eatType=true,cooked=true,fluidAmount=true,fluidCapacity=true,startRatio=true,inventoryCraftIntent=true}
 plainRecord=function(record,character)
     if type(record)~="table" or getmetatable(record) or record.version~=1 or record.character~=character then return false end
     for key in pairs(record) do if not fields[key] then return false end end
-    return true
+    local check=record.inventoryCraftIntent
+    if record.kind=="inventory-handcraft" then
+        return Proof.closure(check,"ActionQueueRecoveryAdapters.lua","transient") and check(record)==menuMarker
+    end
+    return check==nil
 end
 local function array(records)
     if type(records)~="table" or getmetatable(records) then return false end
@@ -393,6 +526,7 @@ end
 copy=function(record)
     local result={}
     for key,value in pairs(record) do result[key]=value end
+    if record.kind=="inventory-handcraft" then bindMenuRecord(result) end
     return result
 end
 -- Native reading construction calls getDuration(), which writes saved pages.
@@ -442,7 +576,8 @@ local function deferredCommand(character,callback,record,construct)
     local operations=Toolkit.ActionQueueOperations
     if not operations.commandConstructionTrusted() then return end
     if not construct then return true end
-    local action=operations.command(character,callback,copy(record))
+    local snapshot=copy(record)
+    local action=operations.command(character,callback,snapshot)
     if operations.isCommand(action) then return action end
 end
 enqueueConsumption=function(character,record)
@@ -479,6 +614,76 @@ enqueueHandcraft=function(character,record)
     if ok and action then ISTimedActionQueue.add(action) end
 end
 
+local function menuMaterial(character,record)
+    local found=inventoryIndex(record.container,{[record.itemId]="unique"},1,true)
+    local item=found and found[record.itemId]
+    if item and item:getFullType()==record.itemType then return item end
+end
+
+local function newMenuCraft(character,record)
+    local item=menuMaterial(character,record)
+    if not item or not menuBindings(menuWrapper) then return end
+    local recipe=liveHandcraft(character,item,record)
+    if not recipe then return end
+    local containers=ArrayList.new()
+    containers:add(record.container)
+    local owner=logicNew(character,nil,nil)
+    owner:setContainers(containers)
+    local ownedContainers=owner:getContainers()
+    owner:setRecipeFromContextClick(recipe,item)
+    local action=menuStart(character,owner,false,false,0)
+    if not action or action.force~=false or fixedHandcraftItem(action)~=item or not action.items
+        or action.containers~=ownedContainers or owner:getContainers()~=ownedContainers
+        or owner:isCraftActionInProgress() or owner:getCraftActionTable() then return end
+    return action,owner
+end
+
+enqueueMenuHandcraft=function(character,record)
+    if not localPlayer(character) or not Toolkit.Settings.actionQueue() or queueClass~=ISTimedActionQueue then return end
+    if not plainRecord(record,character) or record.kind~="inventory-handcraft" then return end
+    local queue=queueClass.queues[character]
+    local current=queue and queue.current
+    local operations=Toolkit.ActionQueueOperations
+    if not current or queue.queue[1]~=current or not operations.isCommand(current)
+        or current.toolkitQueueCommand.callback~=enqueueMenuHandcraft or current.toolkitQueueCommand.snapshot~=record
+        or current._isAddingActions~=true or current._numAddedActions~=0 then return end
+    local ok,action,owner=pcall(newMenuCraft,character,record)
+    if not ok or not action or queueClass.add~=menuAdd or not queue:isCurrentActionAddingOtherActions()
+        or not plainRecord(record,character) or record.kind~="inventory-handcraft" then return end
+    local admitted=menuAdd(action)
+    if admitted==queue and queueClass.queues[character]==queue and queue.current==current
+        and queue.queue[1]==current and queue.queue[2]==action and current._numAddedActions==1
+        and not action.action and not action.started then
+        action:setOnComplete(menuCompletion,owner)
+        action.toolkitRecoveredInventoryCraft=bindMenuOwner(action,owner,record.itemId,record.container)
+        owner:startCraftAction(action)
+    end
+end
+
+-- The normal queue completion path consults this before allocating the body.
+-- Keep the physical guard independent of a native recipe validity call.
+function Recovery.rejectMenuCraftBeforeStart(queue,action)
+    if not queue or queueClass~=ISTimedActionQueue or queueClass.queues[action.character]~=queue
+        or queue.current~=action or queue.queue[1]~=action
+        or action.action or action.started or action.craftStarted~=false then return false end
+    local binding=action.toolkitRecoveredInventoryCraft
+    if not menuStopReceipt(action,binding) then return false end
+    local ok,missing=pcall(function()
+        if not menuBindings(menuWrapper) or not menuOwner(action,binding.owner) or not handcraftTrusted(action,true) then return end
+        local recipe,input,index=handcraftRecipe()
+        if not recipe or action.craftRecipe~=recipe or action.containers:size()~=1
+            or action.containers:get(0)~=binding.container then return end
+        local selected=action.manualInputs[index]
+        if not instanceof(selected,"List") or selected:size()~=1 or selected:get(0):getID()~=binding.itemId
+            or action.items:size()~=1 or action.items:get(0)~=selected:get(0) then return end
+        for key in pairs(action.manualInputs) do if key~=index then return end end
+        local item=menuMaterial(action.character,binding)
+        return not item or not handcraftItem(action.character,item,input) or not isClient() and item~=selected:get(0)
+    end)
+    if ok and missing then return Craft.cancelWaiting(action) end
+    return false
+end
+
 local function project(records,character,construct)
     if not array(records) or not localPlayer(character) then return nil,"unavailable" end
     local root=character:getInventory()
@@ -499,7 +704,7 @@ local function project(records,character,construct)
             if not requested[record.itemId] then
                 requested[record.itemId]=true;requestedCount=requestedCount+1
             end
-            if consumptionKind(record.kind) or record.kind=="handcraft" then
+            if consumptionKind(record.kind) or record.kind=="handcraft" or record.kind=="inventory-handcraft" then
                 requested[record.itemId],strict="unique",true
             end
         end
@@ -520,7 +725,7 @@ local function project(records,character,construct)
         end
     end
     for _,record in ipairs(records) do
-        if record.itemId~=nil then
+        if record.itemId~=nil and record.kind~="inventory-handcraft" then
             local item=items[record.itemId]
             if not item or item:getID()~=record.itemId or item:getFullType()~=record.itemType
                 or item:getIsCraftingConsumed() then return nil,"unavailable" end
@@ -570,10 +775,15 @@ local function project(records,character,construct)
             -- A later record cannot rely on a dose or an item that this
             -- native action may already have consumed at its turn.
             locations[record.itemId]=false
-        elseif record.kind=="handcraft" then
+        elseif record.kind=="handcraft" or record.kind=="inventory-handcraft" then
             local item=items[record.itemId]
-            if locations[record.itemId]~=root or not liveHandcraft(character,item,record) then return nil,"unavailable" end
-            action=deferredCommand(character,enqueueHandcraft,record,construct)
+            local context=record.kind=="inventory-handcraft"
+            if context then
+                if not plainRecord(record,character) or not menuBindings(menuWrapper)
+                    or record.container~=root or record.itemType~="Base.Sheet"
+                    or record.singleton~=true or locations[record.itemId]==false then return nil,"unavailable" end
+            elseif locations[record.itemId]~=root or not liveHandcraft(character,item,record) then return nil,"unavailable" end
+            action=deferredCommand(character,context and enqueueMenuHandcraft or enqueueHandcraft,record,construct)
             if not action then return nil,"unsupported" end
             locations[record.itemId]=false
             unmodeledRootOutput=true

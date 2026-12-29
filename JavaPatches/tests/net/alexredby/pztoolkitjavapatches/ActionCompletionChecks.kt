@@ -14,10 +14,13 @@ import sun.misc.Unsafe
 import zombie.Lua.LuaManager
 import zombie.characters.IsoPlayer
 import zombie.network.GameClient
+import zombie.network.GameServer
 
 object ActionCompletionChecks {
     private lateinit var unsafe: Unsafe
     private val events = ArrayList<String>()
+    private val declines = ArrayList<Pair<Any?, Any?>>()
+    private var lastNative: Any? = null
 
     private fun require(value: Boolean, message: String) {
         if (!value) throw AssertionError("$message: $events")
@@ -59,7 +62,8 @@ object ActionCompletionChecks {
         val lifecycle = table()
         lifecycle.rawset(
             "begin",
-            JavaFunction { frame, _ ->
+            JavaFunction { frame, count ->
+                lastNative = if (count > 2) frame.get(2) else null
                 events.add("begin:" + frame.get(1))
                 frame.push(true)
                 1
@@ -67,8 +71,10 @@ object ActionCompletionChecks {
         )
         lifecycle.rawset(
             "finish",
-            JavaFunction { frame, _ ->
+            JavaFunction { frame, count ->
                 events.add("finish:" + frame.get(1) + ":" + frame.get(2))
+                val declined = if (count > 3) frame.get(3) else null
+                if (declined != null && declined != false) declines.add(frame.get(0) to declined)
                 0
             },
         )
@@ -146,6 +152,116 @@ object ActionCompletionChecks {
         )
     }
 
+    private fun expectFinish(
+        phase: String,
+        succeeded: Boolean,
+        reason: String,
+        declined: LuaTimedActionNew? = null,
+    ) {
+        require(events.lastOrNull() == "finish:$phase:$succeeded", "$reason changed the legacy finish status")
+        val expected = listOfNotNull(declined?.let { it.table to true })
+        require(declines == expected, "$reason changed the exact decline notification: $declines")
+        clean()
+        events.clear()
+        declines.clear()
+    }
+
+    // Exercise observations that the single stock complete call cannot itself produce.
+    private fun observeComplete(action: LuaTimedActionNew, failure: Throwable? = null, calls: () -> Unit) {
+        val scope = checkNotNull(ActionCompletion.begin(action, "complete", true))
+        try {
+            calls()
+        } finally {
+            ActionCompletion.end(scope, failure)
+        }
+    }
+
+    private fun declineBoundaries() {
+        val probe = action(true)
+        val reject = JavaFunction { frame, _ -> frame.push(false) }
+        val protectedFailure = JavaFunction { _, _ -> throw IllegalStateException("expected protected complete failure") }
+        probe.table.rawset("complete", reject)
+        val replacement = action(true)
+        NativeFixtureAccess.set(replacement, "table", probe.table)
+        probe.table.rawset("action", replacement)
+        probe.complete()
+        require(lastNative === probe, "complete must supply its actual native caller even if the Lua table was reused")
+        probe.table.rawset("action", probe)
+        expectFinish("complete", false, "single protected false", declined = probe)
+
+        probe.table.rawset("complete", JavaFunction { frame, _ -> frame.push(true) })
+        probe.complete()
+        expectFinish("complete", true, "next episode on the same action")
+
+        probe.table.rawset("complete", JavaFunction { frame, _ -> frame.push(false, "extra result") })
+        probe.complete()
+        expectFinish("complete", false, "false with another return value")
+
+        probe.table.rawset("complete", protectedFailure)
+        probe.complete()
+        expectFinish("complete", false, "protected complete exception")
+
+        val inner = action(true)
+        inner.table.rawset("complete", reject)
+        probe.table.rawset("complete", JavaFunction { _, _ ->
+            inner.complete()
+            throw IllegalStateException("outer complete fails after inner decline")
+        })
+        probe.complete()
+        require(
+            events == listOf("begin:complete", "begin:complete", "finish:complete:false", "finish:complete:false"),
+            "nested native complete lost its own lifecycle frame",
+        )
+        expectFinish("complete", false, "nested completion", declined = inner)
+
+        probe.table.rawset("complete", reject)
+        observeComplete(probe) {
+            LuaManager.caller.pcall(LuaManager.thread, reject, inner.table)
+            LuaManager.caller.pcall(LuaManager.thread, protectedFailure, probe.table)
+        }
+        expectFinish("complete", true, "different action or callback")
+
+        val repeatedOutcomes = listOf(false to false, true to false, false to true, false to null, null to false)
+        for ((first, second) in repeatedOutcomes) {
+            var value = first
+            val callback = JavaFunction { frame, _ ->
+                frame.push(value ?: throw IllegalStateException("expected same-scope complete failure"))
+            }
+            probe.table.rawset("complete", callback)
+            observeComplete(probe) {
+                LuaManager.caller.pcall(LuaManager.thread, callback, probe.table)
+                value = second
+                LuaManager.caller.pcall(LuaManager.thread, callback, probe.table)
+            }
+            expectFinish("complete", false, "multiple matching outcomes ($first, $second)")
+        }
+
+        probe.table.rawset("complete", reject)
+        observeComplete(probe, IllegalStateException("expected Java completion failure")) {
+            LuaManager.caller.pcall(LuaManager.thread, reject, probe.table)
+        }
+        expectFinish("complete", false, "Java failure after protected false")
+
+        GameClient.client = true
+        try {
+            probe.table.rawset("perform", reject)
+            probe.perform()
+            expectFinish("perform", true, "Host client perform returning false")
+            observeComplete(probe) { LuaManager.caller.pcall(LuaManager.thread, reject, probe.table) }
+            expectFinish("complete", false, "Host client complete scope")
+        } finally {
+            GameClient.client = false
+        }
+
+        GameServer.server = true
+        try {
+            probe.complete()
+            expectFinish("complete", false, "server complete scope")
+        } finally {
+            GameServer.server = false
+        }
+    }
+
     private fun run(client: Boolean) {
         GameClient.client = client
         val action = action(true)
@@ -207,22 +323,7 @@ object ActionCompletionChecks {
         )
         clean()
         events.clear()
-        val rejected = action(true)
-        rejected.table.rawset(
-            "complete",
-            JavaFunction { frame, _ ->
-                frame.push(false)
-                1
-            },
-        )
-        rejected.perform()
-        rejected.complete()
-        require(
-            events.contains("finish:complete:false"),
-            "explicit native effect rejection became success",
-        )
-        clean()
-        events.clear()
+        declineBoundaries()
         val failure = action(true)
         failure.table.rawset(
             "perform",
@@ -279,8 +380,9 @@ object ActionCompletionChecks {
             "unsupported engine acquired completion scope",
         )
         require(events.isEmpty(), "unsupported engine notified Lua")
+        require(declines.isEmpty(), "another callback emitted a decline notification")
         println(
-            "ACTION_COMPLETION_CHECKS_PASS (original/woven SP/MP callbacks, optional complete, nested protected errors, Java exception, observer-only failure/isolation, unsupported guard)",
+            "ACTION_COMPLETION_CHECKS_PASS (original/woven SP/MP callbacks, optional complete, exact decline, nested protected errors, Java exception, observer-only failure/isolation, unsupported guard)",
         )
     }
 }

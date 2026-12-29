@@ -1407,6 +1407,29 @@ local function pendingReturnFixture(client, unearned, carried)
     s.pendingReturn = action
     return s
 end
+
+do
+    local s = pendingReturnFixture(false)
+    local file = 'ActionQueueSettlement.lua'
+    local reported = file
+    getFilenameOfClosure = function(callback)
+        local actual = s.metadataAccessor(callback)
+        if actual and actual:sub(-#file) == file then return reported end
+        return actual
+    end
+    for _, path in ipairs({file, '/' .. file, 'C:\\mods\\' .. file, 'mods/Тест\\' .. file,
+            string.rep('long/path/', 30) .. file}) do
+        reported = path
+        assert(s.settlement.operationState(s.current), 'rejected settlement source ' .. path)
+    end
+    for _, path in ipairs({'', 'other.lua', 'not' .. file, 'mods/Other' .. file, file .. '/', file .. '.bak'}) do
+        reported = path
+        assert(not s.settlement.operationState(s.current), 'accepted foreign settlement source ' .. path)
+    end
+    getFilenameOfClosure = s.metadataAccessor
+    assert(s.settlement.operationState(s.current), 'the same seal must be checked afresh')
+end
+
 -- Host pickup replication may leave a pending native return holding its old
 -- proxy. Preview resolves only the private earned loan and never rewrites it.
 local function pendingReplicaReturnFixture(client)

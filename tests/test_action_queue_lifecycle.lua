@@ -602,23 +602,14 @@ if NativeActionRoot then
     PZSurvivorToolkit.Settings.actionQueue=function()return settings end
     ISLogSystem={logAction=function()end}
     DebugType={Action={warn=function()end}}
-    local toolkit=PZSurvivorToolkit
     local lifecycle=f.project('ActionQueueLifecycle')
-    -- This native advancement model has no receipt/retirement implementation;
-    -- source-backed restoration composition exercises the real module instead.
-    toolkit.ActionQueueAcknowledgements={completeEditorNative=function()end,editorEnabled=function()end}
-    local function read(path)
-        if NativeReadText then return NativeReadText(path)end
-        local file=assert(io.open(path));local source=file:read('*a');file:close();return source
-    end
-    local source=read(root..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueue.lua')
-    local update=assert(source:match('(local function updateOperationState%(queue%).-Queue.updateOperationState = updateOperationState)'))
-    local completed=assert(source:match('(local completed = ISTimedActionQueue.onCompleted.-\nend)\n\nfunction Queue.move'))
-    local tick=assert(source:match('(local tick = ISTimedActionQueue.tick.-\nend)\n\nQueue.label'))
-    assert(loadstring('local Toolkit=...;local Settlement=Toolkit.ActionQueueSettlement or {};local Queue,Operations,Policy={},{},{skipUnavailableHygiene=function()end,adoptBegin=function()end};local Batch;'
-        ..'local function live(q)return not q.character:isDead()end;local function processPriority()end;'
-        ..'local function clearStop()end;local function craft()return false end;'
-        ..update..'\n'..completed..'\n'..tick))(toolkit)
+    -- Install the complete controller so new local bindings in onCompleted
+    -- and tick are always the ones the live queue uses.
+    f.project('ActionQueueOperations')
+    f.project('ActionQueueDefinitions')
+    f.project('ActionQueuePolicy')
+    f.project('ActionQueueLabels')
+    f.project('ActionQueue')
     for _,mode in ipairs({'sp','host'})do
         for _,when in ipairs(mode=='sp'and {'control','disabled-start','during-perform','after-perform','after-complete'}or {'control','disabled-start','during-perform','after-perform'})do
             settings,remote=when~='disabled-start',mode=='host'

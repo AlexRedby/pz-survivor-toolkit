@@ -211,6 +211,23 @@ end
 
 local callback = function() end
 local otherCallback = function() end
+do
+    local path
+    getFilenameOfClosure = function() return path end
+    local proof = loadProof()
+    for _, invalid in ipairs({'', '/', '\\', 'file.lua/', 'mods/file.lua\\'}) do
+        path = invalid
+        assert(not proof.closure(callback, '') and not proof.closure(callback, 'file.lua'))
+    end
+    path = 'mods\\данные/洗\\рецепт.lua'
+    assert(proof.closure(callback, 'рецепт.lua'), 'an empty basename must not poison later lookups')
+    assert(not proof.closure(callback, 'цепт.lua') and not proof.closure(callback, path))
+    path = 'ordinary.lua'
+    assert(proof.closure(callback, path, 'transient'))
+    path = 'mods/prefixordinary.lua'
+    assert(not proof.closure(callback, 'ordinary.lua', 'transient'))
+    assert(proof.closure(callback, 'рецепт.lua'), 'transient lookups must leave the prototype entry intact')
+end
 local filenameCalls = 0
 getFilenameOfClosure = function(fn)
     assert(fn == callback or fn == otherCallback)

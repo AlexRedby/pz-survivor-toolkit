@@ -84,6 +84,21 @@ end
 
 local filenameAccessor = getFilenameOfClosure
 local closureSources, closureCount = {}, 0
+local pathByte, pathSlice = string.byte, string.sub
+-- Transient callbacks need a fresh lookup. Kahlua's unanchored pattern
+-- retries at every prefix, even when only the last component matters.
+local function basename(path)
+    local last = #path
+    while last > 0 do
+        local c = pathByte(path, last)
+        if c == 47 or c == 92 then break end -- slash or backslash
+        last = last - 1
+    end
+    if last == #path then return nil end
+    if last == 0 then return path end
+    return pathSlice(path, last + 1)
+end
+
 -- Use "transient" for callbacks owned by an action or a batch. Kahlua
 -- ignores weak keys, so even a bounded cache can keep a retired queue alive.
 function Proof.closure(callback, filename, lifetime)
@@ -97,7 +112,7 @@ function Proof.closure(callback, filename, lifetime)
     if not source then
         local ok, path = pcall(accessor, callback)
         if not ok or type(path) ~= "string" then return false end
-        source = path:gsub("\\", "/"):match("([^/]+)$")
+        source = basename(path)
         if not source then return false end
         -- Cache only the basename of a loaded prototype. Callers still check
         -- identity, contents and live facts. Bound the number of strong keys.

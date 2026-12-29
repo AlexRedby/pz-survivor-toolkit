@@ -2,7 +2,7 @@
 -- promise that future capacity will fit. Native validation owns admission.
 require 'TimedActions/ISInventoryTransferAction'
 local Proof=require 'PZSurvivorToolkit/SourceProof'
-local closure=Proof and Proof.closure
+local closure,own=Proof and Proof.closure,Proof and Proof.own
 local Toolkit=PZSurvivorToolkit
 local Execution={}
 Toolkit.ActionQueueExecution=Execution
@@ -267,10 +267,19 @@ function Execution.begin(action)
     activeActors[actor]={action=action,episode=episode}
     return true
 end
--- A known missing destination can be refused before allocating/submitting a
--- native transfer. Only the already earned exact loan and independent suffix
--- authorize this disposition; no multiplayer outcome is inferred.
+-- Only pending actions with a proven local disposition may leave the queue
+-- before native allocation. A missing input never implies a multiplayer result.
 function Execution.rejectBeforeStart(queue,action)
+    -- This hook runs on every action. Only a restored handcraft can own the
+    -- receipt, and probing a foreign __index here could interrupt native begin.
+    if type(action)=='table' and ISHandcraftAction and getmetatable(action)==ISHandcraftAction
+        and own and own(action,'toolkitRecoveredInventoryCraft') and action.Type=='ISHandcraftAction' then
+        local recovery=Toolkit.ActionQueueRecoveryAdapters
+        local reject=recovery and recovery.rejectMenuCraftBeforeStart
+        return owned(reject,'ActionQueueRecoveryAdapters.lua') and accepted(reject,queue,action)
+    end
+    -- A missing destination only qualifies for the already earned exact loan
+    -- with a proven independent suffix.
     if not returnShape(action) or action.action or action.started or action.transactionId~=0
         or not enabled() or not idleEdit(queue,action.character) or queue.current~=action or queue.queue[1]~=action
         or not Execution.returnDestinationUnavailable(action) then return false end

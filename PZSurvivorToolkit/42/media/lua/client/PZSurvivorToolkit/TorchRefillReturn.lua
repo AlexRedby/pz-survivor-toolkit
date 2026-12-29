@@ -86,6 +86,12 @@ function Return.install()
         end
         local player = getSpecificPlayer(playerNum)
         local source = selectedItem and selectedItem:getContainer()
+        if all == false and player and source == player:getInventory() and selectedItem:getFullType() == "Base.Sheet" then
+            local adapters = PZSurvivorToolkit.ActionQueueRecoveryAdapters
+            if adapters then
+                return adapters.runInventoryHandcraft(Return.wrapper,native,selectedItem,recipe,playerNum,all,...)
+            end
+        end
         if all or not player or not source or source == player:getInventory()
             or selectedItem:getFullType() ~= "Base.BlowTorch" or not Refill.supports(recipe)
             or player:hasTrait(CharacterTrait.DISORGANIZED) then

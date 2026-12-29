@@ -7,7 +7,7 @@ local activeEditCleanupBinding
 local transferListenerMethods
 local executionProof = require "PZSurvivorToolkit/SourceProof"
 require "PZSurvivorToolkit/ActionQueueTransfers"
-local retainedBindingSource={capture=executionProof and executionProof.captureBindings,call=pcall,origin=executionProof and executionProof.closure,kind=type,meta=getmetatable,raw=rawget,equal=rawequal,match=string.match}
+local retainedBindingSource={capture=executionProof and executionProof.captureBindings,call=pcall,origin=executionProof and executionProof.closure,kind=type,meta=getmetatable,raw=rawget,equal=rawequal,sub=string.sub}
 -- Keep the new dependency inside the existing source-owned wrapper boundary.
 -- Unknown factories must never receive private callbacks or attempt records.
 local function transferOutcomes(module)
@@ -209,9 +209,14 @@ local function settlementSealTrusted(token,marker,seal)
     if not ok or api.kind(path)~="string" or not api.equal(getFilenameOfClosure,accessor)
         or api.meta(token)~=nil or not api.equal(api.raw(token,marker),seal)
         or api.meta(executionProof)~=nil or not api.equal(api.raw(executionProof,"closure"),api.origin) then return false end
-    -- Excluding both separators is the same suffix rule as normalize-then-
-    -- match, without allocating a normalized copy of every native filename.
-    return api.match(path,"([^/\\]+)$")=="ActionQueueSettlement.lua"
+    -- Check the final component of this freshly read path. Kahlua's pattern
+    -- matcher otherwise retries the capture at each position in a long path.
+    local file="ActionQueueSettlement.lua"
+    if path==file then return true end
+    local boundary=#path-#file
+    if boundary<1 or api.sub(path,boundary+1)~=file then return false end
+    local separator=api.sub(path,boundary,boundary)
+    return separator=="/" or separator=="\\"
 end
 local function operationSealTrusted(token,seal)
     return settlementSealTrusted(token,operationMarker,seal)

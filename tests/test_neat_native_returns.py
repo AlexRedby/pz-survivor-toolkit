@@ -143,6 +143,42 @@ class NeatSingleAdapterBehaviorTests(unittest.TestCase):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterInitialReselection(source.read_text())
 
+    def test_waiting_and_ready_barriers_recheck_root_inputs_without_pickups(self):
+        source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
+        self.lua.execute('''
+            local behavior = NeatNativeFixture.installAdapter(...)
+            PZSurvivorToolkit.ActionQueueCraft.plainHandcraftResources = function(recipe) return recipe end
+            local fixture = NeatNativeFixture.startWaitingSingle(false, true)
+            local queue, wait = fixture.player.queue, fixture.barrier
+            local original = fixture.bagTool
+            local id = original:getID()
+            local replacement = {}
+            for key, value in pairs(original) do replacement[key] = value end
+
+            local function assertProtected(reason)
+                local contract = behavior.inspect(wait, {movePlanning = true})
+                assert(not (contract.cancelOperation or contract.waitingOrder or contract.interrupt), reason)
+            end
+
+            local pending = behavior.inspect(wait, {movePlanning = true})
+            assert(pending.cancelOperation and pending.waitingOrder)
+            fixture.root.items[id], original.container = nil, nil
+            assertProtected('missing root input retained pending edit permission')
+            fixture.root.items[id], original.container = replacement, fixture.root
+            assertProtected('replacement at the same ID retained pending edit permission')
+            assert(queue.queue[1] == fixture.independent and queue.queue[2] == wait)
+
+            table.remove(queue.queue, 1)
+            queue.current = wait
+            assertProtected('replacement at the same ID retained ready-barrier edit permission')
+            fixture.root.items[id] = original
+            assert(behavior.inspect(wait).interrupt == 'audited-stop')
+            local released = setmetatable({fixture.panel.ncIterationInputs}, {__mode = 'v'})
+            assert(NeatNativeFixture.crossBarrier(fixture).Type == 'ISHandcraftAction')
+            collectgarbage('collect')
+            assert(released[1] == nil, 'native barrier retained its spent iteration snapshot')
+        ''', source.read_text())
+
     def test_exact_book_return_keeps_native_putback_job_while_unrelated_tail_spends_grace(self):
         source = ROOT / 'PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueNeatCraft.lua'
         self.lua.globals().adapterShelfReturnDeferral(source.read_text())

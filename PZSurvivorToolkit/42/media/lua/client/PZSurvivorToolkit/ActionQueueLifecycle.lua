@@ -397,14 +397,26 @@ local function episodeOwned(queue, state)
         and not (action.character.isDead and action.character:isDead())
 end
 
+local matchesEquipMeta = toolkitLuaMetatableMatches
+local function repeatedEquip(action)
+    if not ISEquipWeaponAction or not matchesEquipMeta or not matchesEquipMeta(action, ISEquipWeaponAction) then return end
+    local equip = Toolkit.ActionQueueEquip
+    local check = equip and equip.repeatedGrip
+    local proof = require 'PZSurvivorToolkit/SourceProof'
+    if proof and proof.closure(check, 'ActionQueueEquip.lua') then return check(action) end
+end
+
 -- Called by the supported native LuaTimedActionNew boundary, never by individual action adapters.
-function Lifecycle.begin(action, phase)
+function Lifecycle.begin(action, phase, native)
     if phase ~= "perform" and phase ~= "complete" then return false end
     local observing = observe("begin", action, phase)
     if phase == "perform" and dispatchTransfers and dispatchTransfers("begin", action) then observing = true end
     local intent=Toolkit.ActionQueueTidyIntent
     if intent and intent.begin(action,phase) then observing = true end
     local queue = action and ISTimedActionQueue.queues[action.character]
+    -- A late callback can share its table with a restarted native action.
+    -- Observers still receive the callback, but it does not own the new queue.
+    if queue and queue.current == action and native ~= nil and not rawequal(action.action, native) then queue = nil end
     local state = queue and owned(queue, action) and pending[queue]
     if state and (state.action ~= action or not episodeOwned(queue, state)) then pending[queue] = nil; state = nil end
     if not state and phase == "perform" and (enabled(action) or draining(action) or restoring(action)) and owned(queue, action) and action.action
@@ -418,12 +430,18 @@ function Lifecycle.begin(action, phase)
     -- A reset/restart can nest another episode on the same Lua table. Its
     -- callback must never receive the older episode's finish or failure.
     local entries = phaseEntries[action] or {}
-    entries[#entries + 1] = {phase = phase, queue = queue, state = state}
+    local entry = {phase = phase, queue = queue, state = state, native = native}
+    entries[#entries + 1] = entry
     phaseEntries[action] = entries
+    if state and phase == "complete" and rawequal(native, state.native) and state.needsComplete and state.depth == 1
+        and state.perform and state.requested and not state.failed and not state.complete then
+        local ok, check = pcall(repeatedEquip, action)
+        if ok and type(check) == "function" then entry.repeatedGrip = check end
+    end
     return true
 end
 
-function Lifecycle.finish(action, phase, succeeded)
+function Lifecycle.finish(action, phase, succeeded, declined)
     local entries = action and phaseEntries[action]
     local entry = entries and entries[#entries]
     if entry and entry.phase == phase then
@@ -436,14 +454,25 @@ function Lifecycle.finish(action, phase, succeeded)
     if intent then intent.finish(action,phase,succeeded) end
     local queue = action and ISTimedActionQueue.queues[action.character]
     local seal = queue and finishStepCancellations[queue]
-    if seal and seal.action == action then finishStepCancellations[queue] = nil end
+    if seal and seal.action == action and (not entry or entry.native == nil or rawequal(entry.native, seal.native)) then
+        finishStepCancellations[queue] = nil
+    end
     local state = entry and entry.state
     queue = entry and entry.queue
     if not state or pending[queue] ~= state then return end
     if not episodeOwned(queue, state) then pending[queue] = nil; return end
     state.depth = state.depth - 1
+    -- Keep the native false result visible to every observer. The SP queue
+    -- may advance only for the already-held branch of this one stock call.
+    if not succeeded then
+        local unchanged = false
+        if succeeded == false and declined == true and entry.repeatedGrip and state.depth == 0 and not state.complete then
+            local ok, same = pcall(entry.repeatedGrip)
+            unchanged = ok and same == true
+        end
+        if not unchanged then state.failed = true end
+    end
     state[phase] = true
-    if not succeeded then state.failed = true end
 end
 
 function Lifecycle.deferCompletion(queue, action)

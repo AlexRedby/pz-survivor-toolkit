@@ -87,19 +87,51 @@ local recoveryInherited = {"isValidStart","isUsingTimeout","waitToStart","interr
 local recoveryBaseMethods = {perform=recoveryBase.perform}
 for _, name in ipairs(recoveryInherited) do recoveryBaseMethods[name] = recoveryBase[name] end
 
--- Recover the direct native handcraft constructor. Shared UI-owned crafting
--- callbacks and grouped preparation/returns are handled by ordinary cancellation.
-function Craft.recoveryBinding(action)
+-- The Shortcut normalizes non-table manual inputs before calling the native
+-- constructor. A matching filename alone cannot identify its private delegate.
+local shortcutSource
+local shortcutFacts, shortcutApi = toolkitLuaCaptureFactsMatch, toolkitLuaCaptureFactsApiMatches
+local shortcutCall, shortcutError, shortcutType = pcall, error, type
+local shortcutConstructor = {
+    fingerprint="a1b70d003d8cb549a2362b85e02f3029853038830721da5e67e0949270ab8d13",
+    parameters=7, vararg=true, upvalues=1, captures={
+        {slot=0, test="closure", recipe={
+            fingerprint="503a1a85621271453922387ac4c41d67d977a8904d812121918b95c7debe8ef3",
+            parameters=11, upvalues=0, captures={},
+        }},
+    },
+}
+local function recoveryConstructorTrusted(proof)
+    if proof.closure(nativeHandcraftNew, "ISHandcraftAction.lua") then return true end
+    local file = "TS_ISHandcraftActionFix_B42_14.lua"
+    if not proof.closure(nativeHandcraftNew, file) or not getFirstLineOfClosure
+        or getFirstLineOfClosure(nativeHandcraftNew) ~= 21
+        or proof.own(recoveryClass, "_TS_CraftingFixPatched") ~= true
+        or not getActivatedMods or not getActivatedMods():contains("TheShortcut") then return false end
+    if shortcutSource == nil then
+        shortcutSource = proof.matches("media/lua/shared/"..file, 194955514, "TheShortcut", true)
+    end
+    return shortcutSource and pcall == shortcutCall and error == shortcutError and type == shortcutType
+        and type(shortcutFacts) == "function" and type(shortcutApi) == "function"
+        and toolkitLuaCaptureFactsMatch == shortcutFacts and toolkitLuaCaptureFactsApiMatches == shortcutApi
+        and shortcutApi(shortcutFacts) == true and shortcutFacts(nativeHandcraftNew, shortcutConstructor) == true
+end
+
+-- Recovery proves the native body and can allow the exact inventory completion
+-- callback. Its caller proves the producer, selected item and private owner.
+function Craft.recoveryBinding(action, inventoryContext)
     local class, proof = recoveryClass, recoveryProof
     if not proof or class ~= ISHandcraftAction or recoveryBase ~= ISBaseTimedAction
         or getmetatable(action) ~= class or action.Type ~= class.Type
         or action.name or action.pjckAllowFrozenCooking or action.ignoreAction
+        or inventoryContext and (not contextComplete or action.onCompleteFunc ~= contextComplete
+            or not ISInventoryPaneContextMenu or ISInventoryPaneContextMenu.OnNewCraftComplete ~= contextComplete)
         or convertToPZNetTable ~= recoveryNetTable or not recoveryLogicNew or not recoveryAddOutput
         or HandcraftLogic ~= recoveryLogic or recoveryLogic.new ~= recoveryLogicNew
         or Actions ~= recoveryActions or recoveryActions.addOrDropItem ~= recoveryAddOutput
         or recoveryBase.perform ~= recoveryBaseMethods.perform
         or not proof.closure(recoveryBaseMethods.perform, "ISBaseTimedAction.lua")
-        or not proof.closure(nativeHandcraftNew, "ISHandcraftAction.lua")
+        or not recoveryConstructorTrusted(proof)
         or not proof.closure(nativeHandcraftPerform, "ISHandcraftAction.lua") then return false end
     if RecipeOutputs and (PZSurvivorToolkit.ActionQueueRecipeOutputs ~= RecipeOutputs
         or RecipeOutputs.capture ~= outputCapture
@@ -128,7 +160,8 @@ function Craft.recoveryBinding(action)
         end
     end
     for name, value in pairs(action) do
-        if type(value) == "function" and value ~= class[name] then return false end
+        if type(value) == "function" and value ~= class[name]
+            and not (inventoryContext and name == "onCompleteFunc" and value == contextComplete) then return false end
     end
     for _, name in ipairs(recoveryInherited) do
         local expected = recoveryBaseMethods[name]
@@ -179,7 +212,8 @@ local function callbackOwner(action)
         and action.onCompleteFunc == contextComplete then
         local logic = action.onCompleteTarget
         if logic and instanceof(logic, "HandcraftLogic") and logic:getPlayer() == action.character then
-            return true, logic, "logic"
+            local current = logic:getCraftActionTable()
+            if not current or current == action then return true, logic, "logic" end
         end
         return false
     end
@@ -257,15 +291,43 @@ function Craft.supportsRecipeOutputPlacement(action)
     return supports(action, true)
 end
 
+-- History may outlive the queue. Its receipt closes over the result only,
+-- never over the action, its argument lists or the UI's HandcraftLogic.
+local inventoryStop, stopped = {}, {}
+function Craft.watchInventoryStop(action, owner, binding)
+    local result = {}
+    binding[inventoryStop] = {action = action, owner = owner, result = result}
+    return function() return result[1] == stopped end
+end
+
 function Craft.cancelWaiting(action)
     if not Craft.supports(action) or (action.action and action.action:isStarted()) or action.craftStarted then return false end
     local _, owner, cancel = callbackOwner(action)
     if not owner then return true end
     local token = action.toolkitQueueOperation or action
+    -- OnNewCraftComplete is shared by every inventory craft. Only its
+    -- current action can release the logic, including after a queue reset.
+    if cancel == "logic" then
+        local previous = token.toolkitCraftCancelledOwners and token.toolkitCraftCancelledOwners[owner]
+        if previous then
+            return previous == action and not owner:isCraftActionInProgress() and not owner:getCraftActionTable()
+        end
+        if not owner:isCraftActionInProgress() or owner:getCraftActionTable() ~= action then return false end
+    end
     token.toolkitCraftCancelledOwners = token.toolkitCraftCancelledOwners or {}
     if not token.toolkitCraftCancelledOwners[owner] then
-        token.toolkitCraftCancelledOwners[owner] = true
-        if cancel == "logic" then owner:stopCraftAction(true) else cancel(owner) end
+        token.toolkitCraftCancelledOwners[owner] = cancel == "logic" and action or true
+        if cancel == "logic" then
+            owner:stopCraftAction(true)
+            local binding = action.toolkitInventoryCraft or action.toolkitRecoveredInventoryCraft
+            local watch = type(binding) == "table" and binding[inventoryStop]
+            if watch and watch.action == action and watch.owner == owner
+                and not owner:isCraftActionInProgress() and not owner:getCraftActionTable() then
+                watch.result[1] = stopped
+            end
+        else
+            cancel(owner)
+        end
     end
     return true
 end

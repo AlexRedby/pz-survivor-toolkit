@@ -131,7 +131,25 @@ items = {}; assert(craft.collectItems(a, items) and items[panel])
 assert(craft.cancelWaiting(a) and craft.cancelWaiting(b) and #stops == 1 and stops[1] == true)
 assert(panel.craftTimes == nil, 'cancel one waiting batch owner once without running completion')
 local context = handcraft(); context:setOnComplete(ISInventoryPaneContextMenu.OnNewCraftComplete, logic)
-assert(craft.supports(context) and craft.cancelWaiting(context) and #stops == 2)
+logic.current = context
+function logic:getCraftActionTable() return self.current end
+function logic:isCraftActionInProgress() return self.current ~= nil end
+local stop = logic.stopCraftAction
+function logic:stopCraftAction(all)
+    self.current = nil
+    stop(self, all)
+end
+local duplicate = handcraft()
+duplicate:setOnComplete(ISInventoryPaneContextMenu.OnNewCraftComplete, logic)
+assert(not craft.cancelWaiting(duplicate) and logic.current == context and #stops == 1,
+    'a copied completion callback must not stop another action')
+assert(craft.supports(context) and craft.cancelWaiting(context) and #stops == 2 and not logic.current)
+assert(craft.cancelWaiting(context) and #stops == 2, 'repeated cleanup must be idempotent')
+assert(not craft.cancelWaiting(duplicate) and #stops == 2, 'an idle owner has no action to cancel')
+logic.current = duplicate
+assert(not craft.cancelWaiting(context) and logic.current == duplicate and #stops == 2,
+    'an old cancellation must not follow the owner to its next action')
+logic.current = nil
 local complete = ISInventoryPaneContextMenu.OnNewCraftComplete
 ISInventoryPaneContextMenu.OnNewCraftComplete = function() end
 context.onCompleteFunc = ISInventoryPaneContextMenu.OnNewCraftComplete
@@ -434,6 +452,7 @@ do
     input.getAmount=function() return input:getIntAmount() end;kept.getAmount=function() return kept:getIntAmount() end
     local second,third=supply(102),supply(103)
     local ownerLogic={class='HandcraftLogic',getPlayer=function() return actor end,
+        getCraftActionTable=function(self) return self.current end,
         stopCraftAction=function() calls=calls+1;error('inspection must not cancel the owner') end}
     local function pooled(class,...)
         local action=manual();action.manualInputs[0]=list(...)
@@ -536,6 +555,7 @@ do
     candidate=manual();candidate.manualInputs[0]=list(material,second)
     assert(not craft.canSkip(candidate),'ownerless actions retain the exact-selection contract')
     candidate:setOnComplete(ISInventoryPaneContextMenu.OnNewCraftComplete,ownerLogic)
+    ownerLogic.current=candidate
     assert(craft.supports(candidate) and not craft.canSkip(candidate),'context logic retains its exact-selection contract')
     input.getIntAmount=function() return 2 end;candidate.manualInputs[0]=list(material,material)
     assert(craft.canSkip(candidate),'the legacy exact-list context predicate remains unchanged')

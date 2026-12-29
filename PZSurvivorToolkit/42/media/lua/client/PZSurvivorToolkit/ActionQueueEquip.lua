@@ -15,7 +15,7 @@ local handResource=Hands and Hands.equipResource
 local certify=Effects and Effects.certify
 local nativeQuiet,nativeAPI=toolkitEquipNativeQuiet,toolkitEquipEventDispatchApiMatches
 local preparedQuiet=toolkitEquipNativePreparedQuiet
-local inspect,inspectSchedule,bindingsTrusted,adoptBase
+local inspect,inspectSchedule,bindingsTrusted,adoptBase,repeatedGrip
 local function plain(value)return kind(value)=='table'and kind(meta)=='function'and meta(value,nil)end
 local watch=Proof.captureBindings({{owner=_G,keys={'PZSurvivorToolkit','toolkitLuaMetatableMatches','type','rawequal','pairs','ipairs','pcall','select','math',
  'instanceof','getSpecificPlayer','getClassSimpleName','getFirstLineOfClosure','isClient','isServer','isMultiplayer','getPlayerHotbar',
@@ -53,6 +53,7 @@ bindingsTrusted=function()
  return plain(_G)and plain(Toolkit)and plain(Equip)and plain(Proof)and plain(Hands)and plain(Effects)
   and equal(PZSurvivorToolkit,Toolkit)and equal(Toolkit.ActionQueueEquip,Equip)
   and equal(Equip.inspect,inspect)and equal(Equip.inspectSchedule,inspectSchedule)and equal(Equip.bindingsTrusted,bindingsTrusted)and equal(Equip.adoptBase,adoptBase)
+  and equal(Equip.repeatedGrip,repeatedGrip)
   and equal(Toolkit.ActionQueueHands,Hands)and equal(Hands.equipResource,handResource)
   and equal(Toolkit.ActionQueueHandEffects,Effects)and equal(Effects.certify,certify)
   and kind(watch)=='function'and watch()
@@ -73,12 +74,14 @@ adoptBase=function(name,previous,replacement)
  if inherited[name]~=nil then inherited[name]=replacement end
  return true
 end
-local function source(action)
+local function nativeClass(action)
  -- Prove ancestry before any inherited action/class lookup on Kahlua.
- if not bindingsTrusted()or not initial or Proof.nativeActionClassChain~=chain
-  or not chain(object,base,class,false)or ISEquipWeaponAction~=class or ISBaseTimedAction~=base
-  or kind(action)~='table'or not meta(action,class)or action.Type~='ISEquipWeaponAction'
-  or kind(line)~='function'or getFirstLineOfClosure~=line then return false end
+ return bindingsTrusted()and initial and Proof.nativeActionClassChain==chain and chain(object,base,class,false)
+  and ISEquipWeaponAction==class and ISBaseTimedAction==base
+  and kind(action)=='table'and meta(action,class)and action.Type=='ISEquipWeaponAction'
+end
+local function source(action)
+ if not nativeClass(action)or kind(line)~='function'or getFirstLineOfClosure~=line then return false end
  if nativeSources==nil then
   nativeSources=matches('media/lua/shared/TimedActions/ISEquipWeaponAction.lua',2424315264,nil,true)
    and matches('media/lua/shared/TimedActions/ISBaseTimedAction.lua',3104185167,nil,true)
@@ -369,5 +372,30 @@ function Equip.previousHands(actor,inventory)
  return observeHands(actor,passive,nil)
 end
 
+-- Stock complete returns false before doing any work when this exact grip
+-- is already satisfied. Check both sides of that call. A later hand change
+-- alone cannot distinguish this branch from another native refusal.
+repeatedGrip=function(action)
+ if isClient()or isServer()or isMultiplayer()or not nativeClass(action)or not action.action or action.fromHotbar then return end
+ local actor,item,native=action.character,action.item,action.action
+ local primary,two=action.primary,action.twoHands
+ if not booleanOrAbsent(primary)or not booleanOrAbsent(two)or not instanceof(item,'InventoryItem')then return end
+ local root=pendingInventory(actor)
+ if not root then return end
+ local main,off=actor:getPrimaryHandItem(),actor:getSecondaryHandItem()
+ if equal(main,item)~=(two==true or primary==true)or equal(off,item)~=(two==true or not primary)then return end
+ local id=item:getID()
+ local function unchanged()
+  if isClient()or isServer()or isMultiplayer()or not source(action)
+   or not equal(action.character,actor)or not equal(action.action,native)or not equal(action.item,item)
+   or action.primary~=primary or action.twoHands~=two or action.fromHotbar
+   or not equal(pendingInventory(actor),root)then return false end
+  local valid,both,weapon,_,currentId=itemFacts(actor,root,item)
+  return valid and currentId==id and pendingGrip(item,both,weapon,two)
+   and equal(actor:getPrimaryHandItem(),main)and equal(actor:getSecondaryHandItem(),off)
+ end
+ if unchanged()then return unchanged end
+end
+Equip.repeatedGrip=repeatedGrip
 Equip.inspect,Equip.inspectSchedule,Equip.bindingsTrusted,Equip.adoptBase=inspect,inspectSchedule,bindingsTrusted,adoptBase
 return Equip
