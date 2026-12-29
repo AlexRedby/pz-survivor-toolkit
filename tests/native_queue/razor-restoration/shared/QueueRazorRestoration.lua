@@ -210,10 +210,6 @@ function F.prepare(player,case,target,proof,previous)
   local tool=assert(F.find(player,ids.items.razor.id));assert(tool:getAttachmentType()=='Screwdriver')
   -- The client discovers saved hotbar ordering before the authority configures this root item.
  end
- if case=='empty-primary'then player:setSecondaryHandItem(F.find(player,ids.items.previous.id))
- else player:setPrimaryHandItem(F.find(player,ids.items.previous.id))
-  if F.equipmentCase(case)then player:setSecondaryHandItem(F.find(player,(ids.items.secondary or ids.items.previous).id))end
- end
  local visual=player:getHumanVisual();visual:setBeardModel(ids.initialBeard)
  if cut then
   -- Disposable fixture setup precedes the exact inventory/appearance baseline.
@@ -230,8 +226,24 @@ function F.prepare(player,case,target,proof,previous)
   sendAddItemToContainer(root,bag)
   for name,spec in pairs(ids.items)do if name~='razor'or F.beltCase(case)then sendAddItemToContainer(root,F.find(player,spec.id))end end
   if s.belt then sendClothing(player,s.belt:getBodyLocation(),s.belt)end
-  sendClothing(player,bag:canBeEquipped(),bag);sendEquip(player);sendHumanVisual(player)
+  sendClothing(player,bag:canBeEquipped(),bag);sendHumanVisual(player)
+  return s
  end
+ return F.equipSeed(s)
+end
+-- Build 42.23 resolves a local Equip packet by ID in the actor's current
+-- inventory. Send hands only after the actual root items have replicated.
+function F.equipSeed(s)
+ local player,ids=s.player,s.ids
+ assert(not isClient() and not ids.baseline and not player:getPrimaryHandItem() and not player:getSecondaryHandItem(),
+  'hand setup requires a fresh authority inventory with empty hands')
+ local previous=assert(F.find(player,ids.items.previous.id))
+ if ids.case=='empty-primary'then player:setSecondaryHandItem(previous)
+ else
+  player:setPrimaryHandItem(previous)
+  if F.equipmentCase(ids.case)then player:setSecondaryHandItem(assert(F.find(player,(ids.items.secondary or ids.items.previous).id)))end
+ end
+ if isServer()then sendEquip(player)end
  ids.baseline=F.snapshot(s);return s
 end
 function F.configureBelt(s,index)
@@ -244,23 +256,36 @@ function F.configureBelt(s,index)
  if isServer()then syncItemFields(player,tool);sendAttachedItem(player,'Belt Left Screwdriver',tool)end
  s.ids.baseline=F.snapshot(s);return s.ids
 end
-local resolved={}
-function F.resolve(player,ids)
- if F.beltCase(ids.case)and not ids.beltConfigured then return nil,'belt' end
+local function inventory(player,ids)
  if not P.atCentered(player,ids.placement)then return nil,'placement' end
  local bag=F.find(player,ids.bag.id);if not bag or bag:getContainer()~=player:getInventory()or bag:getFullType()~=ids.bag.type then return nil,'bag' end
  for name,spec in pairs(ids.items)do local item=F.find(player,spec.id)
   if not item or item:getFullType()~=spec.type or item:getContainer()~=(name=='razor'and not F.beltCase(ids.case)and bag:getItemContainer()or player:getInventory())then return nil,name end
  end
+ return bag
+end
+function F.inventoryReady(player,ids)
+ local bag,waiting=inventory(player,ids)
+ if not bag then return nil,waiting end
+ if player:getPrimaryHandItem()or player:getSecondaryHandItem()then return nil,'previous-hands' end
+ local items={}
+ for name,spec in pairs(ids.items)do items[name]=spec.id end
+ return {case=ids.case,bag=bag:getID(),items=items}
+end
+local resolved={}
+function F.resolve(player,ids)
+ if F.beltCase(ids.case)and not ids.beltConfigured then return nil,'belt' end
+ local bag,waiting=inventory(player,ids)
+ if not bag then return nil,waiting end
  local s={player=player,ids=ids,bag=bag,previousItem=F.find(player,ids.items.previous.id)}
  if not resolved[ids]then
   -- Native book read checkpoints are actor-local baseline bookkeeping only.
   local tail=F.find(player,ids.items.tail.id);tail:setAlreadyReadPages(ids.items.tail.initial)
   player:setAlreadyReadPages(tail:getFullType(),ids.items.tail.initial);player:setPerkLevelDebug(Perks.Woodwork,0)
-  local actual=F.snapshot(s)
-  if not F.same(actual,ids.baseline)then return nil,'baseline',actual end
   resolved[ids]=true
  end
+ local actual=F.snapshot(s)
+ if not F.same(actual,ids.baseline)then return nil,'baseline',actual end
  return s
 end
 function F.expected(ids,authorityWire)

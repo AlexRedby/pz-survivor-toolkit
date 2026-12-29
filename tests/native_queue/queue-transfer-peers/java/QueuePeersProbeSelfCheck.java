@@ -6,6 +6,18 @@ import net.bytebuddy.jar.asm.ClassReader;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
+import se.krka.kahlua.vm.KahluaTable;
+import se.krka.kahlua.vm.KahluaThread;
+import zombie.characters.CharacterTimedActions.LuaTimedActionNew;
+import zombie.characters.IsoPlayer;
+import zombie.core.Transaction;
+import zombie.core.Transaction.TransactionState;
+import zombie.core.TransactionManager;
+import zombie.inventory.InventoryItem;
+import zombie.inventory.ItemContainer;
+import zombie.network.fields.ContainerID;
+import zombie.network.fields.character.ConnectionPlayer;
+import zombie.network.packets.ItemTransactionPacket;
 
 /** Offline gate/transform verification. Does not start native game state. */
 public final class QueuePeersProbeSelfCheck {
@@ -233,6 +245,68 @@ public final class QueuePeersProbeSelfCheck {
         },0);
         return calls[0];
     }
+    @SuppressWarnings("unchecked")
+    private static void bookReturnChecks(sun.misc.Unsafe unsafe,KahluaThread thread,KahluaTable env,
+            IsoPlayer actor,InventoryItem book,ItemContainer shelf) throws Exception {
+        Main.bookReturnBindings(env);
+        se.krka.kahlua.stdlib.BaseLib.register(env);
+        fixtureField(InventoryItem.class,"fullType").set(book,"Base.BookCarpentry1");
+        env.rawset("book",book);
+        var arm=compileOrigin("return queuePeersArmBookReturn(actor,book,firstShelf)","book-return-check.lua",env);
+        var track=compileOrigin("return queuePeersTrackBookReturn(bookAction)","book-return-check.lua",env);
+        var begin=compileOrigin("return queuePeersObserveBookReturn(bookAction,'perform-begin',true)","book-return-check.lua",env);
+        var finish=compileOrigin("return queuePeersObserveBookReturn(bookAction,'perform-finish',true)","book-return-check.lua",env);
+        var take=compileOrigin("return queuePeersTakeBookReturn()","book-return-check.lua",env);
+        var nativeRef=compileOrigin("return tostring(bookAction.action)","book-return-check.lua",env);
+        var transactions=(java.util.Queue<Transaction>)fixtureField(TransactionManager.class,"transactions").get(null);
+        var platform=new se.krka.kahlua.j2se.J2SEPlatform();
+        var entry=Class.forName("zombie.core.Transaction$TransactionEntry");
+        var entryConstructor=entry.getDeclaredConstructor(Integer.class);
+        entryConstructor.setAccessible(true);
+        for (boolean reuse:List.of(false,true)) {
+            byte id=(byte)(reuse ? -18 : -17);
+            var action=platform.newTable();
+            action.rawset("character",actor);
+            action.rawset("item",book);
+            action.rawset("srcContainer",actor.getInventory());
+            action.rawset("destContainer",shelf);
+            env.rawset("bookAction",action);
+            check(Boolean.TRUE.equals(thread.call(arm,new Object[0])),"book return could not arm via native Kahlua");
+            check(Boolean.TRUE.equals(thread.call(track,new Object[0])),"book return could not track its pending action");
+            var episode=(LuaTimedActionNew)unsafe.allocateInstance(LuaTimedActionNew.class);
+            fixtureField(LuaTimedActionNew.class,"table").set(episode,action);
+            action.rawset("action",episode);
+            var packet=new ItemTransactionPacket();
+            fixtureField(Transaction.class,"id").setByte(packet,id);
+            fixtureField(Transaction.class,"state").set(packet,TransactionState.Request);
+            ((ConnectionPlayer)fixtureField(Transaction.class,"player").get(packet)).setPlayer(actor);
+            var member=entryConstructor.newInstance(book.getID());
+            var container=fixtureField(ContainerID.class,"container");
+            container.set(fixtureField(entry,"sourceId").get(member),actor.getInventory());
+            container.set(fixtureField(entry,"destinationId").get(member),shelf);
+            ((List<Object>)fixtureField(Transaction.class,"entries").get(packet)).add(member);
+            var scope=Main.begin(actor,List.of(book),actor.getInventory(),shelf);
+            Main.allocated(packet);
+            Main.added(packet);
+            transactions.add(packet);
+            Main.end(scope,id,null);
+            action.rawset("transactionId",(double)id);
+            fixtureField(Transaction.class,"state").set(packet,TransactionState.Done);
+            check(Boolean.TRUE.equals(thread.call(begin,new Object[0])),"signed native Done could not pair with original request");
+            transactions.remove(packet);
+            action.rawset("transactionId",0.0);
+            check(Boolean.TRUE.equals(thread.call(finish,new Object[0])),"successful native return retirement rejected");
+            if (reuse) Main.added(packet);
+            var proof=(KahluaTable)thread.call(take,new Object[0]);
+            check(Boolean.valueOf(!reuse).equals(proof.rawget("paired"))
+                    && Double.valueOf(reuse ? 2 : 1).equals(proof.rawget("wireUses"))
+                    && Double.valueOf(id).equals(proof.rawget("transaction"))
+                    && thread.call(nativeRef,new Object[0]).equals(proof.rawget("nativeRef")),
+                "book return lost episode or reused-byte fence");
+        }
+        System.out.println("PASS ordinary return Kahlua boundaries, signed transaction pairing and reuse after retirement");
+    }
+
     private static void nativeArmBoundaryChecks() throws Exception {
         check(fullyConnectedCalls("zombie/network/GameClient")==0,"client unexpectedly writes server fullyConnected flag");
         check(fullyConnectedCalls("zombie/network/GameServer")>0,"native server fullyConnected setter missing");
@@ -282,6 +356,7 @@ public final class QueuePeersProbeSelfCheck {
             inventoryField.set(peer,unsafe.allocateInstance(zombie.inventory.ItemContainer.class));
             env.rawset("peer",peer); env.rawset("firstShelf",firstShelf); env.rawset("secondShelf",secondShelf);
             env.rawset("actorRoot",actor.getInventory());
+            bookReturnChecks(unsafe,thread,env,actor,first,firstShelf);
             check(env.rawget("queuePeersContentionArm")==null && env.rawget("queuePeersContentionTake")==null,
                 "fresh authority unexpectedly received a client loading export");
             zombie.network.GameClient.client=false; zombie.network.GameServer.server=true;

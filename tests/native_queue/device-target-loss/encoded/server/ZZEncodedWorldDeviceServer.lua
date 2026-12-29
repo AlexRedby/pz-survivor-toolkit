@@ -63,16 +63,21 @@ Events.OnClientCommand.Add(function(module,command,player,args)
   if command=='Prepare' then
    assert(not phase and not waiting,'duplicate preparation')
    local origin=P.target(args.origin)
-   waiting={player=player,origin=origin,proof=P.observe(player,origin)}
+   waiting={player=player,origin=origin,proof=P.observeCentered(player,origin)}
    return
   end
   assert(state and state.player==player and args.key==state.spec.key,'unknown fixture identity')
   if command=='ArmBaseline' or command=='ArmReplacement' then
    local swap=command=='ArmReplacement'
-   assert(phase==(swap and 'baseline' or 'prepared') and P.at(player,state.spec.origin),'unexpected receiver arm')
+   assert(phase==(swap and 'baseline' or 'prepared'),'unexpected '..command..' during '..tostring(phase))
+   if not P.at(player,state.spec.origin) then
+    F.log('ACTOR_DRIFT',{phase=phase,origin=state.spec.origin,actual=P.snapshot(player)})
+    error('actor left the original tile before '..command)
+   end
    assert(worldDeviceSlotArm(player,state.old,state.replacement,state.control,state.spec.key,swap),
     'test observer could not arm the fixture TV')
    phase=swap and 'receivingReplacement' or 'receivingBaseline'
+   state.nextObservation=getTimestampMs()+10000
    reply(player,'Armed',{key=state.spec.key,swapped=swap})
   elseif command=='Cleanup' then
    assert(phase=='replacement' and state.book:getContainer()==player:getInventory()
@@ -95,7 +100,16 @@ Events.OnTick.Add(function()
    if proof then local origin=waiting.origin;waiting=nil;prepare(player,origin,proof) end
   elseif phase=='receivingBaseline' or phase=='receivingReplacement' then
    local row=worldDeviceSlotReceipt()
-   if not row then return end
+   if not row then
+    if state.nextObservation and getTimestampMs()>=state.nextObservation then
+     state.nextObservation=nil
+     F.log('SERVER_WAIT',{phase=phase,index=state.old:getObjectIndex(),on=state.old:getDeviceData():getIsTurnedOn(),
+      originalVolume=state.old:getDeviceData():getDeviceVolume(),replacementIndex=state.replacement:getObjectIndex(),
+      replacementVolume=state.replacement:getDeviceData():getDeviceVolume(),
+      controlVolume=state.control:getDeviceData():getDeviceVolume()})
+    end
+    return
+   end
    local swap=phase=='receivingReplacement'
    assert(row.sameReceiver and row.swapped==swap and row.intact and row.index==state.spec.index
     and F.closes(row.originalVolume,.25) and F.closes(row.replacementVolume,swap and .75 or .125)

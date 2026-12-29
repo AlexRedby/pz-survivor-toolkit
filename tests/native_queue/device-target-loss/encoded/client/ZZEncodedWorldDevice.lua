@@ -15,12 +15,25 @@ local phase,began,placement,clientPlacement,prepared,baseline,race,cleanup
 local old,oldData,control,book,tail,baselineAction,raceAction
 local oldVolumeCallback,oldPerformCallback,spec
 local queueOption,oldQueueValue
+local nextObservation
 
 local function queue()
  return ISTimedActionQueue.getTimedActionQueue(getPlayer())
 end
 local function idle()
  return #queue().queue==0 and not getPlayer():hasTimedActions()
+end
+-- A successful client setter does not prove that the server observed it.
+-- Keep both the actor queue and the unmodified replica visible on a timeout.
+local function observePending()
+ local action=phase=='baseline' and baselineAction or raceAction
+ if not action or not nextObservation or getTimestampMs()<nextObservation then return end
+ nextObservation=nil
+ local q=queue()
+ F.log('CLIENT_WAIT',{phase=phase,queued=q:indexOf(action),current=q.current==action,
+  active=getPlayer():hasTimedActions(),allocated=action.action~=nil,started=action.started==true,
+  desired=action.secondaryItem,volume=oldData:getDeviceVolume(),on=oldData:getIsTurnedOn(),
+  power=oldData:getPower(),index=old:getObjectIndex(),acknowledged=(phase=='baseline' and baseline or race)~=nil})
 end
 local function command(name)
  sendClientCommand(F.module,name,{case=F.case,origin=placement and placement.target,key=spec and spec.key})
@@ -87,6 +100,7 @@ require('QueuePreflight').onTick(Events,function()
   if not isClient() or not isIngameState() or not player or not player:getSquare()
    or player:getOnlineID()<0 or player:getUsername()~='client1' then return end
   assert(getTimestampMs()-began<180000,'fixture timeout in '..phase)
+  if phase=='baseline' or phase=='replacement' then observePending() end
   if phase=='place' then
    if not placement then
     queueOption=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue')
@@ -95,7 +109,8 @@ require('QueuePreflight').onTick(Events,function()
     oldVolumeCallback,oldPerformCallback=RWMVolume.onVolumeChange,ISRadioAction.perform
     player:setGodMod(true);player:setGhostMode(true);player:setAutoDrink(false)
     if SurvivalGuide and SurvivalGuide.instance then SurvivalGuide.instance:setVisible(false) end
-    placement=P.begin(player,P.choose(player,function(origin)
+    -- Keep the actor clear of the TV when native collision starts.
+    placement=P.beginCentered(player,P.choose(player,function(origin)
      for _,where in ipairs({F.offset(origin,-1,0),F.offset(origin,1,0),F.offset(origin,0,1)}) do
       if F.square(where):getObjects():size()~=1 then return false end
      end
@@ -118,6 +133,7 @@ require('QueuePreflight').onTick(Events,function()
    stages:gameplay();phase='armBaseline';command('ArmBaseline')
   elseif phase=='runBaseline' then
    baselineAction=enqueue(player,.25);phase='baseline'
+   nextObservation=getTimestampMs()+10000
   elseif phase=='baseline' and baseline and idle() then
    assert(F.closes(oldData:getDeviceVolume(),.25) and not F.find(spec.target,spec.key..':replacement'),
     'unchanged target control did not apply native volume')
@@ -128,6 +144,7 @@ require('QueuePreflight').onTick(Events,function()
    assert(queue():indexOf(raceAction)>0 and queue():indexOf(tail)>queue():indexOf(raceAction)
     and not tail.action,'unrelated book is not pending behind native setter')
    phase='replacement'
+   nextObservation=getTimestampMs()+10000
   elseif phase=='replacement' and race and idle() then
    local replacement=F.find(spec.target,spec.key..':replacement')
    if not replacement or F.find(spec.target,spec.key..':old') then return end

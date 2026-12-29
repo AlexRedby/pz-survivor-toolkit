@@ -4,7 +4,7 @@ local F=require 'QueueRazorRestoration'
 local JSON=require 'QueueHealthEvents'
 local config=require 'QueueTestSelection'
 local index=1
-local state,previous,pending
+local state,previous,pending,inventory
 local function raw(event,row)print('[RAZOR_RESTORATION] '..event..' '..JSON.encode(row))end
 local function fail(player,reason)state=nil;pending=nil;print('[QUEUE_TEST] FAIL razor-restoration server '..tostring(reason));sendServerCommand(player,'RazorRestorationTest','Failed',{error=tostring(reason)})end
 local function verifyWaiting()
@@ -38,8 +38,16 @@ Events.OnClientCommand.Add(function(module,command,player,args)
  local ok,reason=pcall(function()
   assert(player:getUsername()=='client1'and args.case==config.cases[index]and not pending,'unexpected razor-restoration actor/case/request')
   if command=='Prepare'then
-   assert(not state and args.clientPlacement.centered==true,'razor-restoration placement proof missing')
+   assert(not state and not inventory and args.clientPlacement.centered==true,'razor-restoration placement proof missing')
    pending={command=command,player=player,case=args.case,target=P.target(args.placement),arrival=P.observeCentered(player,P.target(args.placement)),since=getTimestampMs()}
+  elseif command=='InventoryReady'then
+   assert(inventory and inventory.player==player and not state,'inventory receipt outside setup')
+   local ready=F.inventoryReady(player,inventory.ids)
+   assert(ready and F.same(ready,args),'razor inventory no longer matches the owning client')
+   raw('INVENTORY_READY',ready)
+   state=F.equipSeed(inventory);inventory=nil
+   if not F.beltCase(state.ids.case)then raw('PREPARED',state.ids)end
+   sendServerCommand(player,'RazorRestorationTest','Prepared',state.ids)
   elseif command=='ConfigureBelt'then
    assert(state and state.player==player,'belt setup without authority seed')
    local ids=F.configureBelt(state,args.slotIndex);raw('PREPARED',ids);sendServerCommand(player,'RazorRestorationTest','BeltConfigured',ids)
@@ -63,8 +71,8 @@ Events.OnTick.Add(function()
   assert(getTimestampMs()-pending.since<20000,'razor-restoration authority timeout '..pending.command)
   if pending.command=='Prepare'then
    local proof=P.poll(pending.arrival);if not proof then return end
-   state=F.prepare(player,pending.case,pending.target,proof,previous);previous=nil
-   if not F.beltCase(state.ids.case)then raw('PREPARED',state.ids)end;sendServerCommand(player,'RazorRestorationTest','Prepared',state.ids);pending=nil
+   inventory=F.prepare(player,pending.case,pending.target,proof,previous);previous=nil
+   sendServerCommand(player,'RazorRestorationTest','Inventory',inventory.ids);pending=nil
   else
    local receipt=F.verify(state);if not receipt then verifyWaiting();return end
    local transfer=F.observeTransferAuthority(state);if transfer then raw('TRANSFER_AUTHORITY',transfer)end

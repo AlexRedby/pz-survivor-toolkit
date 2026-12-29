@@ -9,6 +9,7 @@ local R={index=1,phase='hello',records={},tracks={},tokens={},serial=0,tokenSeri
 local entered,done=false,false
 local contention=config.options and config.options.peer_contention_cost==true
 local independentGrab=config.options~=nil and config.options.peer_independent_grab==true
+local observeGrabReturn=independentGrab and config.mode=='toolkit'
 local producer,readProducer,requestState,grabProducer,grabOriginal,grabResolver,grabOriginState,scopeOperations,scopeRunner
 local pickupFailure=T.ActionQueuePickupFailure
 local pickupState=pickupFailure and pickupFailure.nativeRequestState
@@ -121,12 +122,23 @@ local function begin(action,phase)
  -- A real callback may arrive before the next tick. Observe the native flag
  -- here too; allocation alone never implies a start or progress.
  if action.action and action:isStarted()then row.started=true end
- if phase=='perform'then sample(action,row,'perform-begin')end
+ if phase=='perform'then
+  sample(action,row,'perform-begin')
+  if observeGrabReturn and row.role=='return'then
+   local q=queue()
+   queuePeersObserveBookReturn(action,'perform-begin',q.current==action and q.queue[1]==action)
+  end
+ end
  return true
 end
 local function finish(action,phase,succeeded)
  local row=register(action);if not row then return end
- if phase=='perform'then sample(action,row,'perform-finish')end
+ if phase=='perform'then
+  sample(action,row,'perform-finish')
+  if observeGrabReturn and row.role=='return'then
+   queuePeersObserveBookReturn(action,'perform-finish',succeeded==true)
+  end
+ end
  row.finishes[#row.finishes+1]={phase=phase,at=now(),succeeded=succeeded}
 end
 -- The existing disposable Java stop observer calls before guarded cleanup can
@@ -173,6 +185,9 @@ local function start()
  R.records,R.tracks,R.tokens,R.serial,R.tokenSerial={}, {}, {},0,0
  R.active=true;R.bodyReady=false;R.unknown=nil;R.lossSent=false;R.quiet=nil;R.sent=false;R.partial=nil;R.partialLogged=nil
  local s=R.state
+ if observeGrabReturn then
+  assert(queuePeersArmBookReturn(R.player,s.front,s.frontSource),'native book return observer could not arm')
+ end
  if contention then
   assert(type(queuePeersContentionArm)=='function'and type(queuePeersContentionTake)=='function',
    'native client contention exports missing after loading')
@@ -232,7 +247,12 @@ local function start()
  else
   producer({s.tail},R.player:getPlayerNum())
  end
- for _,action in ipairs(queue().queue)do register(action)end
+ for _,action in ipairs(queue().queue)do
+  local row=register(action)
+  if observeGrabReturn and row and row.role=='return'then
+   assert(queuePeersTrackBookReturn(action),'native book return observer lost its pending action')
+  end
+ end
  assert(#R.records>=3,'native pickup/read/return admission missing')
  R.phase='run';R.since=now()
 end
@@ -303,6 +323,7 @@ local function result()
   tailInitial=R.state.ids.tail.initial,tailTotal=R.state.ids.tail.total,frontPages=R.player:getAlreadyReadPages(R.state.ids.front.ft),
   blocked=blocked,keptIds=kept,queueIdle=empty(),unknown=R.unknown or false}
  if independentGrab then row.independentGrab=grabOriginState()end
+ if observeGrabReturn then row.nativeBookReturn=assert(queuePeersTakeBookReturn(),'native book return proof missing')end
  if contention then F.emit('CONTENTION_COST',assert(queuePeersContentionTake(R.seed.token),'native client contention sample missing'))end
  R.sent=true;F.emit('CASE',row);request('Result',{result=row});R.phase='result'
 end

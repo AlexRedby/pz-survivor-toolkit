@@ -29,9 +29,11 @@ class EncodedDeviceEvidence(unittest.TestCase):
     def setUp(self):
         origin = dict(x=101, y=102, z=0)
         actual = dict(x=101.5, y=102.5, z=0, square=origin, currentSquare=origin)
-        local = dict(mode='local', target=origin, teleports=1, stableMs=500, quietMs=500, elapsedMs=1500,
+        local = dict(mode='local', target=origin, teleports=1, centers=1, centered=True,
+                     stableMs=500, quietMs=500, elapsedMs=1500,
                      actual=dict(actual, queued=0, timed=False, moving=False, hasPath=False, deferredX=0, deferredY=0))
-        replica = dict(mode='replica', target=origin, teleports=0, stableMs=500, quietMs=0, elapsedMs=700, actual=actual)
+        replica = dict(mode='replica', target=origin, teleports=0, centers=0, centered=True,
+                       stableMs=500, quietMs=0, elapsedMs=700, actual=actual)
         key = 'encoded-world-device:123'
         prepared = dict(placement=replica, spec=dict(origin=origin, key=key, index=1, bookId=4, bookPages=10,
             target=dict(origin, x=100), control=dict(origin, x=102), generator=dict(origin, y=103)))
@@ -59,6 +61,14 @@ class EncodedDeviceEvidence(unittest.TestCase):
 
     def test_exact_receiver_and_independent_effects_pass(self):
         encoded.check_receipts(*self.logs(), 'native')
+
+    def test_corner_placement_on_either_peer_does_not_prove_a_stable_control(self):
+        for proof in (self.row['clientPlacement'], self.row['prepared']['placement']):
+            with self.subTest(role=proof['mode']):
+                proof['actual']['x'] = proof['target']['x']
+                with self.assertRaisesRegex(ValueError, 'placement proof'):
+                    encoded.check_receipts(*self.logs(), 'native')
+                proof['actual']['x'] += .5
 
     def test_wrong_boundary_topology_or_off_target_effect_fails(self):
         expected = copy.copy(self.race)

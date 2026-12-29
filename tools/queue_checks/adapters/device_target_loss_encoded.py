@@ -88,8 +88,8 @@ def check_receipts(client, authority, mode):
     prepared = one(authority, 'PREPARED')
     spec = prepared['spec']
     origin = spec['origin']
-    validate_placement(row.get('clientPlacement'), origin, 'local')
-    validate_placement(prepared.get('placement'), origin, 'replica')
+    validate_placement(row.get('clientPlacement'), origin, 'local', centered=True)
+    validate_placement(prepared.get('placement'), origin, 'replica', centered=True)
     key, index, pages = spec['key'], spec['index'], spec['bookPages']
     require(prepared == row.get('prepared') and isinstance(key, str)
             and re.fullmatch(r'encoded-world-device:[0-9]+', key) and type(index) is int and index > 0

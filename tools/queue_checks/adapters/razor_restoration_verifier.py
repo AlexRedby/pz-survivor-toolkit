@@ -1203,6 +1203,25 @@ def check_belt_case(row, selection, prepared, verified):
     return errors
 
 
+def check_host_setup(client, authority, prepared, verified, placements, actions):
+    observed = records(client, PREFIX + 'INVENTORY_READY ')
+    accepted = records(authority, PREFIX + 'INVENTORY_READY ')
+    hands = records(client, PREFIX + 'HANDS_READY ')
+    if (records(authority, PREFIX + 'HANDS_READY ') or
+            any(len(stream) != len(prepared) for stream in (observed, accepted, hands))):
+        raise ValueError('Missing, duplicate or misplaced Host inventory or hands receipt')
+    for i, (position, ids) in enumerate(prepared):
+        case = ids['case']
+        expected = dict(case=case, bag=ids['bag']['id'], items={k: v['id'] for k, v in ids['items'].items()})
+        first = next((p for p, event in actions if event['case'] == case), None)
+        if (observed[i][1] != expected or accepted[i][1] != expected
+                or hands[i][1] != dict(case=case, **seed_hands(ids))
+                or any(type(hands[i][1][key]) is not type(ids['baseline'][key]) for key in ('primary', 'secondary'))
+                or first is None or not placements[i][0] < observed[i][0] < hands[i][0] < first
+                or accepted[i][0] >= position or i and verified[i-1][0] >= accepted[i][0]):
+            raise ValueError('Host inventory, hand identity or setup order differs for ' + case)
+
+
 def verify(root, selection, catalog):
     issues = []; outcomes = []; cases = selection['cases']; root = Path(root)
     try:
@@ -1225,6 +1244,10 @@ def verify(root, selection, catalog):
         if not setups[0][0] < placements[0][0] or not rows[-1][0] < completions[0][0] < complete[0][0]:
             issues.append('Native receipts escape setup/completion boundaries')
         action_rows = records(client, PREFIX + 'ACTION '); ack_rows = records(client, PREFIX + 'ACK '); intent_rows = records(client, PREFIX + 'INTENT ')
+        if selection['kind'] == 'mp':
+            check_host_setup(client, authority, prepared, verified, placements, action_rows)
+        elif records(client, PREFIX + 'INVENTORY_READY ') or records(client, PREFIX + 'HANDS_READY '):
+            issues.append('Unexpected Host setup in SP')
         seed_rows = records(client, PREFIX + 'HAND_SEED ')
         if [value for _, value in seed_rows] != [dict(case=row['id'], observation=row['evidence']['handSeed'])
                                                 for _, row in rows if row['id'] in HEAVY_CASES]:
@@ -1343,7 +1366,12 @@ def verify(root, selection, catalog):
                     or index and rows[index - 1][0] >= placements[index][0]):
                 errors.append('Native placement/authority/case publication order differs')
             issues.extend(row['id'] + ': ' + error for error in errors)
-            outcomes.append(dict(actor='client1', case=row['id'], status='failed' if errors else 'passed', reason='; '.join(errors)))
+            result = dict(actor='client1', case=row['id'], status='failed' if errors else 'passed', reason='; '.join(errors))
+            if not errors and row['id'] in ('restore-success', 'empty-primary', 'new-primary-intent'):
+                result['outcome'] = dict(serverAuthorityVerified=selection['kind'] == 'mp',
+                    nativeReturnVerified=row['id'] in RETURNED_CASES and not row['ids'].get('handAckDelay'),
+                    explicitPrimaryVerified=row['id'] == 'new-primary-intent')
+            outcomes.append(result)
         if '[QUEUE_TEST] FAIL ' in client or '[QUEUE_TEST] FAIL ' in authority:
             issues.append('Native razor fixture reported failure')
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:

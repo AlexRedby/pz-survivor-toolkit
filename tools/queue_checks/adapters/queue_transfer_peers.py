@@ -399,6 +399,37 @@ def _pairing_errors(record):
     return errors
 
 
+def _grab_return_errors(row, record, pickup, actor, loser):
+    # A pending independent Grab keeps the winner's return on the native path.
+    # The disposable observer pairs that request with its own native perform.
+    proof = row.get('nativeBookReturn')
+    expected = dict(sourceExact=True, tracked=True, actor=actor['onlineId'], item=actor['front']['id'],
+                    fullType=actor['front']['ft'], attempts=0 if loser else 1, wireUses=0 if loser else 1,
+                    paired=not loser, transaction=0 if loser else record.get('transaction'),
+                    nativeRef=False if loser else record.get('nativeRef'))
+    if not _matches(proof, expected):
+        return ['Native book return lacks the exact singleton request and episode pairing']
+    if loser:
+        if (record.get('started') or type(record.get('transaction')) is not int or record['transaction'] != 0
+                or any(sample['transaction'] != 0 for sample in record['samples'])):
+            return ['Rejected pickup acquired a native return request']
+        return []
+    tx = record.get('transaction')
+    boundaries = {point: [s for s in record['samples'] if s['point'] == point]
+                  for point in ('perform-begin', 'perform-finish')}
+    begins, ends = boundaries.values()
+    finishes = [f for f in record['finishes'] if f['phase'] == 'perform']
+    if (not _transaction(tx) or tx == pickup['transaction'] or not record['started']
+            or record.get('nativeStopEntry') is not None
+            or len(begins) != 1 or len(ends) != 1 or len(finishes) != 1
+            or not _matches(begins[0], dict(transaction=tx, done=True, rejected=False))
+            or not _matches(ends[0], dict(transaction=0))
+            or finishes[0]['succeeded'] is not True
+            or not begins[0]['at'] <= ends[0]['at'] <= finishes[0]['at']):
+        return ['Native book return lacks the original acknowledged perform and cursor retirement']
+    return []
+
+
 def _stopped_errors(record, actor, rejected, enabled):
     entry, returned = record.get('nativeStopEntry'), record.get('nativeStopReturned')
     if not isinstance(entry, dict) or not isinstance(returned, dict):
@@ -648,12 +679,18 @@ def check_case(seed, result, clients, selection, case, index, release, capacity=
         tail = next(record for record in row['records'] if record['role'] == 'tail')
         if enabled:
             for transfer in (r for r in row['records'] if r['role'] == 'return'):
-                errors.extend(role + ': ' + error for error in _pairing_errors(transfer))
+                native_grab_return = grab and transfer is returning
+                if not native_grab_return or any(s['observation'] is not False for s in transfer['samples']):
+                    errors.extend(role + ': ' + error for error in _pairing_errors(transfer))
         front_item, tail_item = by_id[actor['front']['id']], by_id[actor['tail']['id']]
         lost = case == 'lost-done' and role == 'client1'
         loser = case == 'shared-capacity' and front_item.get('endpoint') == role + '-root' or case == 'contested-pickup' and not front.get('progress')
         if loser:
             losers.append(role)
+        if enabled and grab:
+            errors.extend(role + ': ' + e for e in _grab_return_errors(row, returning, pickup, actor, loser))
+        elif 'nativeBookReturn' in row:
+            errors.append(role + ': unexpected native book return probe')
         expected_front = actor['front']['initial'] if case == 'contested-pickup' and loser else actor['front']['total']
         tail_runs = not (lost or loser and not enabled)
         expected_tail = actor['tail']['initial'] if grab or not tail_runs else actor['tail']['total']

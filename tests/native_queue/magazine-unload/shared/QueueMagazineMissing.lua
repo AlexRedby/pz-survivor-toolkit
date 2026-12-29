@@ -59,7 +59,7 @@ function Missing.server(config)
         end)
         if not ok then fail(player,message) end
     end)
-    Events.OnTick.Add(function()
+    require('QueuePreflight').onTick(Events,function()
         if not pending then return end
         local player = pending.player
         local ok, message = pcall(function()

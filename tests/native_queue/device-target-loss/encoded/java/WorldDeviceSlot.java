@@ -7,6 +7,8 @@ import se.krka.kahlua.integration.annotations.LuaMethod;
 import se.krka.kahlua.j2se.J2SEPlatform;
 import se.krka.kahlua.vm.KahluaTable;
 import zombie.characters.IsoPlayer;
+import zombie.core.network.ByteBufferReader;
+import zombie.core.raknet.UdpConnection;
 import zombie.iso.IsoGridSquare;
 import zombie.iso.IsoObject;
 import zombie.iso.objects.IsoTelevision;
@@ -18,6 +20,7 @@ public final class WorldDeviceSlot {
     private static Trial trial;
 
     private static final class Trial {
+        final IsoPlayer actor;
         final IsoTelevision old, replacement, control;
         final DeviceData oldData, replacementData, controlData;
         final IsoGridSquare square, controlSquare;
@@ -28,7 +31,8 @@ public final class WorldDeviceSlot {
         KahluaTable receipt;
         boolean failed;
 
-        Trial(IsoTelevision old, IsoTelevision replacement, IsoTelevision control, boolean swap) {
+        Trial(IsoPlayer actor, IsoTelevision old, IsoTelevision replacement, IsoTelevision control, boolean swap) {
+            this.actor = actor;
             this.old = old;
             this.replacement = replacement;
             this.control = control;
@@ -68,7 +72,7 @@ public final class WorldDeviceSlot {
                 || actor.getSquare() == null || actor.getSquare().getZ() != old.getSquare().getZ()
                 || Math.abs(actor.getSquare().getX() - old.getSquare().getX())
                  + Math.abs(actor.getSquare().getY() - old.getSquare().getY()) != 1) return false;
-        Trial armed = new Trial(old, replacement, control, swap);
+        Trial armed = new Trial(actor, old, replacement, control, swap);
         if (!armed.intact() || armed.oldData.getDeviceVolume() != (swap ? .25f : .5f)
                 || armed.replacementData.getDeviceVolume() != .125f) return false;
         trial = armed;
@@ -87,9 +91,10 @@ public final class WorldDeviceSlot {
         return result;
     }
 
-    public static synchronized void enter() {
+    public static synchronized Object enter(UdpConnection connection) {
         Trial current = trial;
-        if (current == null || current.receiver != null || current.receipt != null) return;
+        if (current == null || current.receiver != null || current.receipt != null || connection == null
+                || GameServer.getConnectionFromPlayer(current.actor) != connection) return null;
         current.receiver = Thread.currentThread();
         try {
             if (!current.intact() || !current.square.getObjects().equals(current.expectedObjects)
@@ -111,11 +116,13 @@ public final class WorldDeviceSlot {
             current.failed = true;
             System.err.println("[QUEUE_TEST] FAIL device-target-loss observer: " + error.getMessage());
         }
+        return current;
     }
 
-    public static synchronized void exit() {
+    public static synchronized void exit(Object invocation) {
         Trial current = trial;
-        if (current == null || current.receiver != Thread.currentThread() || current.receipt != null) return;
+        if (current == null || current != invocation || current.receiver != Thread.currentThread()
+                || current.receipt != null) return;
         var result = new J2SEPlatform().newTable();
         result.rawset("sameReceiver", true);
         result.rawset("swapped", current.swap);
@@ -130,10 +137,19 @@ public final class WorldDeviceSlot {
         current.receipt = result;
     }
 
-    // Let the same native invocation proceed from entry to exit with its original arguments.
+    // Strict matching needs an argument signature. Bind without reading the payload.
+    // A nested receiver on the same thread cannot finish the outer observation.
     @Patch(className = "zombie.network.GameServer", methodName = "receiveRadioDeviceDataState", strictMatch = true, warmUp = true)
     public static class Receiver {
-        @Patch.OnEnter public static void enter() { WorldDeviceSlot.enter(); }
-        @Patch.OnExit public static void exit() { WorldDeviceSlot.exit(); }
+        @Patch.OnEnter public static void enter(@Patch.Argument(0) ByteBufferReader reader,
+                @Patch.Argument(1) UdpConnection connection, @Patch.Argument(2) short type,
+                @Patch.Local("slotInvocation") Object invocation) {
+            invocation = WorldDeviceSlot.enter(connection);
+        }
+        @Patch.OnExit public static void exit(@Patch.Argument(0) ByteBufferReader reader,
+                @Patch.Argument(1) UdpConnection connection, @Patch.Argument(2) short type,
+                @Patch.Local("slotInvocation") Object invocation) {
+            WorldDeviceSlot.exit(invocation);
+        }
     }
 }

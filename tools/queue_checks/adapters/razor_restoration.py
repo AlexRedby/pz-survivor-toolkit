@@ -11,7 +11,14 @@ PREFIX = '[RAZOR_RESTORATION] '
 
 
 def definitions():
+    returned = {case: dict(nativeReturnVerified=True) for case in ('restore-success', 'empty-primary')}
+    authority = {case: dict(fields, serverAuthorityVerified=True) for case, fields in returned.items()}
+    authority['new-primary-intent'] = dict(serverAuthorityVerified=True, explicitPrimaryVerified=True)
     return {'razor-restoration': dict(status='ready', clients=1, default_mods=list(MODS),
+        scenario_actions={'borrowed-razor': dict(modes=['toolkit'], mods=list(MODS),
+            scope='Native character menu with a razor in a worn bag. Check the original hand or empty primary with '
+                  'an occupied secondary, exact return and independent reader. Host also checks the newer primary choice.',
+            checks={'return-items': returned, 'restore-hands': returned, 'server-authority': authority})},
         cases=[dict(id=case, producer='fixture', capability='effect', kinds=['sp', 'mp'],
                     modes=['toolkit'], languages=['EN']) for case in CASES])}
 

@@ -167,6 +167,16 @@ class QueueTransferPeersTests(unittest.TestCase):
             row = sample['clients'][role]
             row.update(tailPages=tail['initial'], independentGrab=dict(supported=True, reason='',
                 leaf='cleanui-reviewed', chain='Retention -> TidyIntent -> CleanUI native actions'))
+            returning = row['records'][2]
+            if mode == 'toolkit':
+                winner = returning['started']
+                if not winner:
+                    returning['transaction'] = 0
+                for boundary in returning['samples']:
+                    boundary['observation'] = False
+                row['nativeBookReturn'] = dict(sourceExact=True, tracked=True, actor=actor['onlineId'],
+                    item=actor['front']['id'], fullType=actor['front']['ft'], attempts=int(winner), wireUses=int(winner),
+                    transaction=returning['transaction'], nativeRef=returning['nativeRef'], paired=winner)
             action = row['records'][3]
             action.update(duration=-1, grabEndpoints=dict(source='source2', destination=role + '-root', singleton=True),
                           transaction=31 if action['started'] else 0)
@@ -315,6 +325,26 @@ class QueueTransferPeersTests(unittest.TestCase):
         selection['resources'] = {'exclusive': True}
         with self.assertRaisesRegex(ValueError, 'without the cost profile'):
             a.validate(selection)
+
+    def test_independent_grab_requires_exact_native_book_return_pairing(self):
+        for field, value in (('sourceExact', False), ('tracked', False), ('actor', 11), ('item', 200),
+                             ('fullType', 'Base.BookCooking1'), ('attempts', 2), ('wireUses', 2),
+                             ('transaction', 21), ('nativeRef', 'different-native-episode'), ('paired', False)):
+            with self.subTest(field=field):
+                data = self.independent_grab('toolkit')
+                data['clients']['client1']['nativeBookReturn'][field] = value
+                self.assertTrue(self.check(data))
+        for fault in (
+                lambda row: row.pop('nativeBookReturn'),
+                lambda row: row['records'][2]['samples'][-1].update(transaction=23),
+                lambda row: row['records'][2]['samples'].insert(2, copy.deepcopy(row['records'][2]['samples'][1])),
+                lambda row: row['records'][2]['finishes'][0].update(at=359)):
+            data = self.independent_grab('toolkit')
+            fault(data['clients']['client1'])
+            self.assertTrue(self.check(data))
+        data = self.independent_grab('toolkit')
+        data['clients']['client2']['nativeBookReturn'].update(attempts=1)
+        self.assertTrue(self.check(data))
 
     def test_contention_requires_exclusive_unmodified_native_cases(self):
         selected = self.selection(cases=queue_peers_costs.CASES)

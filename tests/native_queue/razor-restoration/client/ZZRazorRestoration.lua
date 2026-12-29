@@ -38,7 +38,7 @@ local function q()return ISTimedActionQueue.getTimedActionQueue(getPlayer())end
 local function empty()return #q().queue==0 and not getPlayer():hasTimedActions()end
 local function raw(event,row)print('[RAZOR_RESTORATION] '..event..' '..JSON.encode(row))end
 local function emit(row)row.suite='razor-restoration';row.actor='client1';row.kind=config.kind;row.mode=config.mode;JSON.emit(row)end
-local waitingFor,observedBaseline
+local waitingFor,observedBaseline,inventory,inventorySent
 local function fail(reason)
  if done then return end
  done=true
@@ -243,7 +243,15 @@ Events.OnServerCommand.Add(function(module,command,args)
  if module~='RazorRestorationTest'or done then return end
  if command=='Failed'then fail(args.error)
  elseif args and args.case==config.cases[index]then
-  if command=='Prepared'or command=='BeltConfigured'then ids=args elseif command=='Verified'then receipt=args elseif command=='OriginChanged'then originReceipt=args elseif command=='HeavyChanged'then heavyReceipt=args end
+  if command=='Inventory'then
+   if phase~='prepared'or inventory or ids or args.baseline then fail('unexpected razor inventory seed');return end
+   inventory=args
+  elseif command=='Prepared'or command=='BeltConfigured'then
+   if not inventorySent or not F.same(args.bag,inventory.bag)or not F.same(args.items,inventory.items)then
+    fail('authority changed razor seed after client receipt');return
+   end
+   ids=args
+  elseif command=='Verified'then receipt=args elseif command=='OriginChanged'then originReceipt=args elseif command=='HeavyChanged'then heavyReceipt=args end
  end
 end)
 local function callbacksUnchanged()
@@ -772,6 +780,14 @@ require('QueuePreflight').onTick(Events,function()
   if phase=='prepare'then
    assert(empty());placement=placement or P.choose(player);placing=placing or P.beginCentered(player,placement);placementProof=P.poll(placing);if not placementProof then return end
    raw('CLIENT_PLACEMENT',{case=config.cases[index],proof=placementProof});phase='prepared';waitingFor='server';request('Prepare')
+  elseif phase=='prepared'and inventory and not inventorySent then
+   local observed
+   observed,waitingFor=F.inventoryReady(player,inventory)
+   if not observed then return end
+   assert(empty(),'inventory setup overlapped a timed action')
+   inventorySent=true;waitingFor='authority-hands'
+   raw('INVENTORY_READY',observed)
+   sendClientCommand('RazorRestorationTest','InventoryReady',observed)
   elseif phase=='prepared'and ids then
    if not beltReady()then waitingFor='belt';return end
    state,waitingFor,observedBaseline=F.resolve(player,ids)
@@ -788,7 +804,13 @@ require('QueuePreflight').onTick(Events,function()
    local pane=assert(getPlayerInventory(player:getPlayerNum()));pane:refreshBackpacks();local available=false
    local bag=F.find(player,ids.bag.id)
    for _,entry in ipairs(pane.backpacks)do if entry.inventory==bag:getItemContainer()then available=true end end
-   if available then produce()else waitingFor='inventory-pane' end
+   if available then
+    if isClient()then
+     local first,second=player:getPrimaryHandItem(),player:getSecondaryHandItem()
+     raw('HANDS_READY',{case=ids.case,primary=first and first:getID()or false,secondary=second and second:getID()or false})
+    end
+    produce()
+   else waitingFor='inventory-pane' end
   elseif phase=='running'then
    observe();if not empty()then return end
    if editorOff and ids.case=='heavy-stone-anvil-cancel'and not evidence.tailResubmitted then
@@ -879,6 +901,7 @@ require('QueuePreflight').onTick(Events,function()
    if not config.cases[index]then emit({event='complete',cases=config.cases,performed=index-1,failed=0,skipped=0});raw('COMPLETE',{cases=config.cases});done=true;return end
    for _,debt in ipairs(T.ActionQueueSettlement.blockedReturns(player))do assert(T.ActionQueueExecution.keepReturn(player,debt.id),'explicit fixture debt retirement refused')end
    state,authority,ids,receipt,placement,placing,placementProof,quiet=nil,nil,nil,nil,nil,nil,nil,nil
+   inventory,inventorySent,waitingFor,observedBaseline=nil,nil,nil,nil
    originReceipt,originRequestedAt,heavyReceipt,heavyRequestedAt,beltRequested,beltTraceAt,beltClientWorn,beltClientConfigured=nil,nil,nil,nil,nil,nil,nil,nil
    actions,tracks,order,evidence={},{},{},{};phase='prepare';since=getTimestampMs()
   end

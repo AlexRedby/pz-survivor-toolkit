@@ -23,6 +23,7 @@ import se.krka.kahlua.vm.LuaClosure;
 import se.krka.kahlua.vm.JavaFunction;
 import se.krka.kahlua.vm.KahluaTable;
 import zombie.Lua.LuaManager;
+import zombie.characters.CharacterTimedActions.LuaTimedActionNew;
 import zombie.GameTime;
 import zombie.characters.IsoPlayer;
 import zombie.core.Transaction;
@@ -70,6 +71,7 @@ public final class Main {
     private static UdpConnection connection;
     private static Transaction selected;
     private static ItemContainer source, destination;
+    private static BookReturn bookReturn;
     private static final class History { final int[] uses = new int[256]; }
     public static final class Scope {
         final Scope previous;
@@ -215,6 +217,7 @@ public final class Main {
         if (parent!=null) parent.nested=true;
         Scope scope=new Scope(parent,requestActor,items,requestSource,requestDestination);
         CURRENT.set(scope);
+        if (bookReturn!=null && bookReturn.matches(scope)) bookReturn.attempts=Math.min(2,bookReturn.attempts+1);
         scope.cost=ContentionCosts.beginClient(requestActor,items,requestSource,requestDestination);
         ContentionCosts.start(scope.cost);
         return scope;
@@ -276,16 +279,16 @@ public final class Main {
     private static boolean exact(Transaction tx,Scope scope) {
         if (tx==null || tx.getClass()!=ItemTransactionPacket.class || owner(tx)!=scope.actor) return false;
         List<?> list=entries(tx);
-        if (list==null || list.size()!=1 || !entryMatches(list.getFirst(),scope.source,scope.destination)) return false;
+        if (list==null || list.size()!=1 || !entryMatches(list.getFirst(),itemId,scope.source,scope.destination)) return false;
         return scope.items!=null && scope.items.size()==1
             && scope.items.getFirst()!=null && scope.items.getFirst().getID()==itemId;
     }
-    private static boolean entryMatches(Object entry,ItemContainer from,ItemContainer to) {
+    private static boolean entryMatches(Object entry,int expectedId,ItemContainer from,ItemContainer to) {
         if (entry==null || !entry.getClass().getName().equals("zombie.core.Transaction$TransactionEntry")) return false;
         Integer item=get(entry,"itemId",(Integer)null);
         ContainerID sourceId=get(entry,"sourceId",(ContainerID)null);
         ContainerID destinationId=get(entry,"destinationId",(ContainerID)null);
-        return item!=null && item==itemId && sourceId!=null && destinationId!=null
+        return item!=null && item==expectedId && sourceId!=null && destinationId!=null
             && sourceId.getContainer()==from && destinationId.getContainer()==to;
     }
     public static synchronized void end(Scope scope,byte result,Throwable error) {
@@ -293,6 +296,7 @@ public final class Main {
         ContentionCosts.finishClient(scope.cost,result,error);
         try {
             partialRequestEnd(scope,result,error);
+            if (bookReturn!=null && bookReturn.matches(scope)) bookReturn.submitted(scope,result,error);
             if (!armed || bound || scope.actor!=actor) return;
             if (CURRENT.get()!=scope || scope.previous!=null || scope.nested || error!=null || result==0
                     || scope.allocations!=1 || scope.additions!=1 || scope.allocated!=scope.added
@@ -312,6 +316,9 @@ public final class Main {
         }
     }
     private static boolean uniqueCurrent() {
+        return uniqueCurrent(selected,id);
+    }
+    private static boolean uniqueCurrent(Transaction selected,byte id) {
         ConcurrentLinkedQueue<?> queue=transactions();
         if (queue==null || selected==null) return false;
         int same=0,visited=0; boolean found=false;
@@ -332,7 +339,7 @@ public final class Main {
             close("native-transaction-retired-or-ambiguous"); return false;
         }
         List<?> list=entries(selected);
-        if (list==null || list.size()!=1 || !entryMatches(list.getFirst(),source,destination)) {
+        if (list==null || list.size()!=1 || !entryMatches(list.getFirst(),itemId,source,destination)) {
             close("native-binding-changed"); return false;
         }
         TransactionState nativeState=state(selected);
@@ -349,7 +356,7 @@ public final class Main {
     }
     private static boolean matchingPayload(ItemTransactionPacket packet) {
         return replyPayloadMatches(actor,owner(packet),entries(packet),
-            entry->entryMatches(entry,source,destination));
+            entry->entryMatches(entry,itemId,source,destination));
     }
     /** Only Done is lost. Accept/Reject and every other packet run unchanged. */
     public static synchronized boolean drop(ItemTransactionPacket packet,UdpConnection incoming) {
@@ -396,6 +403,131 @@ public final class Main {
         table.rawset("fault","drop-only-native-Done-no-replay");
         return table;
     }
+    /** Observe the ordinary native book return that precedes the independent Grab. */
+    private static final class BookReturn {
+        final IsoPlayer actor;
+        final int item;
+        final String fullType;
+        final ItemContainer from,to;
+        final UdpConnection connection;
+        KahluaTable action;
+        LuaTimedActionNew episode;
+        Transaction transaction;
+        byte id;
+        int attempts;
+        boolean began,paired,invalid;
+
+        BookReturn(IsoPlayer actor,InventoryItem book,ItemContainer to) {
+            this.actor=actor; this.item=book.getID(); this.fullType=book.getFullType();
+            this.from=actor.getInventory(); this.to=to; this.connection=GameClient.connection;
+        }
+
+        boolean matches(Scope scope) {
+            if (scope.actor!=actor || scope.source!=from && scope.destination!=to || scope.items==null) return false;
+            return scope.items.stream().anyMatch(member->member!=null && member.getID()==item);
+        }
+
+        boolean epoch() {
+            return sourceExact && historyFromConnectionStart && GameClient.client && !GameServer.server
+                && GameClient.connection==connection && GameClient.instance.connected
+                && actor.isLocalPlayer() && actor.getInventory()==from;
+        }
+
+        int byteUses() {
+            History history=HISTORIES.get(connection);
+            return history==null ? 0 : history.uses[id&255];
+        }
+
+        boolean exactItem(Object value) {
+            return value instanceof InventoryItem member && member.getID()==item && fullType.equals(member.getFullType());
+        }
+
+        boolean exactAction(KahluaTable candidate) {
+            return candidate.rawget("character")==actor && candidate.rawget("srcContainer")==from
+                && candidate.rawget("destContainer")==to && exactItem(candidate.rawget("item"));
+        }
+
+        void submitted(Scope scope,byte result,Throwable error) {
+            if (invalid || attempts!=1 || !epoch() || action==null || !exactAction(action) || error!=null || result==0
+                    || CURRENT.get()!=scope || scope.previous!=null || scope.nested || scope.connection!=connection
+                    || scope.source!=from || scope.destination!=to || scope.allocations!=1 || scope.additions!=1
+                    || scope.allocated!=scope.added || scope.items.size()!=1 || !exactItem(scope.items.getFirst())
+                    || !(action.rawget("action") instanceof LuaTimedActionNew nativeAction) || nativeAction.getTable()!=action
+                    || !(scope.added instanceof ItemTransactionPacket packet) || owner(packet)!=actor
+                    || transactionId(packet)==null || transactionId(packet)!=result || state(packet)!=TransactionState.Request) {
+                invalid=true; return;
+            }
+            List<?> members=entries(packet);
+            id=result;
+            if (members==null || members.size()!=1 || !entryMatches(members.getFirst(),item,from,to)
+                    || byteUses()!=1 || !uniqueCurrent(packet,id)) {
+                invalid=true; return;
+            }
+            episode=nativeAction;
+            transaction=packet;
+        }
+
+        boolean observe(KahluaTable candidate,String point,boolean succeeded) {
+            if (!succeeded || invalid || attempts!=1 || !epoch() || candidate!=action || !exactAction(candidate)
+                    || episode==null || episode.getTable()!=candidate || candidate.rawget("action")!=episode
+                    || byteUses()!=1 || !(candidate.rawget("transactionId") instanceof Double cursor)) return false;
+            if ("perform-begin".equals(point)) {
+                if (began || cursor!=id || state(transaction)!=TransactionState.Done || !uniqueCurrent(transaction,id)) return false;
+                began=true;
+                return true;
+            }
+            var active=transactions();
+            if (!"perform-finish".equals(point) || !began || paired || cursor!=0
+                    || active==null || active.contains(transaction)) return false;
+            paired=true;
+            return true;
+        }
+
+        KahluaTable snapshot() {
+            KahluaTable proof=new J2SEPlatform().newTable();
+            proof.rawset("sourceExact",epoch());
+            proof.rawset("actor",(double)actor.getOnlineID());
+            proof.rawset("item",(double)item);
+            proof.rawset("fullType",fullType);
+            proof.rawset("attempts",(double)attempts);
+            proof.rawset("tracked",action!=null);
+            proof.rawset("wireUses",(double)(episode==null ? 0 : byteUses()));
+            proof.rawset("transaction",(double)(episode==null ? 0 : id));
+            proof.rawset("nativeRef",episode==null ? Boolean.FALSE : episode.toString());
+            proof.rawset("paired",paired && !invalid && byteUses()==1);
+            return proof;
+        }
+    }
+
+    private static synchronized boolean armBookReturn(IsoPlayer player,InventoryItem book,ItemContainer shelf) {
+        if (bookReturn!=null || !sourceExact || !historyFromConnectionStart || !GameClient.client || GameServer.server
+                || GameClient.connection==null || !player.isLocalPlayer() || book.getID()<=0
+                || !GameClient.instance.connected || shelf==player.getInventory() || CURRENT.get()!=null) return false;
+        bookReturn=new BookReturn(player,book,shelf);
+        return true;
+    }
+
+    private static synchronized boolean trackBookReturn(KahluaTable action) {
+        if (bookReturn==null || !bookReturn.epoch() || bookReturn.action!=null || !bookReturn.exactAction(action)
+                || action.rawget("action")!=null) return false;
+        bookReturn.action=action;
+        return true;
+    }
+
+    private static synchronized boolean observeBookReturn(KahluaTable action,String point,boolean succeeded) {
+        if (bookReturn==null) return false;
+        if (bookReturn.observe(action,point,succeeded)) return true;
+        bookReturn.invalid=true;
+        return false;
+    }
+
+    private static synchronized KahluaTable takeBookReturn() {
+        if (bookReturn==null) return null;
+        KahluaTable proof=bookReturn.snapshot();
+        bookReturn=null;
+        return proof;
+    }
+
     public static void bindings() {
         main(new String[0]);
         if (LuaManager.env==null) return;
@@ -405,6 +537,18 @@ public final class Main {
             && frame.get(0) instanceof IsoPlayer player && frame.get(1) instanceof Double number
             && number==Math.rint(number) && number<=Integer.MAX_VALUE && arm(player,number.intValue())));
         LuaManager.env.rawset("queuePeersReplyLossState",(JavaFunction)(frame,count)->frame.push(snapshot()));
+        bookReturnBindings(LuaManager.env);
+    }
+    static void bookReturnBindings(KahluaTable environment) {
+        environment.rawset("queuePeersArmBookReturn",(JavaFunction)(frame,count)->frame.push(count==3
+            && frame.get(0) instanceof IsoPlayer player && frame.get(1) instanceof InventoryItem book
+            && frame.get(2) instanceof ItemContainer shelf && armBookReturn(player,book,shelf)));
+        environment.rawset("queuePeersTrackBookReturn",(JavaFunction)(frame,count)->frame.push(count==1
+            && frame.get(0) instanceof KahluaTable action && trackBookReturn(action)));
+        environment.rawset("queuePeersObserveBookReturn",(JavaFunction)(frame,count)->frame.push(count==3
+            && frame.get(0) instanceof KahluaTable action && frame.get(1) instanceof String point
+            && frame.get(2) instanceof Boolean succeeded && observeBookReturn(action,point,succeeded)));
+        environment.rawset("queuePeersTakeBookReturn",(JavaFunction)(frame,count)->frame.push(count==0 ? takeBookReturn() : null));
     }
     @Patch(className="zombie.gameStates.GameLoadingState",methodName="exit",warmUp=true,strictMatch=true)
     public static class Exports { @Patch.OnExit public static void exit() { Main.bindings(); } }

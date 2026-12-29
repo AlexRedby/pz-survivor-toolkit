@@ -1,5 +1,6 @@
 """Fail-closed selection and absent/invalid live razor evidence checks."""
 import copy
+import json
 from pathlib import Path
 import sys
 import shutil
@@ -155,6 +156,65 @@ def native_equip_observation(role, kind, *, two=False):
 
 
 class RazorRestorationTests(unittest.TestCase):
+    def test_inventory_must_replicate_before_the_single_host_hand_seed(self):
+        script = r'''
+package.preload.QueueEnergyPlacement=function()return {atCentered=function()return true end}end
+local F=assert(loadfile(arg[1]))()
+local root,bag,inside={},{},{}
+local player={getInventory=function()return root end}
+function player:getPrimaryHandItem()return self.first end
+function player:getSecondaryHandItem()return self.second end
+function player:setPrimaryHandItem(item)self.first=item end
+function player:setSecondaryHandItem(item)self.second=item end
+local function item(id,kind,container)
+ return {getID=function()return id end,getFullType=function()return kind end,getContainer=function()return container end}
+end
+bag=item(42,'Base.Bag_Military',root)
+function bag:getItemContainer()return inside end
+local items={[42]=bag,[73]=item(73,'Base.Razor',inside)}
+F.find=function(_,id)return items[id]end
+local ids={case='new-primary-intent',bag={id=42,type='Base.Bag_Military'},
+ items={previous={id=74,type='Base.Hammer'},razor={id=73,type='Base.Razor'}}}
+assert(select(2,F.inventoryReady(player,ids))=='previous')
+items[74]=item(74,'Base.Hammer',inside)
+assert(select(2,F.inventoryReady(player,ids))=='previous')
+items[74]=item(74,'Base.Hammer',root)
+player.second=items[74]
+assert(select(2,F.inventoryReady(player,ids))=='previous-hands')
+player.second=nil
+local ack=assert(F.inventoryReady(player,ids))
+assert(ack.items.previous==74 and ack.items.razor==73 and not player.first)
+isClient=function()return false end
+isServer=function()return true end
+local sends=0
+sendEquip=function(p)assert(p.first==items[74]and not p.second);sends=sends+1 end
+F.snapshot=function()return {primary=74,secondary=false}end
+local state={player=player,ids=ids}
+F.equipSeed(state)
+assert(ids.baseline.primary==74 and not pcall(F.equipSeed,state) and sends==1)
+'''
+        result = subprocess.run(['luajit', '-', str(PROJECT / 'tests/native_queue/razor-restoration/shared/QueueRazorRestoration.lua')],
+                                input=script, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_host_setup_receipts_bind_live_hands_to_inventory_and_first_action(self):
+        ids = dict(case='empty-primary', bag=dict(id=42), items=dict(previous=dict(id=74), razor=dict(id=73)),
+                   baseline=dict(primary=False, secondary=74))
+        ready = v.PREFIX + 'INVENTORY_READY ' + json.dumps(dict(case=ids['case'], bag=42, items=dict(previous=74, razor=73))) + '\n'
+        hands = v.PREFIX + 'HANDS_READY ' + json.dumps(dict(case=ids['case'], **ids['baseline'])) + '\n'
+        def verify(client, authority, action=1000):
+            v.check_host_setup('placement\n' + client, authority, [(500, ids)], [(900, {})], [(0, {})],
+                               [(action, dict(case=ids['case']))])
+        verify(ready + hands, ready)
+        for client, authority in [(hands, ready), (hands + ready, ready), (ready + hands, ready * 2),
+                                  (ready + hands, ready.replace('74', '99')),
+                                  (ready + hands.replace('74', '73'), ready),
+                                  (ready + hands.replace('false', '0'), ready)]:
+            with self.assertRaises(ValueError):
+                verify(client, authority)
+        with self.assertRaises(ValueError):
+            verify(ready + hands, ready, action=1)
+
     def test_heavy_interruption_selection_and_native_stop_preserve_paid_world_state(self):
         for kind in ('sp', 'mp'):
             for editor in (True, False):
