@@ -1206,7 +1206,7 @@ item(root,11,'Base.BandageDirty');assert(not M.multipleResult(multiple.player,mu
                 self.assertTrue(washing.check_case(*bad))
 
     @unittest.skipUnless(shutil.which('luajit'), 'LuaJIT is required for actual observer delegation check')
-    def test_actual_reset_observer_rejects_late_actions_and_preserves_native_results(self):
+    def test_actual_observer_distinguishes_late_actions_and_short_host_pickups(self):
         script = r'''
 package.preload.QueuePreflight=function()return {onGameStart=function(events,fn)events.OnGameStart.Add(fn)end,onTick=function(events,fn)events.OnTick.Add(fn)end}end
 
@@ -1225,7 +1225,8 @@ ISTimedActionQueue={
  add=function(action,a,b)observed={action,a,b};return queue,nil,42 end,
  addAfter=function(previous,action)if previous then return queue,action end end,
  addToQueue=function(q,action)assert(q==queue);return 'direct' end}
-PZSurvivorToolkit={ActionQueueLifecycle={registerObserver=function()return true end},ActionQueueOperations={deferCompletion=function()end}}
+local observer
+PZSurvivorToolkit={ActionQueueLifecycle={registerObserver=function(_,o)observer=o;return true end},ActionQueueOperations={deferCompletion=function()end}}
 assert(loadfile(arg[1]))()
 local function set(fn,wanted,value)
  for i=1,100 do local name,found=debug.getupvalue(fn,i);if not name then break end
@@ -1264,6 +1265,31 @@ function actor:getOnlineID()return 1 end
 run.lateSourceActions=0
 queue.queue={fresh};tick();assert(run.lateSourceActions==0)
 queue.queue={fresh,late};tick();assert(run.lateSourceActions==1)
+if testKind=='mp'then
+ -- With the editor disabled the observer must explicitly request finish.
+ local state={source={},root={}}
+ set(observer.begin,'enabled',false)
+ set(set(observer.begin,'completedPickup'),'state',state)
+ local row={id=987,progress=false}
+ run={currentAll=true,progression={},seen={[late]={row=row}}}
+ set(observer.begin,'run',run)
+ queue.current=late;late.srcContainer=state.source;late.destContainer=state.root
+ late.wmiSelectedId=987;late.transactionId=7;late.queueList={{items={late.item}}}
+ local duration,rejected=0,false
+ function isItemTransactionDone(tx)return tx==7 end
+ function isItemTransactionRejected()return rejected end
+ function getItemTransactionDuration()return duration end
+ assert(not observer.begin(late,'perform')and not row.completedPickup)
+ duration=12;rejected=true
+ assert(not observer.begin(late,'perform')and not row.completedPickup)
+ rejected=false;late.queueList[1].items={fresh}
+ assert(not observer.begin(late,'perform')and #run.progression==0)
+ late.queueList[1].items={late.item}
+ assert(observer.begin(late,'perform')==true and row.completedPickup.transaction==7)
+ late.transactionId=0;observer.finish(late,'perform',true)
+ assert(row.completedPickup.finished and row.transactionDuration==12 and not row.progress)
+ assert(#run.progression==1 and run.progression[1].id==987 and run.progression[1].kind=='pickup')
+end
 print('actual reset observer preserves delegation and rejects late work')
 '''
         for kind in ('sp', 'mp'):

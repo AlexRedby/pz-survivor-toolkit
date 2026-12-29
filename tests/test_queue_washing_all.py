@@ -64,7 +64,7 @@ def current_all(case, kind='sp', mode='toolkit'):
                                             rootCount=0, sourceCount=1, totalCount=1)]
         final_ids.add(103)
         row['endpointTransfer'] = dict(id=101, progress=True, sameReference=not detached, capturedDetached=detached,
-                                       fromBag=True, toRoot=True, transactionDuration=50)
+                                       fromBag=True, toRoot=True, menuReferenceHeld=True, transactionDuration=50)
         receipt['garments'][1].update(rootCount=1, sourceCount=0)
         if detached:
             spent_water, spent_soap = 5, 1
@@ -174,6 +174,25 @@ def record_wash(row, item, duration, **fields):
 
 
 class WashingAllTests(unittest.TestCase):
+    def test_short_host_pickup_requires_its_own_completed_transaction_between_ticks(self):
+        samples = current_all('all-bandage-lost-destination', kind='mp')
+        pickup = samples[1]['records'][1]
+        pickup['progress'] = False
+        self.assertTrue(washing.check_case(*samples))
+        proof = dict(id=102, transaction=7, done=True, rejected=False, finished=True)
+        pickup['completedPickup'] = proof
+        self.assertEqual([], washing.check_case(*samples))
+        for change in (dict(id=100), dict(transaction=0), dict(transaction=True),
+                       dict(done=False), dict(rejected=True), dict(finished=False)):
+            pickup['completedPickup'] = proof | change
+            self.assertTrue(washing.check_case(*samples), change)
+        pickup['completedPickup'] = proof
+        pickup['transactionDuration'] = 1
+        self.assertTrue(washing.check_case(*samples))
+        pickup['transactionDuration'] = 50
+        samples[0]['kind'] = 'sp'
+        self.assertTrue(washing.check_case(*samples))
+
     def test_exact_native_and_toolkit_outcomes(self):
         for case in washing.ALL_CASES:
             for kind in ('mp',) if case in washing.DELAY_CASES else ('sp', 'mp'):
@@ -262,6 +281,7 @@ class WashingAllTests(unittest.TestCase):
         for case, falsify in (
                 ('all-mixed-inventory', lambda row, prep, receipt: row['records'][1].update(wmiSelectedId=888)),
                 ('all-changed-endpoint', lambda row, prep, receipt: row['endpointTransfer'].update(sameReference=False)),
+                ('all-changed-endpoint', lambda row, prep, receipt: row['endpointTransfer'].pop('menuReferenceHeld')),
                 ('all-changed-endpoint', lambda row, prep, receipt: receipt['interveningItems'][0].update(blood=0)),
                 ('all-changed-endpoint', lambda row, prep, receipt: row['records'][0].update(behavior=washing.BEHAVIOR)),
                 ('all-reset-after-first', lambda row, prep, receipt: row['resetProof']['paid'].update(soapUses=18)),

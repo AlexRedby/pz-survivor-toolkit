@@ -149,8 +149,31 @@ local function remember(action)
  run.seen[action]={row=r,methods=saved};run.records[#run.records+1]=r
  if r.postReset then run.lateSourceActions=run.lateSourceActions+1 end
 end
+-- A short Host pickup can finish between two OnTick samples. Before perform
+-- retires the transaction, check both the exact member and the live duration.
+-- Done by itself can also be true for a transaction that no longer exists.
+local function completedPickup(action)
+ if not run or not run.currentAll or not run.progression or not isClient()
+  or action.Type~='ISInventoryTransferAction'or action.character~=getPlayer()
+  or queue().current~=action or action.srcContainer~=state.source or action.destContainer~=state.root then return end
+ remember(action)
+ local entry=run.seen[action];local row=entry and entry.row
+ if not row or row.progress or row.completedPickup or row.id~=action.wmiSelectedId then return end
+ local group=action.queueList and action.queueList[1]
+ local members=group and group.items
+ local tx=action.transactionId
+ if not members or #members~=1 or members[1]~=action.item or action.item:getID()~=row.id
+  or type(tx)~='number'or tx==0 or isItemTransactionDone(tx)~=true or isItemTransactionRejected(tx)~=false then return end
+ local duration=getItemTransactionDuration(tx)
+ if not duration or duration<=1 then return end
+ row.transactionDuration=duration
+ row.completedPickup={id=row.id,transaction=tx,done=true,rejected=false}
+ run.progression[#run.progression+1]={id=row.id,kind='pickup'}
+ return true
+end
 assert(T.ActionQueueLifecycle.registerObserver('native-washing-fixture',{
  begin=function(action,nativePhase)
+  local observeFinish=nativePhase=='perform'and completedPickup(action)
   if run and run.delayedReplica and action.Type=='WMI_WaitForInvUpdate'and action.character==getPlayer()and nativePhase=='perform'then
    remember(action)
    local transfer=action.wmiTransferAction;local held=run.replicaHeld
@@ -164,16 +187,18 @@ assert(T.ActionQueueLifecycle.registerObserver('native-washing-fixture',{
     end
    end
   end
-  if not enabled then return end
+  if not enabled then return observeFinish end
   remember(action);local entry=run and run.seen[action]
   if entry and run.bandage and entry.row.behavior=='compat.selected-chains'and nativePhase=='perform'then entry.row.legacyBegin=entry.row.legacyBegin+1 end
   if entry and entry.row.sourceProof and entry.row.behavior=='compat.wash-clothing'and entry.row.begin[nativePhase]~=nil then
    entry.row.begin[nativePhase]=entry.row.begin[nativePhase]+1
   end
+  return observeFinish
  end,
  finish=function(action,nativePhase,succeeded)
-  if not enabled then return end
   local entry=run and run.seen[action]
+  if entry and entry.row.completedPickup and nativePhase=='perform'then entry.row.completedPickup.finished=succeeded==true end
+  if not enabled then return end
   if entry and run.bandage and entry.row.behavior=='compat.selected-chains'and nativePhase=='perform'then entry.row.legacyFinish=entry.row.legacyFinish+1;if succeeded~=true then entry.row.failedBoundary=true end end
   if entry and entry.row.sourceProof and entry.row.behavior=='compat.wash-clothing'and entry.row.finish[nativePhase]~=nil then
    entry.row.finish[nativePhase]=entry.row.finish[nativePhase]+1
@@ -442,6 +467,10 @@ local function dispatch(player)
   run.pendingMenu={menu=selected,index=index,option=option}
   if case()=='all-changed-endpoint'then
    local item=assert(state.source:getItemById(ids.garments[2].id))
+   assert(option.param3.regularItems[2]==item,'All menu did not capture the item being transferred')
+   -- The native transfer can replace its item with the new Host replica.
+   -- WashFix plans from the handle that was captured by the menu.
+   run.pendingMenu.captured=item
    run.endpointTransfer=ISInventoryTransferAction:new(player,item,state.source,state.root)
    ISTimedActionQueue.add(run.endpointTransfer)
   else request('ChangeAllInventory')end
@@ -594,19 +623,24 @@ require('QueuePreflight').onTick(Events,function()
      end
     end
     if idle<10 then return end
-    local item=state.root:getItemById(transfer.item:getID())
-    assert(run.endpointTransferEvidence and item and item:getContainer()==state.root
-     and item:getFullType()==transfer.item:getFullType()and not state.source:getItemById(item:getID()),
-     'the original menu selection did not move to root through native transfer')
-    local sameReference=item==transfer.item
-    local detached=transfer.item:getContainer()==nil
-    assert(sameReference~=detached,'the old menu reference is still attached to an unexpected endpoint')
-    run.endpointTransferEvidence.sameReference=sameReference
-    run.endpointTransferEvidence.capturedDetached=detached
+    assert(run.endpointTransferEvidence and run.endpointTransferEvidence.id==ids.garments[2].id,
+     'original transfer did not progress for the selected item')
     run.endpointChangeRequested=true;request('ChangeAllInventory')
    end
    if not F.observeAllInventory(state,run.inventoryChange)then return end
    local pending=run.pendingMenu;assert(pending.menu.options[pending.index]==pending.option,'original All menu no longer live')
+   if run.endpointTransfer then
+    local captured,id=pending.captured,ids.garments[2].id
+    local item=state.root:getItemById(id)
+    assert(pending.option.param3.regularItems[2]==captured and captured:getID()==id
+     and item and item:getContainer()==state.root and item:getFullType()==captured:getFullType()
+     and not state.source:getItemById(id),'selected item or original All menu changed before dispatch')
+    local sameReference,detached=item==captured,captured:getContainer()==nil
+    assert(sameReference~=detached,'the old menu reference is still attached to an unexpected endpoint')
+    run.endpointTransferEvidence.menuReferenceHeld=true
+    run.endpointTransferEvidence.sameReference=sameReference
+    run.endpointTransferEvidence.capturedDetached=detached
+   end
    run.pendingMenu=nil;dispatchSelection(pending.menu,pending.index,player);phase='running';idle=0;return
   elseif phase=='running'then
    if run.body then

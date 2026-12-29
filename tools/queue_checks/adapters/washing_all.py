@@ -71,7 +71,8 @@ def check_all(selection, row, prep, receipt):
         control = before[0]
         control_ids = [control['id']]
         if changed:
-            if (not w.matches(transfer, dict(id=input_ids[1], progress=True, fromBag=True, toRoot=True))
+            if (not w.matches(transfer, dict(id=input_ids[1], progress=True, fromBag=True, toRoot=True,
+                                             menuReferenceHeld=True))
                     or not (detached or w.matches(transfer, dict(sameReference=True, capturedDetached=False)))
                     or selection['kind'] == 'mp' and (not w.number(transfer.get('transactionDuration'))
                                                        or transfer['transactionDuration'] <= 1)):
@@ -234,7 +235,15 @@ def check_all(selection, row, prep, receipt):
     # The separate progression trace records starts, while records keep admission order.
     for record in records:
         source, ident = record.get('kind'), record.get('id')
-        if record.get('progress') is not True or source == 'WMI_WaitForInvUpdate':
+        if 'completedPickup' in record:
+            proof = record['completedPickup']
+            if (selection['kind'] != 'mp' or source != 'ISInventoryTransferAction'
+                    or record.get('progress') is not False or record.get('pickup') is not True
+                    or not w.matches(proof, dict(id=ident, done=True, rejected=False, finished=True))
+                    or type(proof.get('transaction')) is not int or proof['transaction'] == 0):
+                invalid_progress = True
+                continue
+        elif record.get('progress') is not True or source == 'WMI_WaitForInvUpdate':
             continue
         if source == 'ISWashClothing':
             phase = 'wash'
