@@ -12,6 +12,7 @@ import se.krka.kahlua.integration.annotations.LuaMethod;
 import zombie.core.network.*;
 import zombie.core.raknet.UdpConnection;
 import zombie.network.*;
+import zombie.network.anticheats.Result;
 
 /** Native serializers and connection sink only; no socket, engine, game or UI. */
 public final class OrderedCommandChecks {
@@ -26,10 +27,17 @@ public final class OrderedCommandChecks {
     static final class Sink extends UdpConnection {
         ByteBuffer buffer=ByteBuffer.allocate(OrderedCommands.MAX_BYTES);byte[] payload;
         int starts,sends,cancels,priority,reliability,channel;
+        int rateChecks;
+        boolean rejectRate;
         Sink(){super(null,0,0);}
         @Override public ByteBufferWriter startPacket(){starts++;buffer.clear();return new ByteBufferWriter(buffer);}
         @Override public void endPacket(int p,int r,byte c){priority=p;reliability=r;channel=c;sends++;payload=Arrays.copyOf(buffer.array(),buffer.position());}
         @Override public void cancelPacket(){cancels++;}
+        @Override public Result validateRate(PacketTypes.PacketType type,long nowMs) {
+            check(type==PacketTypes.PacketType.ClientCommand,"rate checked for ClientCommand");
+            rateChecks++;
+            return rejectRate?Result.REJECT:super.validateRate(type,nowMs);
+        }
     }
     static byte[] bytes(ByteBuffer buffer){byte[] out=new byte[buffer.remaining()];buffer.duplicate().get(out);return out;}
     static void payloads()throws Exception {
@@ -91,6 +99,26 @@ public final class OrderedCommandChecks {
                     &&failure.getCause().getMessage().endsWith("unsupported native bytecode: "+changed);
             }
             check(rejected,"changed native input fails closed: "+changed);
+        }
+    }
+    static void clientRateGate()throws Exception {
+        var sink = new Sink();
+        boolean oldClient = GameClient.client;
+        try {
+            var encoded = OrderedCommands.encode(false, 0, OrderedCommands.MODULE, "Prepare", table());
+            GameClient.client = true;
+            OrderedCommands.dispatch(sink, encoded.duplicate(), 0);
+            check(sink.rateChecks == 1 && sink.starts == 1 && sink.sends == 1,
+                    "native client rate acceptance admits one ordered write");
+            check(Arrays.equals(bytes(encoded), sink.payload) && sink.reliability == 3 && sink.channel == 0,
+                    "accepted client packet retains ordered metadata and native payload");
+            sink.rejectRate = true;
+            rejects(() -> OrderedCommands.dispatch(sink, encoded.duplicate(), 0),
+                    "native client rate rejection propagates to the caller");
+            check(sink.rateChecks == 2 && sink.starts == 2 && sink.sends == 1 && sink.cancels == 1,
+                    "rate rejection cancels the prepared payload without dispatch");
+        } finally {
+            GameClient.client = oldClient;
         }
     }
     static void gates()throws Exception {
@@ -179,11 +207,11 @@ public final class OrderedCommandChecks {
         } finally {zombie.ui.UIManager.defaultthread=oldDefault;}
     }
     static void run()throws Exception {
-        OrderedCommands.verifyNative();unsupportedNative();payloads();gates();
+        OrderedCommands.verifyNative();unsupportedNative();payloads();clientRateGate();gates();
         var setting=zombie.network.packets.SyncClothingPacket.class.getAnnotation(zombie.network.PacketSetting.class);
         check(setting.reliability()==3&&setting.ordering()==0,"ordered fence matches actual native clothing channel");
         check(me.zed_0xff.zombie_buddy.Exposer.hasGlobalLuaMethod(OrderedCommands.class),"standard private mod loader discovers both annotated globals");
         channels();exposedResults();
-        System.out.println("WAREHOUSE_WALKING_ORDERED_COMMANDS_PASS native_payload=true reliability=3 channels=0,1 gated=true no_partial_send=true explicit_success=true");
+        System.out.println("WAREHOUSE_WALKING_ORDERED_COMMANDS_PASS native_payload=true reliability=3 channels=0,1 gated=true no_partial_send=true explicit_success=true native_rate_gate=true");
     }
 }

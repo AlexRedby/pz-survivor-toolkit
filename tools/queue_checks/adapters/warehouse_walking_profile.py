@@ -11,25 +11,28 @@ import tempfile
 import zipfile
 
 MOD_ID = 'PZWarehouseWalkingProfile'
-# Reviewed installed B42.22.2 revision 3d39148846; no version fallback.
+# Reviewed installed B42.23.0 revision bda9fe80f6; no version fallback.
 NATIVE_HASHES = {
-    'se/krka/kahlua/vm/LuaCallFrame.class': '7d910d19d1008b2427f4e1409e6c0eb1f8c40e32132fce176b5123ae27192e30',
+    'se/krka/kahlua/vm/LuaCallFrame.class': '5262c43f69d463803a0dc1605e4e0edb8a6ae4d768b62c58feaab141a1c3c890',
     'se/krka/kahlua/vm/Coroutine.class': 'b0ecb5f6f004ed43e356d5177403fee4b190e58f659709cc34b9bc89beb6dfa4',
-    'se/krka/kahlua/vm/KahluaThread.class': '25f4c0dea91800dcb3fadd3d482ed5f7d5cf17908bf167afd308b85c99856bb6',
-    'zombie/network/GameClient.class': '25d9e07c65cca18fedfa7cfea4620cf4a10501523d2bdb8e9f148b76dc7b83fb',
-    'zombie/network/GameServer.class': 'efc98251a41d4d56a1d5ebd944e0c8a2bfa15270dabfd307107e59191f2ededf',
-    'zombie/network/PacketTypes$PacketType.class': 'fe3411ff586ab5cb1c051be844e99fd58b8411712115d44411b46625d70a4116',
-    'zombie/core/raknet/UdpConnection.class': '9efbe65d4d728cb3b1e7827e4f639bab3aae049f910343c9b9a1c7b4fe228622',
+    'se/krka/kahlua/vm/KahluaThread.class': '8586dd96bf2f71d9b28d5dd75e01a21d4616fc8556503d79133289379859821c',
+    'zombie/network/GameClient.class': '08c052bf05be12d688eab22215ce0d10514296a5e76c0a553e7975f717cd5ec1',
+    'zombie/network/GameServer.class': 'd984675913b7b4e65734f6ff44cbbee9733ec1aa2f8855dc0fdc39eeb8fc9f9c',
+    'zombie/network/PacketTypes$PacketType.class': 'c1de02024a0266cc138d88bf09af11adc441f7f02140200505328272c988551a',
+    'zombie/core/raknet/UdpConnection.class': '7ba6e858dae572c91d23b1ce9c2825ff8c155e95115650734782771ae756b097',
+    'zombie/network/IConnection.class': 'dbb3bf66fd3c64aa74ba57ec774606bb8101645f9ebdd0adae791d86c97acdd9',
+    'zombie/network/PacketsCache.class': 'e3c50b9d34c6d109d8e7709e775a4e78675edacf35f5e3ec6fdf734ea37c8949',
+    'zombie/network/anticheats/Result.class': '7ca6f4c12dd74aeecc6f5820ff7e931ecb1c66fb9119b8fb6b4539d2494ad84c',
     'zombie/core/network/ByteBufferWriter.class': 'b8f4a1aeace9d91b7b252965a52afe6dfaa32bd2569fbd875eaf5aeb89470b6a',
     'zombie/core/network/ByteBufferReader.class': '1c2731f2a49b57d2ad895069d499705f8492e3cb6ac275a8f1163b4940e370ff',
-    'zombie/network/TableNetworkUtils.class': 'f13dc31a2197bb78e2423a3cab0a4159b3ac8ee237e4b60ab41c295d4e44b3be',
-    'zombie/network/packets/SyncClothingPacket.class': '757ae09568620f6d6b5a5c78b06c77cd2cab5a563cc08f646939dae0435a440e',
-    'zombie/network/packets/INetworkPacket.class': '379d43baf329ab04ee27c390b72f19906007a0f296c6932028966e9f8cd00a71',
-    'zombie/network/packets/AddInventoryItemToContainerPacket.class': 'be172c878be965b2541b0617ffdd5ed0b16a428404912dd739c7a436de68d9f6',
-    'zombie/network/packets/RemoveInventoryItemFromContainerPacket.class': '8be205de3b421010aca57e460d4908be57ae2872b4b6714d1094e01b64fe6b08',
-    'zombie/network/packets/AddItemToMapPacket.class': 'bd27fa5f01bb071122156d1b915cd8d75e9de62404b68175b83dd9614e58463d',
-    'zombie/network/packets/ObjectModDataPacket.class': '298cdd8686751b5434f7938587887fdd0ecd09ac88da95896dd562fe5ca612d6',
-    'zombie/network/packets/RemoveItemFromSquarePacket.class': 'ae95745d14311a63927c65afe296af23e036a52ec3266249b18c10a2f22b1a55',
+    'zombie/network/TableNetworkUtils.class': 'fcb9a858322f2604ce8717f41043fe428535b72d717386f7b2d9ee399a01283a',
+    'zombie/network/packets/SyncClothingPacket.class': '3d1b919ba7e7d5043e0f651fc3c6307780c0a2426b6cdeaa8065a4e911bc0500',
+    'zombie/network/packets/INetworkPacket.class': 'af36db0879cbb5baefa20e83e9588ea37ce22398f1da601da565621902935fee',
+    'zombie/network/packets/AddInventoryItemToContainerPacket.class': '8504c7054d10c39c125bc8318daa13bba7313f8052c6b577a63049b77a5aa105',
+    'zombie/network/packets/RemoveInventoryItemFromContainerPacket.class': '8ada34b5a01230daedf61bfe5db725e6705acd1ea3d4f325b6d3409d86cd10e7',
+    'zombie/network/packets/AddItemToMapPacket.class': '5d4063f11363d087813f0a650aca808aa6251433a902c6c0746fd83749868829',
+    'zombie/network/packets/ObjectModDataPacket.class': 'a97a999f4772f9d5bea657bf9683ef07989ee0c5cbb8e3dcaeaebfd4504b7a8c',
+    'zombie/network/packets/RemoveItemFromSquarePacket.class': '1ed0acef92debd7b150879cfa49ba4f6ddcecd88ceae9ea983b1cd93d99e2b27',
 }
 JAVA_SOURCES = {'Main.java', 'Profile.java', 'ProfileChecks.java', 'OrderedCommands.java', 'OrderedCommandChecks.java'}
 ORDERED_TRANSPORT = {'scope': 'warehouse-setup-and-owned-cleanup-only', 'reliability': 3,
@@ -43,7 +46,7 @@ TIMING_EPSILON_MS = 1e-6
 SCOPE_DETAILS = {'tail_calls': 'separate-frame-spans', 'exclusive_scope': 'registered-children',
                  'registration': 'public-roots-direct-upvalues-and-nested-prototypes', 'receiver_scope': 'shared-prototypes'}
 PASS = 'WAREHOUSE_WALKING_PROFILE_NATIVE_PASS nested_lua_calls=true tail_calls=true exceptions=true native_returns=true thread_guard=true bounds=true'
-ORDERED_PASS = 'WAREHOUSE_WALKING_ORDERED_COMMANDS_PASS native_payload=true reliability=3 channels=0,1 gated=true no_partial_send=true explicit_success=true'
+ORDERED_PASS = 'WAREHOUSE_WALKING_ORDERED_COMMANDS_PASS native_payload=true reliability=3 channels=0,1 gated=true no_partial_send=true explicit_success=true native_rate_gate=true'
 
 
 def sources(project, selection=None):
@@ -116,7 +119,7 @@ def stage(project, output, game, jdk, selection, locations, runtime):
             version = mod / '42'
             (version / 'media/java').mkdir(parents=True)
             (version / 'mod.info').write_text('name=Disposable warehouse native call observer\n'
-                'id=' + MOD_ID + '\nversion=0.0.1\nversionMin=42.22\nversionMax=42.22\n'
+                'id=' + MOD_ID + '\nversion=0.0.1\nversionMin=42.23.0\nversionMax=42.23.0\n'
                 'require=\\ZombieBuddy\nZBVersionMin=2.3.4\njavaPkgName=toolkit.warehousewalking\n'
                 'javaJarFile=media/java/' + MOD_ID + '.jar\n')
             with zipfile.ZipFile(version / 'media/java' / (MOD_ID + '.jar'), 'w', zipfile.ZIP_DEFLATED) as jar:

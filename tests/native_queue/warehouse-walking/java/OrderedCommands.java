@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import se.krka.kahlua.integration.annotations.LuaMethod;
 import se.krka.kahlua.vm.*;
 import zombie.Lua.LuaManager;
@@ -23,20 +24,23 @@ public final class OrderedCommands {
     static final Map<String,Integer> CLIENT_CHANNELS=Map.of("Prepare",0,"Baseline",0,"Normalized",0);
     static final Map<String,Integer> SERVER_CHANNELS=Map.of("CaptureBaseline",0,"Normalize",0,"Prepared",1,"Abortd",1,"Done",1);
     static final Map<String,String> NATIVE_HASHES=Map.ofEntries(
-        Map.entry("zombie/network/GameClient.class","25d9e07c65cca18fedfa7cfea4620cf4a10501523d2bdb8e9f148b76dc7b83fb"),
-        Map.entry("zombie/network/GameServer.class","efc98251a41d4d56a1d5ebd944e0c8a2bfa15270dabfd307107e59191f2ededf"),
-        Map.entry("zombie/network/PacketTypes$PacketType.class","fe3411ff586ab5cb1c051be844e99fd58b8411712115d44411b46625d70a4116"),
-        Map.entry("zombie/core/raknet/UdpConnection.class","9efbe65d4d728cb3b1e7827e4f639bab3aae049f910343c9b9a1c7b4fe228622"),
+        Map.entry("zombie/network/GameClient.class","08c052bf05be12d688eab22215ce0d10514296a5e76c0a553e7975f717cd5ec1"),
+        Map.entry("zombie/network/GameServer.class","d984675913b7b4e65734f6ff44cbbee9733ec1aa2f8855dc0fdc39eeb8fc9f9c"),
+        Map.entry("zombie/network/PacketTypes$PacketType.class","c1de02024a0266cc138d88bf09af11adc441f7f02140200505328272c988551a"),
+        Map.entry("zombie/core/raknet/UdpConnection.class","7ba6e858dae572c91d23b1ce9c2825ff8c155e95115650734782771ae756b097"),
+        Map.entry("zombie/network/IConnection.class","dbb3bf66fd3c64aa74ba57ec774606bb8101645f9ebdd0adae791d86c97acdd9"),
+        Map.entry("zombie/network/PacketsCache.class","e3c50b9d34c6d109d8e7709e775a4e78675edacf35f5e3ec6fdf734ea37c8949"),
+        Map.entry("zombie/network/anticheats/Result.class","7ca6f4c12dd74aeecc6f5820ff7e931ecb1c66fb9119b8fb6b4539d2494ad84c"),
         Map.entry("zombie/core/network/ByteBufferWriter.class","b8f4a1aeace9d91b7b252965a52afe6dfaa32bd2569fbd875eaf5aeb89470b6a"),
         Map.entry("zombie/core/network/ByteBufferReader.class","1c2731f2a49b57d2ad895069d499705f8492e3cb6ac275a8f1163b4940e370ff"),
-        Map.entry("zombie/network/TableNetworkUtils.class","f13dc31a2197bb78e2423a3cab0a4159b3ac8ee237e4b60ab41c295d4e44b3be"),
-        Map.entry("zombie/network/packets/SyncClothingPacket.class","757ae09568620f6d6b5a5c78b06c77cd2cab5a563cc08f646939dae0435a440e"),
-        Map.entry("zombie/network/packets/INetworkPacket.class","379d43baf329ab04ee27c390b72f19906007a0f296c6932028966e9f8cd00a71"),
-        Map.entry("zombie/network/packets/AddInventoryItemToContainerPacket.class","be172c878be965b2541b0617ffdd5ed0b16a428404912dd739c7a436de68d9f6"),
-        Map.entry("zombie/network/packets/RemoveInventoryItemFromContainerPacket.class","8be205de3b421010aca57e460d4908be57ae2872b4b6714d1094e01b64fe6b08"),
-        Map.entry("zombie/network/packets/AddItemToMapPacket.class","bd27fa5f01bb071122156d1b915cd8d75e9de62404b68175b83dd9614e58463d"),
-        Map.entry("zombie/network/packets/ObjectModDataPacket.class","298cdd8686751b5434f7938587887fdd0ecd09ac88da95896dd562fe5ca612d6"),
-        Map.entry("zombie/network/packets/RemoveItemFromSquarePacket.class","ae95745d14311a63927c65afe296af23e036a52ec3266249b18c10a2f22b1a55"));
+        Map.entry("zombie/network/TableNetworkUtils.class","fcb9a858322f2604ce8717f41043fe428535b72d717386f7b2d9ee399a01283a"),
+        Map.entry("zombie/network/packets/SyncClothingPacket.class","3d1b919ba7e7d5043e0f651fc3c6307780c0a2426b6cdeaa8065a4e911bc0500"),
+        Map.entry("zombie/network/packets/INetworkPacket.class","af36db0879cbb5baefa20e83e9588ea37ce22398f1da601da565621902935fee"),
+        Map.entry("zombie/network/packets/AddInventoryItemToContainerPacket.class","8504c7054d10c39c125bc8318daa13bba7313f8052c6b577a63049b77a5aa105"),
+        Map.entry("zombie/network/packets/RemoveInventoryItemFromContainerPacket.class","8ada34b5a01230daedf61bfe5db725e6705acd1ea3d4f325b6d3409d86cd10e7"),
+        Map.entry("zombie/network/packets/AddItemToMapPacket.class","5d4063f11363d087813f0a650aca808aa6251433a902c6c0746fd83749868829"),
+        Map.entry("zombie/network/packets/ObjectModDataPacket.class","a97a999f4772f9d5bea657bf9683ef07989ee0c5cbb8e3dcaeaebfd4504b7a8c"),
+        Map.entry("zombie/network/packets/RemoveItemFromSquarePacket.class","1ed0acef92debd7b150879cfa49ba4f6ddcecd88ceae9ea983b1cd93d99e2b27"));
     private static boolean nativeVerified;
     private OrderedCommands() {}
     static void require(boolean condition,String reason){if(!condition)throw new IllegalStateException("Private ordered warehouse command: "+reason);}
@@ -89,10 +93,11 @@ public final class OrderedCommands {
             &&"walk".equals(smallFile(lua.resolve("queue-health-start.txt"))),"private selection markers differ");
         UdpConnection connection=server?GameServer.getConnectionFromPlayer(player):GameClient.connection;
         boolean owned=false;
+        int playerIndex=player.getIndex();
         if(server&&GameServer.IDToPlayerMap.get(player.getOnlineID())==player&&connection!=null) {
             for(int index=0;index<4;index++)if(connection.getPlayerAt(index)==player)owned=true;
-        } else if(!server&&player.isLocalPlayer()&&player.getPlayerNum()>=0&&player.getPlayerNum()<IsoPlayer.players.length
-            &&IsoPlayer.players[player.getPlayerNum()]==player&&GameClient.IDToPlayerMap.get(player.getOnlineID())==player)owned=true;
+        } else if(!server&&player.isLocalPlayer()&&playerIndex>=0&&playerIndex<IsoPlayer.players.length
+            &&IsoPlayer.players[playerIndex]==player&&GameClient.IDToPlayerMap.get(player.getOnlineID())==player)owned=true;
         InetSocketAddress address=connection==null?null:connection.getInetSocketAddress();
         Object options=((KahluaTable)config).rawget("options");
         boolean coopHost=coopHost(server,GameServer.coop,options);
@@ -148,6 +153,12 @@ public final class OrderedCommands {
         require(channel==0||channel==1,"command channel differs");
         try {
             ByteBufferWriter writer=connection.startPacket();writer.put(encoded);
+            // Match PacketType.send's client rate check while the packet lock is held.
+            if (GameClient.client) {
+                long nowMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
+                require(connection.validateRate(PacketTypes.PacketType.ClientCommand, nowMs).isAccepted(),
+                        "native client command rate rejected");
+            }
             connection.endPacket(PRIORITY,RELIABILITY,(byte)channel);
         } catch(Throwable error) {
             connection.cancelPacket();throw error;
@@ -157,7 +168,7 @@ public final class OrderedCommands {
         UdpConnection connection=gate(server,player);protocol(server,player.getUsername(),module,command,args);
         // Validate and seal the entire native payload before acquiring the live
         // network buffer. Serialization cannot dispatch a truncated packet.
-        ByteBuffer encoded=encode(server,player.getPlayerNum(),module,command,args);dispatch(connection,encoded,channel(server,command));
+        ByteBuffer encoded=encode(server,player.getIndex(),module,command,args);dispatch(connection,encoded,channel(server,command));
     }
     @LuaMethod(name="warehouseWalkingOrderedClient",global=true)
     public static boolean client(IsoPlayer player,String module,String command,KahluaTable args)throws Exception{send(false,player,module,command,args);return true;}
