@@ -298,15 +298,33 @@ local function installBody()
     local removeAllMakeup = ownMember(native, "removeAllMakeup")
     if not closure(removeAllMakeup, "ISWashYourself.lua") then return end
     local original = methods.complete
-    local function complete(action, ...)
+    local complete
+    local function ownsBody(action)
         if Proof.matches ~= matches or Proof.closure ~= closure or Proof.own ~= ownMember
             or type(action) ~= "table" or getmetatable(action) ~= class or action.Type ~= class.Type
             or not action.character or not bodyHierarchy() or native.removeAllMakeup ~= removeAllMakeup
-            or action.removeAllMakeup ~= removeAllMakeup then return original(action, ...) end
+            or action.removeAllMakeup ~= removeAllMakeup then return false end
         for name, callback in pairs(methods) do
             local expected = name == "complete" and complete or callback
-            if class[name] ~= expected or action[name] ~= expected then return original(action, ...) end
+            if class[name] ~= expected or action[name] ~= expected then return false end
         end
+        return true
+    end
+    -- The server also checks the native class and the item on both sides
+    -- of removal. Only the reviewed WMI methods may differ from that class.
+    function Rule.matchesBody(action)
+        if not ownsBody(action) then return false end
+        for name, callback in pairs(class) do
+            if type(callback) == "function" and not methods[name] then return false end
+        end
+        for name, callback in pairs(native) do
+            if type(callback) == "function" and not methods[name]
+                and (class[name] ~= callback or action[name] ~= callback) then return false end
+        end
+        return true
+    end
+    complete = function(action, ...)
+        if not ownsBody(action) then return original(action, ...) end
         local snapshot = action.soaps
         local filtered = remainingSoap(action.character, snapshot, false)
         if not filtered then return original(action, ...) end

@@ -57,6 +57,7 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ### 0.2.253
 
+- In Host games, a full WashFix body wash now removes the washed-off makeup from the player's inventory on the client as well as the server. Partial washes keep it equipped.
 - Restore a waiting sheet-rope craft selected from the inventory menu. If the selected sheet disappears before crafting starts, skip that craft and continue independent actions.
 - Cancel an inventory craft only when it still owns the pending action. A copied completion callback can no longer stop another craft.
 - Keep a waiting Neat Crafting batch in place when an input in the player's main inventory disappears or is replaced.

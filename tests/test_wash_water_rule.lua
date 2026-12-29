@@ -91,7 +91,14 @@ local function setup(options)
         getLineNumber = function(frame) return frame.line end
     end
     local rule
-    if not options.unpatched then rule = assert(loadfile(root .. 'PZSurvivorToolkit/WashWaterRule.lua'))() end
+    if not options.unpatched then
+        rule = assert(loadfile(root .. 'PZSurvivorToolkit/WashWaterRule.lua'))()
+        local shared = require
+        require = function(module)
+            if module == 'PZSurvivorToolkit/WashWaterRule' then return rule end
+            return shared(module)
+        end
+    end
     local startupIndex = ownMember(ISWashClothing, '__index')
     local inheritedIndex, inheritedDerive = rawget(ISWashClothing, '__index'), rawget(ISWashClothing, 'derive')
     local startupSafe, startupReason
@@ -174,9 +181,39 @@ local function washBody(options)
     end
     ItemBodyLocation = {MAKE_UP_FULL_FACE = 1, MAKE_UP_EYES = 2, MAKE_UP_EYES_SHADOW = 3, MAKE_UP_LIPS = 4}
     CharacterStat = {UNHAPPINESS = 1}
+    local checkMakeup
     if options.server then
         local remove = ISWashYourself.removeMakeup
-        sendRemoveItemFromContainer = function() error('the fixture wears no makeup') end
+        local inventory, slot = actor:getInventory(), ItemBodyLocation.MAKE_UP_EYES
+        actor.class, inventory.class = 'IsoPlayer', 'ItemContainer'
+        local item = {class = 'Clothing', getID = function() return 7 end,
+            getFullType = function() return 'Base.MakeUp_Crow' end, getBodyLocation = function() return slot end,
+            getContainer = function(self) return self.container end, container = inventory}
+        local worn, present, sent = item, item, 0
+        function inventory:getParent() return actor end
+        function inventory:getContainingItem() return nil end
+        function inventory:getItems() return soapList({present}) end
+        function inventory:getItemById(id) if id == 7 then return present end end
+        function inventory:Remove(actual)
+            assert(actual == item and present == item and worn == nil)
+            present, item.container = nil, nil
+            if options.lateSwap then WMI_WashYourself.complete = function() end end
+        end
+        function actor:getWornItem(location) if location == slot then return worn end end
+        function actor:removeWornItem(actual) assert(actual == item and worn == item); worn = nil end
+        sendRemoveItemFromContainer = function(container, actual)
+            assert(container == inventory and actual == item and not present and not worn)
+            sent = sent + 1
+        end
+        checkMakeup = function()
+            if options.partial then
+                assert(present == item and worn == item and sent == 0, 'partial wash removed makeup')
+            else
+                assert(not present and not worn, 'completed wash left makeup on the server')
+                local expected = (options.lateSwap or options.foreignBody or options.foreignInstance) and 0 or 1
+                assert(sent == expected, 'wrong number of WMI makeup notifications: ' .. tostring(sent))
+            end
+        end
         assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/server/PZSurvivorToolkit/WashMakeupSync.lua'))()
         assert(ISWashYourself.removeMakeup ~= remove, 'server makeup hook did not install')
     end
@@ -185,6 +222,8 @@ local function washBody(options)
         transmitModData = function() end, useFluid = function(_, amount) draws = draws + 1; charged = amount; return amount end}
     local water = options.partial and .5 or 1
     local action = WMI_WashYourself:new(actor, sink, water)
+    if options.foreignBody then WMI_WashYourself.update = function() end end
+    if options.foreignInstance then action.start = function() end end
     assert(action.soaps == captured and action.useSoap == true and action.maxTime > 1)
     current = soapList(options.allMoved and {fresh} or {fresh, retained})
     assert(action:complete() and action.soaps == captured and action.useSoap == true)
@@ -192,8 +231,10 @@ local function washBody(options)
     if options.partial then
         assert(blood > .39 and blood < .41 and dirt > .09 and dirt < .11 and wore == 0)
     else
-        assert(blood < 1 / 255 and dirt < 1 / 255 and wore == 4)
+        assert(blood < 1 / 255 and dirt < 1 / 255)
+        if not checkMakeup then assert(wore == 4) end
     end
+    if checkMakeup then checkMakeup() end
     if options.unpatched then
         assert(moved.uses == 3 and retained.uses == 4 and fresh.uses == 4, 'stock body completion no longer uses the moved bar')
     else
@@ -206,6 +247,9 @@ washBody({unpatched = true})
 washBody({})
 washBody({server = true, allMoved = true})
 washBody({server = true, partial = true})
+washBody({server = true, foreignBody = true})
+washBody({server = true, foreignInstance = true})
+washBody({server = true, lateSwap = true})
 
 local function washWithSoap(options, stains, original, current)
     local f = setup(options)

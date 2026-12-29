@@ -20,17 +20,25 @@ for _, name in ipairs(names) do if type(methods[name]) ~= "function" then return
 local slots = {locations.MAKE_UP_FULL_FACE, locations.MAKE_UP_EYES, locations.MAKE_UP_EYES_SHADOW, locations.MAKE_UP_LIPS}
 if #slots ~= 4 then return end
 local original, kind = methods.removeMakeup, owner.Type
+local rule = WMI_WashYourself and require "PZSurvivorToolkit/WashWaterRule"
+local matchesBody = type(rule) == "table" and rule.matchesBody
 local replacement
 local function live(action)
     if not isServer() or isClient() or ISWashYourself ~= owner or ItemBodyLocation ~= locations
         or sendRemoveItemFromContainer ~= notify or Proof.matches ~= matches or Proof.closure ~= closure
         or owner.Type ~= kind or (owner.__index ~= nil and owner.__index ~= owner)
-        or type(action) ~= "table" or getmetatable(action) ~= owner or action.Type ~= kind then return false end
+        or type(action) ~= "table" then return false end
+    local stock = getmetatable(action) == owner
+    if stock then
+        if action.Type ~= kind then return false end
+    elseif not matchesBody or rule.matchesBody ~= matchesBody or not closure(matchesBody, "WashWaterRule.lua")
+        or not matchesBody(action) then return false end
     if locations.MAKE_UP_FULL_FACE ~= slots[1] or locations.MAKE_UP_EYES ~= slots[2]
         or locations.MAKE_UP_EYES_SHADOW ~= slots[3] or locations.MAKE_UP_LIPS ~= slots[4] then return false end
     for name, callback in pairs(methods) do
         local expected = name == "removeMakeup" and replacement or callback
-        if owner[name] ~= expected or action[name] ~= expected or not closure(callback, "ISWashYourself.lua") then return false end
+        if owner[name] ~= expected or (stock and action[name] ~= expected)
+            or not closure(callback, "ISWashYourself.lua") then return false end
     end
     for name, callback in pairs(owner) do
         if type(callback) == "function" and name ~= "derive" and not methods[name] then return false end
