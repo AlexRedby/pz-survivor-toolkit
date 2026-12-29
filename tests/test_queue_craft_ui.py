@@ -89,6 +89,35 @@ class CraftUIAdapterTests(unittest.TestCase):
         rows[1]['stock']['p4Absent'] = False
         self.assertTrue(self.verify((rows, raw))['issues'])
 
+    def test_explicit_neat_keep_picker_requires_exact_tool_in_each_paid_iteration(self):
+        options = dict(neat_stock_returns=True, neat_keep_picker=True)
+        self.selection.update(cases=['neat-batch'], mode='native', options=options)
+        craft_ui.validate(self.selection)
+        for invalid in (dict(neat_keep_picker=True), dict(options, neat_keep_picker=1)):
+            with self.assertRaises(ValueError):
+                craft_ui.validate(dict(self.selection, options=invalid))
+        with self.assertRaises(ValueError):
+            craft_ui.validate(dict(self.selection, cases=['neat-cancel-active']))
+
+        rows, raw = self.evidence()
+        tools = [item['id'] for item in raw[0][1]['toolMeta']]
+        rows[1].update(stock=dict(p4Absent=True, progressive=True, direct=False, all=False, returnWorker=True),
+                       pickupIds=tools, returnIds=tools)
+        issue = 'Neat Keep picker selection or iteration identity differs: neat-batch'
+        self.assertIn(issue, self.verify((rows, raw))['issues'])
+
+        chosen = tools[0]
+        evidence = dict(callback='NC_InputSwitch_Panel.onItemGroupDoubleClick', id=chosen, kind='Base.Hammer',
+                        snapshotId=chosen, iterationIds=[chosen, chosen])
+        rows[1]['keepPicker'] = evidence
+        result = self.verify((rows, raw))
+        self.assertEqual([], result['issues'])
+        self.assertEqual(evidence, result['outcomes'][0]['outcome']['keepPicker'])
+        for change in (dict(snapshotId=tools[1]), dict(iterationIds=[chosen, tools[1]]), dict(iterationIds=[chosen])):
+            with self.subTest(change=change):
+                rows[1]['keepPicker'] = dict(evidence, **change)
+                self.assertIn(issue, self.verify((rows, raw))['issues'])
+
     def test_neat_preparation_edit_is_a_narrow_toolkit_stock_profile(self):
         selection = dict(self.selection, cases=[craft_ui.PREPARATION_CASE],
                          options={'neat_stock_returns': True})

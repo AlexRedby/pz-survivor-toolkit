@@ -21,6 +21,7 @@ config.routedOutputFixture=require 'QueueNeatRoutedOutput'
 config.placedMoveFixture=require 'QueueNeatWaitingPlacement'
 config.worldMoveFixture=require 'QueueNeatWaitingWorld'
 config.waitingBatchFixture=require 'QueueNeatWaitingBatch'
+config.keepPickerFixture=config.options and config.options.neat_keep_picker and require 'QueueNeatKeepPicker'or nil
 local JSON=require 'QueueHealthEvents'
 local actor=config.actor or 'client1'
 local joined=actor=='client2'
@@ -543,7 +544,14 @@ local function openUI(player,recipe)
     items:add(assert(ids.placement and id==ids.placement.id and state.placed or state.root:getItemById(id)))
    end
   end
-  assert(logic:setManualInputsFor(input,items),'UI explicit input selection rejected')
+  if not config.keepPickerFixture or index~=1 then
+   assert(logic:setManualInputsFor(input,items),'UI explicit input selection rejected')
+  end
+ end
+ if config.keepPickerFixture then
+  local panel=assert(owner.HandCraftPanel)
+  local keep=assert(state.root:getItemById(ids.toolMeta[1].id))
+  config.keepPicker=config.keepPickerFixture.select(panel,recipe:getInputs():get(1),keep)
  end
 end
 local function callbackSnapshot(action)
@@ -772,6 +780,7 @@ local function enqueue(player)
   local batch=owner.progressiveCraftBatch
   assert(batch and batch.useVanillaTransfers==true and batch.allCompatible==BatchCancel.all(case()) and owner.craftTimes==(config.mergedFixture.isCase(case())and 3 or #ids.materials),
    'Neat control did not start the requested vanilla-transfer batch mode')
+  if config.keepPicker then config.keepPickerFixture.capture(config.keepPicker,owner,batch)end
   stockRecipe,stockReturnSeen,callbacks=recipe,false,{}
   if config.mergedFixture.isCase(case())then config.mergedFixture.dispatched(owner,logic,ids,state,recipe);return true end
   if preparationCase()then
@@ -895,7 +904,12 @@ local function observe()
   secondAllocated=secondAllocated or actions[2].action~=nil
   secondStarted=secondStarted or actions[2].craftStarted==true or actions[2]:isStarted()==true
  end
- for i,action in ipairs(actions)do if current==action and action:isStarted()and action:getJobDelta()>0 then progress[i]=true end end
+ for i,action in ipairs(actions)do
+  if current==action and action:isStarted()and action:getJobDelta()>0 then
+   if config.keepPicker and not progress[i]then config.keepPickerFixture.observe(config.keepPicker,action)end
+   progress[i]=true
+  end
+ end
  if current and current.Type=='ISInventoryTransferAction'and current:isStarted()and current:getJobDelta()>0 then
   if ids.materialSource and current.item:getID()==ids.materialSource.id and current.destContainer==state.root then
    picked[ids.materialSource.id]=true;preparationPickups[ids.materialSource.id]=tokenRef(current.toolkitQueueOperation)
@@ -1480,6 +1494,7 @@ local function advance(retain)
  secondAllocated,secondStarted=false,false
  outcomeTrace={};tailProgress=false;evolvedRun=nil;BatchCancel.reset();config.mergedFixture.reset();config.keepReturnFixture.reset();config.pendingReturnFixture.reset()
  stockRecipe,stockReturnSeen=nil,nil
+ config.keepPicker=nil
  preparation,preparationToken,preparationPickups,preparationMembers=nil,nil,nil,nil
  pickupAction,pickupTrace=nil,nil;config.allPreparationWait=nil;config.worldPickupFixture.reset()
  moveRun={}
@@ -1545,6 +1560,7 @@ local function finish()
  if config.pendingReturnFixture.isCase(case())then value.pendingReturns=config.pendingReturnFixture.finish();value.tailProgress=tailProgress end
  if neatStock then
   value.stock={p4Absent=true,progressive=true,direct=false,all=config.batchCancel.all(case()),returnWorker=stockReturnSeen}
+  value.keepPicker=config.keepPicker
   if ids.placement then
    if Placement.retainedCase(case(),getPlayer(),ids.placement)then
     assert(Placement.activeKeptCase(case())or not placementProgress,'Neat kept placed tool ran a native return')

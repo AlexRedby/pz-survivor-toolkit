@@ -99,6 +99,7 @@ CANCEL_CASES = ['context-cancel-active', 'vanilla-cancel-active', 'neat-cancel-a
 POOL_CASES = ['vanilla-missing-batch-pool', 'neat-missing-batch-pool', 'cook-missing-batch-pool']
 PLACED_CASES = ['neat-placed-auto', 'neat-placed-recovery']
 NEAT_STOCK_CASES = {'neat-batch', 'neat-cancel-active', *PLACED_CASES}
+NEAT_KEEP_PICKER_ITERATIONS = {'neat-batch': 2, MOVE_BATCH_WAITING_CASE: 2, WAITING_CASE: 0, BATCH_ALL_CASE: 2}
 FAILURE_CASES = CANCEL_CASES + POOL_CASES + [PREPARATION_CASE, *PICKUP_CASES, *BODY_CASES, WAITING_CASE, OUTPUT_BAG_WAITING_CASE, FLUID_WAITING_CASE, PLACED_WAITING_CASE, *BATCH_CANCEL_CASES]
 EVOLVED_CASE = 'cook-evolved-return'
 STRICT_EVOLVED_CASE = 'cook-evolved-strict'
@@ -386,6 +387,10 @@ def validate(selection):
         raise ValueError('Neat stock profile requires native controls or the Toolkit preparation edit without P4')
     if (set(cases).intersection(PLACED_CASES) or set(cases).intersection(PREPARATION_CASES)) and options.get('neat_stock_returns') is not True:
         raise ValueError('Neat placement and preparation edit cases require the stock Neat profile')
+    keep_picker = options.get('neat_keep_picker', False)
+    if type(keep_picker) is not bool or keep_picker and (options.get('neat_stock_returns') is not True
+                                                         or not set(cases) <= NEAT_KEEP_PICKER_ITERATIONS.keys()):
+        raise ValueError('Neat Keep picker evidence requires stock Neat batch or preparation cases')
     # ZZCraftUI.finish can clean up between merged cases only for later input-ready trials.
     for case in cases[:-1]:
         if case in MERGED_PICKUP_CASES and case not in LATER_INPUT_READY_CASES:
@@ -2242,6 +2247,15 @@ def _outcomes(text):
     return [json.loads(match.group(1)) for match in re.finditer(r'\[CRAFT_UI_TEST\] OUTCOME (.*)', text)]
 
 
+def _keep_picker_valid(row, prep, case):
+    if case not in NEAT_KEEP_PICKER_ITERATIONS or not _prepared_valid(prep, case):
+        return False
+    tool = prep['toolMeta'][0]
+    return craft._same(row.get('keepPicker'), dict(
+        callback='NC_InputSwitch_Panel.onItemGroupDoubleClick', id=tool['id'], kind=tool['kind'],
+        snapshotId=tool['id'], iterationIds=[tool['id']] * NEAT_KEEP_PICKER_ITERATIONS[case]))
+
+
 def verify(root, selection, catalog):
     if any(case in JOINED_CASES for case in selection['cases']):
         validate(selection)
@@ -2259,6 +2273,7 @@ def verify(root, selection, catalog):
     records, raw = events(text), _authority(authority)
     cases, enabled = selection['cases'], selection['mode'] == 'toolkit'
     cancel_pending = selection.get('options', {}).get('cook_strict_cancel_pending') is True
+    keep_picker = selection.get('options', {}).get('neat_keep_picker') is True
     results = [row for row in records if row['event'] == 'case']
     if not complete(selection, 'client1', text):
         issues.append('Missing or duplicate craft UI completion marker')
@@ -2288,6 +2303,8 @@ def verify(root, selection, catalog):
         removal = next((value for marker, value in raw if marker == 'REMOVED' and value.get('case') == case), {})
         case_issues, reason = _case(selection, case, row, prep, receipt, removal)
         issues.extend(case_issues)
+        if keep_picker and not _keep_picker_valid(row, prep, case):
+            issues.append('Neat Keep picker selection or iteration identity differs: ' + case)
         if reason and not enabled:
             failures[case] = reason
         if _prepared_valid(prep, case):
@@ -2336,6 +2353,7 @@ def verify(root, selection, catalog):
             'remaining', 'pickupIds', 'returnIds', 'returnsBeforeRead', 'manualSelect', 'manualInputTypes', 'automaticToolIds',
             *({'cancelProof'} if cancel_pending else set()),
             *({'stock'} if selection.get('options', {}).get('neat_stock_returns') else set()),
+            *({'keepPicker'} if keep_picker else set()),
             *({'preparation', 'tailProgress', 'tokenCancelled'} if case in PREPARATION_CASES else set()),
             *({'placementClient'} if case in (*PLACED_CASES, MOVE_PLACED_WAITING_CASE, PLACED_WAITING_CASE, PENDING_PLACED_KEEP_CASE, PENDING_PLACED_MOVE_CASE, *ACTIVE_PLACED_CASES) else set()),
             *({'keepReturn'} if case in KEEP_RETURN_CASES else set()),

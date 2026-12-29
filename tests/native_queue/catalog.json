@@ -2159,6 +2159,7 @@
         "NeatUI_Framework",
         "MoodleFramework",
         "damnlib",
+        "MVXIVY_UTILS",
         "CleanUI",
         "PZSurvivorToolkit",
         "VHSSkillNameInTooltip",
@@ -2167,7 +2168,6 @@
         "CleanHotBar",
         "Neat_Crafting",
         "Project_Cook",
-        "P4TidyUpMeister",
         "B42MoodleDescriptionsExpanded",
         "DetailedDescriptionsForOccupationsAndTraits",
         "PeekAView",
@@ -2209,8 +2209,8 @@
         "ArcheryNexus",
         "WildernessProgressionArcheryNexusCompanion",
         "EURY_DST",
+        "STEXPERIENCE_B42",
         "Ivmakk_ForagingTooltipExtended",
-        "CustomLightSwitch",
         "JB_BugsInLights",
         "VehicleRepairOverhaul",
         "VehicleSalvageOverhaulB42"
@@ -2377,9 +2377,13 @@
           },
           "option_flags": {
             "handcraft_inventory_menu": false
+          },
+          "option_values": {
+            "handcraft_inventory_loss": null
           }
         },
-        "cancelled-remainder": {
+        "inventory-handcraft": {
+          "scope": "Restore the inventory SheetRope request after cancelling an active meal. Use a fresh logical owner and the selected Sheet. Queue-off stops after original owner cleanup.",
           "mods": [
             "ZombieBuddy",
             "PZToolkitJavaPatches",
@@ -2387,6 +2391,7 @@
             "NeatUI_Framework",
             "MoodleFramework",
             "damnlib",
+            "MVXIVY_UTILS",
             "CleanUI",
             "PZSurvivorToolkit",
             "VHSSkillNameInTooltip",
@@ -2395,7 +2400,6 @@
             "CleanHotBar",
             "Neat_Crafting",
             "Project_Cook",
-            "P4TidyUpMeister",
             "B42MoodleDescriptionsExpanded",
             "DetailedDescriptionsForOccupationsAndTraits",
             "PeekAView",
@@ -2437,8 +2441,288 @@
             "ArcheryNexus",
             "WildernessProgressionArcheryNexusCompanion",
             "EURY_DST",
+            "STEXPERIENCE_B42",
             "Ivmakk_ForagingTooltipExtended",
-            "CustomLightSwitch",
+            "JB_BugsInLights",
+            "VehicleRepairOverhaul",
+            "VehicleSalvageOverhaulB42"
+          ],
+          "checks": {
+            "cancel-active": {
+              "untouched-handcraft": {
+                "effectsVerified": true,
+                "inventoryMenuObserved": true,
+                "tailCompleted": true,
+                "craftRecoveryVerified": true
+              }
+            },
+            "server-authority": {
+              "untouched-handcraft": {
+                "effectsVerified": true,
+                "inventoryMenuObserved": true,
+                "serverAuthorityVerified": true
+              }
+            }
+          },
+          "modes": [
+            "native",
+            "toolkit"
+          ],
+          "option_flags": {
+            "handcraft_inventory_menu": true
+          },
+          "option_values": {
+            "handcraft_inventory_loss": null
+          }
+        },
+        "inventory-handcraft-before-rebind": {
+          "scope": "Restore the inventory SheetRope request after cancelling an active meal. Remove only the selected Sheet at before-rebind and finish the independent reader.",
+          "mods": [
+            "ZombieBuddy",
+            "PZToolkitJavaPatches",
+            "AnimalTrailerSyncMPFix",
+            "NeatUI_Framework",
+            "MoodleFramework",
+            "damnlib",
+            "MVXIVY_UTILS",
+            "CleanUI",
+            "PZSurvivorToolkit",
+            "VHSSkillNameInTooltip",
+            "MPFastForward",
+            "EURY_CONTAINERS",
+            "CleanHotBar",
+            "Neat_Crafting",
+            "Project_Cook",
+            "B42MoodleDescriptionsExpanded",
+            "DetailedDescriptionsForOccupationsAndTraits",
+            "PeekAView",
+            "PZShareMapNotes",
+            "BetterGeneratorInfo",
+            "MapSymbolsPlusDeonHand",
+            "NeatUI_Equipment",
+            "EURY_CLOTHINGINFO",
+            "SpnOpenClothBase",
+            "SpnOpenCloth",
+            "RainCleansBlood",
+            "ImmersiveSnow",
+            "Neat_Building_UIOnly",
+            "EatSmartInt",
+            "Drink_Smart",
+            "WashFix",
+            "Neat_Crafting_AddonXP",
+            "Neat_Building_AddonXP",
+            "SmartRadialMenu",
+            "WashOrRot_MP",
+            "GasPumpIndicator",
+            "MiniHealthPlus",
+            "TheShortcut",
+            "TVRadio_ReInvented",
+            "RealisticDash",
+            "Navigator",
+            "SaucedCarts",
+            "saucedwheelbarrow",
+            "saucedwheelbarrow_Craft",
+            "ZombieVisibilityFix",
+            "PlumbedSinkMainsFix",
+            "FurniturePushPull",
+            "VanillaVehiclesAnimated",
+            "AnimatedVehiclePartsFix",
+            "CarRoofFix",
+            "NepHighBeams",
+            "ReverseDriveLights",
+            "92jeepYJ",
+            "ArcheryNexus",
+            "WildernessProgressionArcheryNexusCompanion",
+            "EURY_DST",
+            "STEXPERIENCE_B42",
+            "Ivmakk_ForagingTooltipExtended",
+            "JB_BugsInLights",
+            "VehicleRepairOverhaul",
+            "VehicleSalvageOverhaulB42"
+          ],
+          "checks": {
+            "lost-before-start": {
+              "untouched-handcraft": {
+                "effectsVerified": true,
+                "inventoryMenuObserved": true,
+                "sheetLossBoundary": "before-rebind",
+                "tailCompleted": true,
+                "craftRecoveryVerified": true
+              }
+            },
+            "server-authority": {
+              "untouched-handcraft": {
+                "effectsVerified": true,
+                "inventoryMenuObserved": true,
+                "sheetLossBoundary": "before-rebind",
+                "serverAuthorityVerified": true
+              }
+            }
+          },
+          "modes": [
+            "toolkit"
+          ],
+          "option_flags": {
+            "handcraft_inventory_menu": true
+          },
+          "option_values": {
+            "handcraft_inventory_loss": "before-rebind"
+          }
+        },
+        "inventory-handcraft-before-allocation": {
+          "scope": "Restore the inventory SheetRope request after cancelling an active meal. Remove only the selected Sheet at before-allocation and finish the independent reader.",
+          "mods": [
+            "ZombieBuddy",
+            "PZToolkitJavaPatches",
+            "AnimalTrailerSyncMPFix",
+            "NeatUI_Framework",
+            "MoodleFramework",
+            "damnlib",
+            "MVXIVY_UTILS",
+            "CleanUI",
+            "PZSurvivorToolkit",
+            "VHSSkillNameInTooltip",
+            "MPFastForward",
+            "EURY_CONTAINERS",
+            "CleanHotBar",
+            "Neat_Crafting",
+            "Project_Cook",
+            "B42MoodleDescriptionsExpanded",
+            "DetailedDescriptionsForOccupationsAndTraits",
+            "PeekAView",
+            "PZShareMapNotes",
+            "BetterGeneratorInfo",
+            "MapSymbolsPlusDeonHand",
+            "NeatUI_Equipment",
+            "EURY_CLOTHINGINFO",
+            "SpnOpenClothBase",
+            "SpnOpenCloth",
+            "RainCleansBlood",
+            "ImmersiveSnow",
+            "Neat_Building_UIOnly",
+            "EatSmartInt",
+            "Drink_Smart",
+            "WashFix",
+            "Neat_Crafting_AddonXP",
+            "Neat_Building_AddonXP",
+            "SmartRadialMenu",
+            "WashOrRot_MP",
+            "GasPumpIndicator",
+            "MiniHealthPlus",
+            "TheShortcut",
+            "TVRadio_ReInvented",
+            "RealisticDash",
+            "Navigator",
+            "SaucedCarts",
+            "saucedwheelbarrow",
+            "saucedwheelbarrow_Craft",
+            "ZombieVisibilityFix",
+            "PlumbedSinkMainsFix",
+            "FurniturePushPull",
+            "VanillaVehiclesAnimated",
+            "AnimatedVehiclePartsFix",
+            "CarRoofFix",
+            "NepHighBeams",
+            "ReverseDriveLights",
+            "92jeepYJ",
+            "ArcheryNexus",
+            "WildernessProgressionArcheryNexusCompanion",
+            "EURY_DST",
+            "STEXPERIENCE_B42",
+            "Ivmakk_ForagingTooltipExtended",
+            "JB_BugsInLights",
+            "VehicleRepairOverhaul",
+            "VehicleSalvageOverhaulB42"
+          ],
+          "checks": {
+            "lost-before-start": {
+              "untouched-handcraft": {
+                "effectsVerified": true,
+                "inventoryMenuObserved": true,
+                "sheetLossBoundary": "before-allocation",
+                "tailCompleted": true,
+                "craftRecoveryVerified": true
+              }
+            },
+            "server-authority": {
+              "untouched-handcraft": {
+                "effectsVerified": true,
+                "inventoryMenuObserved": true,
+                "sheetLossBoundary": "before-allocation",
+                "serverAuthorityVerified": true
+              }
+            }
+          },
+          "modes": [
+            "toolkit"
+          ],
+          "option_flags": {
+            "handcraft_inventory_menu": true
+          },
+          "option_values": {
+            "handcraft_inventory_loss": "before-allocation"
+          }
+        },
+        "cancelled-remainder": {
+          "mods": [
+            "ZombieBuddy",
+            "PZToolkitJavaPatches",
+            "AnimalTrailerSyncMPFix",
+            "NeatUI_Framework",
+            "MoodleFramework",
+            "damnlib",
+            "MVXIVY_UTILS",
+            "CleanUI",
+            "PZSurvivorToolkit",
+            "VHSSkillNameInTooltip",
+            "MPFastForward",
+            "EURY_CONTAINERS",
+            "CleanHotBar",
+            "Neat_Crafting",
+            "Project_Cook",
+            "B42MoodleDescriptionsExpanded",
+            "DetailedDescriptionsForOccupationsAndTraits",
+            "PeekAView",
+            "PZShareMapNotes",
+            "BetterGeneratorInfo",
+            "MapSymbolsPlusDeonHand",
+            "NeatUI_Equipment",
+            "EURY_CLOTHINGINFO",
+            "SpnOpenClothBase",
+            "SpnOpenCloth",
+            "RainCleansBlood",
+            "ImmersiveSnow",
+            "Neat_Building_UIOnly",
+            "EatSmartInt",
+            "Drink_Smart",
+            "WashFix",
+            "Neat_Crafting_AddonXP",
+            "Neat_Building_AddonXP",
+            "SmartRadialMenu",
+            "WashOrRot_MP",
+            "GasPumpIndicator",
+            "MiniHealthPlus",
+            "TheShortcut",
+            "TVRadio_ReInvented",
+            "RealisticDash",
+            "Navigator",
+            "SaucedCarts",
+            "saucedwheelbarrow",
+            "saucedwheelbarrow_Craft",
+            "ZombieVisibilityFix",
+            "PlumbedSinkMainsFix",
+            "FurniturePushPull",
+            "VanillaVehiclesAnimated",
+            "AnimatedVehiclePartsFix",
+            "CarRoofFix",
+            "NepHighBeams",
+            "ReverseDriveLights",
+            "92jeepYJ",
+            "ArcheryNexus",
+            "WildernessProgressionArcheryNexusCompanion",
+            "EURY_DST",
+            "STEXPERIENCE_B42",
+            "Ivmakk_ForagingTooltipExtended",
             "JB_BugsInLights",
             "VehicleRepairOverhaul",
             "VehicleSalvageOverhaulB42"

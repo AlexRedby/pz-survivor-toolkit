@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import shutil
 
-from .. import placement, report
+from .. import fixture_java, placement, report
 from .recovery_selection import validate as validate_recovery_selection
 from .tv_controls import MODS, _close, _duration, _ids, _number
 
@@ -12,6 +12,8 @@ CASES = ('movement-cancel', 'clear-queue')
 CONSUMPTION = 'untouched-consumption'
 HANDCRAFT = 'untouched-handcraft'
 HANDCRAFT_INVENTORY_MENU = 'handcraft_inventory_menu'
+HANDCRAFT_INVENTORY_LOSS = 'handcraft_inventory_loss'
+HANDCRAFT_LOSS_BOUNDARIES = ('before-rebind', 'before-allocation')
 ITEM_CASES = (CONSUMPTION, HANDCRAFT)
 PREFIX = '[QUEUE_RECOVERY] '
 ORIGINAL = ['front', 'volume', 'tail']
@@ -26,6 +28,23 @@ def _item_scenario(case, scope):
     })
 
 
+def _inventory_scenario(loss=None):
+    observed = dict(effectsVerified=True, inventoryMenuObserved=True)
+    if loss:
+        observed['sheetLossBoundary'] = loss
+    checks = {
+        'lost-before-start' if loss else 'cancel-active': {
+            HANDCRAFT: dict(observed, tailCompleted=True, craftRecoveryVerified=True)},
+        'server-authority': {HANDCRAFT: dict(observed, serverAuthorityVerified=True)},
+    }
+    return dict(
+        scope=('Restore the inventory SheetRope request after cancelling an active meal. '
+               + (f'Remove only the selected Sheet at {loss} and finish the independent reader.' if loss else
+                  'Use a fresh logical owner and the selected Sheet. Queue-off stops after original owner cleanup.')),
+        mods=list(MODS), checks=checks, modes=['toolkit'] if loss else ['native', 'toolkit'],
+        option_flags={HANDCRAFT_INVENTORY_MENU: True}, option_values={HANDCRAFT_INVENTORY_LOSS: loss})
+
+
 def definitions():
     checks = {name: {case: {'effectsVerified': True, 'serverAuthorityVerified': True} for case in CASES}
               for name in ('success-queued', 'server-authority')}
@@ -33,7 +52,9 @@ def definitions():
         'scenario_actions': {
             CONSUMPTION: _item_scenario(CONSUMPTION, 'Clear during an active meal. Only untouched carried cereal, water and an independent reader may resume once. Native control stops without Restore.'),
             HANDCRAFT: dict(_item_scenario(HANDCRAFT, 'Clear during an active meal. Only the untouched root Sheet, SheetRope recipe and an independent reader may resume once. Native control stops without Restore.'),
-                            option_flags={HANDCRAFT_INVENTORY_MENU: False}),
+                            option_flags={HANDCRAFT_INVENTORY_MENU: False}, option_values={HANDCRAFT_INVENTORY_LOSS: None}),
+            'inventory-handcraft': _inventory_scenario(),
+            **{'inventory-handcraft-' + loss: _inventory_scenario(loss) for loss in HANDCRAFT_LOSS_BOUNDARIES},
             'cancelled-remainder': {'mods': list(MODS), 'checks': checks,
             'scope': 'Two ordered full-selected-pack fresh macOS SP/menu-Host cases: public native StopAllActionQueueWalking and native ISTimedActionQueue.clear. Restore a progressed native skill reader plus untouched TV volume and independent reader once through the public Toolkit recovery API, after actual Java drain. Completed TV prefix never repeats. Queue-off controls retain cancellation with no recovery history. Exact inventory/pages/device identities, unchanged native durations and ordered native Host control receipts. Programmatic entrypoints; no physical-key, mouse or rendering claim.'}},
         'cases': [dict(id=case, producer='fixture', capability='effect', kinds=['sp', 'mp'],
@@ -48,12 +69,20 @@ def validate(selection):
     menu = options.get(HANDCRAFT_INVENTORY_MENU, False)
     if type(menu) is not bool or menu and (selected != [HANDCRAFT] or options.get('seed_run')):
         raise ValueError('Inventory menu craft observation requires an explicit fresh untouched-handcraft run')
+    if HANDCRAFT_INVENTORY_LOSS in options and (not menu or selection['mode'] != 'toolkit'
+            or options[HANDCRAFT_INVENTORY_LOSS] not in HANDCRAFT_LOSS_BOUNDARIES):
+        raise ValueError('Inventory menu craft loss requires Toolkit and one exact preallocation boundary')
+
+
+def _observe_drink(selection):
+    return selection.get('kind') == 'mp' and selection.get('cases') == [CONSUMPTION]
 
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
+    probe = [root / 'queue-recovery/java/DrinkProgress.java', Path(fixture_java.__file__)] if _observe_drink(selection) else []
     return [Path(__file__).with_name('tv_controls.py'), Path(__file__).with_name('recovery_selection.py'),
-            Path(placement.__file__),
+            Path(placement.__file__), *probe,
             *sorted((root / 'queue-recovery').rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
             root / 'health/shared/QueueHealthEvents.lua', root / 'support/QueueEnergyPlacement.lua']
 
@@ -68,6 +97,10 @@ def stage(project, output, game, jdk, selection, locations, runtime):
         shutil.copy2(root / 'health/shared/QueueHealthEvents.lua', lua / 'shared')
     runtime.setdefault('fixture', {}).update(server_ready='[STARTUP_TEST] SERVER_READY',
         failure_markers=['[QUEUE_TEST] FAIL queue-recovery'], sandbox={'Zombies': 6, 'MinutesPerPage': 2.0})
+    if _observe_drink(selection):
+        fixture_java.stage(root / 'queue-recovery/java/DrinkProgress.java', Path(output) / 'drink-progress', game, jdk,
+                           runtime, name='QueueRecoveryDrinkProbe', package='org.pzsurvivortoolkit.recoveryfixture',
+                           title='Disposable drink event observation')
 
 
 def _raw(text, marker):
@@ -323,7 +356,7 @@ CRAFT_ACTIONS = dict(active='ISEatFoodAction', craft='ISHandcraftAction', tail='
 PORTION = .25
 
 
-def _item_snapshot(snapshot, identities, case, crafted=False):
+def _item_snapshot(snapshot, identities, case, crafted=False, lost=False):
     fields = {'case', 'carried', 'hands', 'items'}
     if case == HANDCRAFT:
         fields.add('output')
@@ -341,7 +374,7 @@ def _item_snapshot(snapshot, identities, case, crafted=False):
         return False
     for name, item in snapshot['items'].items():
         identity = identities[name]
-        if crafted and name == 'craft':
+        if (crafted or lost) and name == 'craft':
             if item is not False or identity['id'] in snapshot['carried']:
                 return False
             continue
@@ -368,27 +401,63 @@ def _item_snapshot(snapshot, identities, case, crafted=False):
     return True
 
 
-def check_inventory_menu(menu, sheet_id):
-    if not isinstance(menu, dict) or set(menu) != {'pending', 'cleanup', 'recoveryCrafts'}:
+def _exact(value, expected):
+    return isinstance(value, dict) and value.keys() == expected.keys() and all(
+        type(value[key]) is type(item) and value[key] == item for key, item in expected.items())
+
+
+def check_inventory_menu(menu, sheet_id, decoy_id, enabled, loss):
+    if not isinstance(menu, dict) or set(menu) != {'pending', 'cleanup', 'recoveryCrafts', 'rebound', 'freshCleanup', 'loss'}:
         return False
     pending = menu['pending']
     if not isinstance(pending, dict):
         return False
     expected = dict(method='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp', cleanUI=True,
                     builderLine=3830, completionLine=3946, recipe='Base.CraftSheetRope', sheetId=sheet_id,
-                    nativeTime=250, exactOwner=True, waiting=True, rootSelection=True, protectedReason='unsupported',
-                    independentTail=True)
+                    nativeTime=250, exactOwner=True, waiting=True, rootSelection=True,
+                    recovery='inventory-handcraft' if enabled else 'unsupported', independentTail=True)
     if any(pending.get(key) != value or type(pending[key]) is not type(value) for key, value in expected.items()):
         return False
     if (set(pending) != set(expected) | {'producer', 'actualSlot'} or pending['producer'] not in
             ('TorchRefillReturn.lua', 'ISInventoryPaneContextMenu.lua')
             or type(pending['actualSlot']) is not int or pending['actualSlot'] <= 0):
         return False
-    cleanup = menu['cleanup']
-    return (isinstance(cleanup, dict) and set(cleanup) == {
-                'oldOwnerInactive', 'oldOwnerSlotCleared', 'oldOwnerRetired', 'originalBodyUnallocated'}
-            and all(value is True for value in cleanup.values())
-            and type(menu['recoveryCrafts']) is int and menu['recoveryCrafts'] == 0)
+    rebind = enabled and loss != 'before-rebind'
+    started = rebind and not loss
+    if not _exact(menu['cleanup'], dict(oldOwnerInactive=True, oldOwnerSlotCleared=True,
+                                       oldOwnerRetired=True, originalBodyUnallocated=True, stops=1)):
+        return False
+    if type(menu['recoveryCrafts']) is not int or menu['recoveryCrafts'] != int(rebind):
+        return False
+    if rebind:
+        if (not _exact(menu['rebound'], dict(sheetId=sheet_id, distinctOwner=True, distinctOperation=True,
+                         exactOwner=True, unallocated=True, independentTail=True, rootOnly=True, nativeTime=250))
+                or not _exact(menu['freshCleanup'], dict(inactive=True, slotCleared=True, stops=1, started=started,
+                            nativeLogicDistinct=started, cancelledBeforeAllocation=not started))):
+            return False
+    elif menu['rebound'] is not False or menu['freshCleanup'] is not False:
+        return False
+    if not loss:
+        return menu['loss'] is False
+    return _exact(menu['loss'], dict(case=HANDCRAFT, boundary=loss, sheetId=sheet_id, decoyId=decoy_id, exactRemoval=True))
+
+
+def _drink_peak(debit, original, enabled):
+    if (not isinstance(debit, dict) or set(debit) != {'actor', 'id', 'actions', 'events', 'portion', 'initial', 'peak', 'after'}
+            or debit['actor'] != 'client1' or type(debit['id']) is not int or debit['id'] != original['id']
+            or type(debit['actions']) is not int or debit['actions'] != int(enabled)
+            or type(debit['events']) is not int or not all(_number(debit[k]) for k in ('initial', 'after', 'portion', 'peak'))
+            or debit['initial'] != original['amount'] or debit['initial'] != .5 or original['capacity'] != 1
+            or debit['portion'] != (PORTION if enabled else 0)):
+        return None
+    if not enabled:
+        return 0 if debit['events'] == debit['peak'] == 0 and debit['after'] == original['amount'] else None
+    peak = debit['peak']
+    if (debit['events'] <= 0 or peak <= 0 or original['amount'] * PORTION * (peak - 1) > .01
+            or abs(debit['after'] - original['amount'] * (1 - PORTION * peak)) >= .00001):
+        return None
+    # complete() requests 1.0, but cannot undo a larger native animation debit.
+    return max(1, peak)
 
 
 def check_item_recovery(row, case, selection, prepared, authority_baseline, verified, acks):
@@ -396,7 +465,8 @@ def check_item_recovery(row, case, selection, prepared, authority_baseline, veri
     enabled = selection['mode'] == 'toolkit'
     craft = case == HANDCRAFT
     inventory_menu = craft and selection.get('options', {}).get(HANDCRAFT_INVENTORY_MENU) is True
-    crafted = craft and enabled and not inventory_menu
+    loss = selection.get('options', {}).get(HANDCRAFT_INVENTORY_LOSS, False) if inventory_menu else False
+    crafted = craft and enabled and not loss
     item_types, action_types = (CRAFT_TYPES, CRAFT_ACTIONS) if craft else (CONSUMABLE_TYPES, CONSUMABLE_ACTIONS)
     try:
         if (row['ids'] != prepared or prepared['case'] != case or prepared['mode'] != selection['mode']
@@ -410,12 +480,12 @@ def check_item_recovery(row, case, selection, prepared, authority_baseline, veri
         initial, baseline, final = prepared['input'], row['baseline'], row['client']
         identities = prepared['items']
         if inventory_menu:
-            if not check_inventory_menu(row.get('inventoryMenu'), identities['craft']['id']):
-                errors.append('Missing actual CleanUI choice, exact waiting owner and old owner cleanup')
+            if not check_inventory_menu(row.get('inventoryMenu'), identities['craft']['id'], identities['decoy']['id'], enabled, loss):
+                errors.append('Missing exact menu selection, original/fresh owners or input-loss evidence')
         elif 'inventoryMenu' in row:
             errors.append('Inventory menu evidence belongs to the explicit observation variant')
         if (not all(_item_snapshot(snapshot, identities, case) for snapshot in (initial, baseline, authority_baseline))
-                or not all(_item_snapshot(snapshot, identities, case, crafted) for snapshot in (final, verified))):
+                or not all(_item_snapshot(snapshot, identities, case, crafted, bool(loss)) for snapshot in (final, verified))):
             return ['Missing exact item snapshots']
         expected_carried = list(initial['carried'])
         if crafted:
@@ -425,6 +495,8 @@ def check_item_recovery(row, case, selection, prepared, authority_baseline, veri
             expected_carried.remove(identities['craft']['id'])
             expected_carried.append(output_id)
             expected_carried.sort()
+        if loss:
+            expected_carried.remove(identities['craft']['id'])
         if (baseline != authority_baseline or final != verified or row['server'] != verified
                 or baseline['carried'] != initial['carried'] or final['carried'] != expected_carried
                 or baseline['hands'] != initial['hands'] or final['hands'] != initial['hands']
@@ -439,17 +511,25 @@ def check_item_recovery(row, case, selection, prepared, authority_baseline, veri
                 or middle['active']['favorite'] is not start['active']['favorite']):
             errors.append('Untouched inputs changed before Restore')
         expected = {name: dict(item) for name, item in middle.items()}
+        progress = 1
+        if _observe_drink(selection):
+            progress = _drink_peak(row.get('drinkDebit'), middle['drink'], enabled)
+            if progress is None:
+                return errors + ['Missing or inconsistent exact server drink progress']
+        elif 'drinkDebit' in row:
+            errors.append('Unexpected server drink observation')
         if enabled:
-            if crafted:
+            if crafted or loss:
                 expected['craft'] = False
             elif not craft:
                 expected['food']['remaining'] -= PORTION * middle['food']['base']
-                expected['drink']['amount'] *= 1 - PORTION
+                expected['drink']['amount'] *= 1 - PORTION * progress
             expected['tail'].update(pages=middle['tail']['total'], characterPages=middle['tail']['total'])
         for name, physical in end.items():
             wanted = expected[name]
             same = physical is False if wanted is False else all(
-                _close(physical[key], value) if key in ('remaining', 'amount') else physical[key] == value
+                abs(physical[key] - value) < .00001 if key == 'amount'
+                else _close(physical[key], value) if key == 'remaining' else physical[key] == value
                 for key, value in wanted.items())
             if not same:
                 errors.append('Wrong exact final effects for ' + name)
@@ -461,12 +541,11 @@ def check_item_recovery(row, case, selection, prepared, authority_baseline, veri
         recovery = row['recovery']
         expected_recovery = dict(available=enabled, restored=enabled, historyAbsent=True)
         if enabled:
-            skipped = 2 if inventory_menu else 1
-            expected_recovery.update(duplicateRejected=True, skipped=skipped, count=len(action_types)-skipped)
+            expected_recovery.update(duplicateRejected=True, skipped=1, count=len(action_types)-1)
         if set(recovery) != set(expected_recovery) or any(
                 type(recovery[key]) is not type(value) or recovery[key] != value for key, value in expected_recovery.items()):
             errors.append('Public one-shot recovery result differs')
-        names = ['active', 'tail'] if inventory_menu and enabled else list(action_types) if enabled else ['active']
+        names = ['active', 'tail'] if loss else list(action_types) if enabled else ['active']
         if len(row['order']) != len(names):
             errors.append('Wrong number of native action starts')
         else:
@@ -493,6 +572,14 @@ def verify(root, selection, catalog):
         setups = [r for r in events if r.get('event') == 'setup']; rows = [r for r in events if r.get('event') == 'case']
         completed = [r for r in events if r.get('event') == 'complete']
         cases = selection['cases']
+        debits = _raw(authority, 'DRINK_DEBIT')
+        if _observe_drink(selection):
+            positions = [authority.find(PREFIX + marker + ' ') for marker in ('BASELINE', 'DRINK_DEBIT', 'VERIFIED')]
+            if (len(rows) != 1 or len(debits) != 1 or not _exact(debits[0], rows[0].get('drinkDebit', {}))
+                    or not 0 <= positions[0] < positions[1] < positions[2] or _raw(text, 'DRINK_DEBIT')):
+                issues.append('Missing, duplicate or mismatched server drink receipt')
+        elif debits:
+            issues.append('Unexpected server drink receipt')
         inventory_menu = selection.get('options', {}).get(HANDCRAFT_INVENTORY_MENU) is True
         if inventory_menu:
             menu = rows[0].get('inventoryMenu') if len(rows) == 1 else None
@@ -500,6 +587,28 @@ def verify(root, selection, catalog):
             if (not isinstance(menu, dict) or pending != [menu.get('pending')] or cleaned != [menu.get('cleanup')]
                     or not 0 <= text.find(PREFIX + 'MENU_PENDING ') < text.find(PREFIX + 'MENU_OWNER_CLEANED ')):
                 issues.append('Missing or unordered separate menu selection and original-owner cleanup receipts')
+            if isinstance(menu, dict):
+                count = bool(menu.get('rebound'))
+                fresh, settled = (_raw(text, marker) for marker in ('MENU_REBOUND', 'MENU_FRESH_CLEANED'))
+                if fresh != ([menu['rebound']] if count else []) or settled != ([menu['freshCleanup']] if count else []):
+                    issues.append('Missing or duplicated exact fresh owner receipts')
+                expected = ([menu['loss']] if menu.get('loss') else [])
+                if _raw(text, 'CLIENT_SHEET_LOST') != expected or _raw(authority, 'AUTHORITY_SHEET_LOST') != expected:
+                    issues.append('Missing exact staged Sheet loss on the client and authority')
+                if count:
+                    order = ['MENU_OWNER_CLEANED', 'MENU_REBOUND']
+                    if expected:
+                        order.append('CLIENT_SHEET_LOST')
+                    order += ['MENU_FRESH_CLEANED', 'COMPLETE']
+                else:
+                    order = ['MENU_OWNER_CLEANED', 'CLIENT_SHEET_LOST', 'COMPLETE'] if expected else []
+                positions = [text.find(PREFIX + marker + ' ') for marker in order]
+                if -1 in positions or positions != sorted(positions):
+                    issues.append('Fresh owner and staged loss receipts out of order')
+                if expected:
+                    positions = [authority.find(PREFIX + marker + ' ') for marker in ('BASELINE', 'AUTHORITY_SHEET_LOST', 'VERIFIED')]
+                    if not 0 <= positions[0] < positions[1] < positions[2]:
+                        issues.append('Authority loss is outside the unspent baseline and final snapshots')
         if len(cases) == 1 and cases[0] in ITEM_CASES:
             markers = [authority.find(PREFIX + marker + ' ') for marker in ('PREPARED', 'BASELINE', 'VERIFIED')]
             if not 0 <= markers[0] < markers[1] < markers[2]:
@@ -531,7 +640,11 @@ def verify(root, selection, catalog):
             outcome = dict(effectsVerified=not errors, serverAuthorityVerified=not errors,
                            tailCompleted=not errors and selection['mode']=='toolkit')
             if inventory_menu:
-                outcome.update(inventoryMenuObserved=not errors, craftRecoveryUnavailable=not errors)
+                outcome.update(inventoryMenuObserved=not errors,
+                               craftRecoveryVerified=not errors and selection['mode']=='toolkit',
+                               craftRecoveryUnavailable=not errors and selection['mode']=='native')
+                if not errors and menu['loss']:
+                    outcome['sheetLossBoundary'] = menu['loss']['boundary']
             outcomes.append(dict(actor='client1', case=case, status='failed' if errors else 'passed', reason='; '.join(errors),
                                  outcome=outcome))
         if any(a.get('case') not in cases for a in acks): issues.append('Unknown-case native receipt')
@@ -542,4 +655,4 @@ def verify(root, selection, catalog):
         'Programmatic native movement-stop/full-clear entrypoints; no physical keyboard/mouse or rendering claim.',
         'Idle recovery preview observes natural UI callbacks without replacing action lifecycles; Wishlist uses public requests, native collapse/title-hover callbacks and first-post-draw freshness. Operation counts are not CPU/FPS timing or large-inventory native stress; no second-player revocation coverage is implied.',
         'Fresh one-client selected-pack macOS SP/menu Host, adjacent powered TV and root skill books in the original bank.',
-        'Untouched item banks use root native singletons, exact clean-water and ordinary food doses or manual stock sheet-rope crafting, an active cancelled meal and a root book tail. Scope excludes cutlery, crafting UI callbacks, bag/floor preparation and partial replay.']})
+        'Untouched item banks use root native singletons, exact clean-water and ordinary food doses or manual stock sheet-rope crafting, an active cancelled meal and a root book tail. Inventory menu variants check an exact untouched root Sheet, fresh context cleanup and separately staged input loss. Scope excludes cutlery, Neat batches, bag/floor preparation and partial replay.']})
