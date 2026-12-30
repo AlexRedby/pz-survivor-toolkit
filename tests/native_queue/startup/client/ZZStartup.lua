@@ -20,11 +20,18 @@ Events.OnMainMenuEnter.Add(function()
  if config.kind~='mp' or connecting or isClient() then return end
  local reader=assert(getFileReader('smoke-user.txt',false));local user=reader:readLine();reader:close()
  -- The lifecycle fixture owns the second connection after an actual menu exit.
- if user=='client2' and config.cases and #config.cases==1 and config.cases[1]=='lease_lifecycle' then
-  local reader=getFileReader('cart-lease-lifecycle-rejoin.txt',false)
-  local checkpoint=reader and reader:readLine()
-  if reader then reader:close() end
-  if checkpoint=='pending' or checkpoint=='connecting' then return end
+ if user=='client2' and config.cases and #config.cases==1 then
+  local case=config.cases[1]
+  local checkpointFile
+  if case=='lease_lifecycle' then checkpointFile='cart-lease-lifecycle-rejoin.txt' end
+  if config.suite=='mod-tool-restoration' and case=='animal-milk-peers'
+    and config.options.milk_peer_variant=='late' then checkpointFile='queue-animal-milk-rejoin.txt' end
+  if checkpointFile then
+   local reader=getFileReader(checkpointFile,false)
+   local checkpoint=reader and reader:readLine()
+   if reader then reader:close() end
+   if checkpoint=='pending' or checkpoint=='connecting' then return end
+  end
  end
  if host and user=='client1' then
   if hostOwner then return end

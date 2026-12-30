@@ -1,6 +1,5 @@
 """Bind borrowed-return equipment measurements to the unchanged live action trajectory."""
 import json
-import math
 import re
 from statistics import median
 
@@ -26,6 +25,10 @@ def _count(value):
     return type(value) is int and 0 <= value <= 1_000_000
 
 
+def _milliseconds(value):
+    return type(value) in (int, float) and 0 <= value < 1_000_000
+
+
 def _timing(value):
     if (type(value) is not dict or set(value) != {'decision', 'samples'}
             or type(value['decision']) is not dict or set(value['decision']) != DECISION):
@@ -39,20 +42,23 @@ def _timing(value):
                    for field in ('to', 'first', 'last'))
             or type(samples) is not list or len(samples) != 20):
         return None
-    elapsed, allocations = [], []
+    elapsed, allocations, cpu_times = [], [], []
     for sample in samples:
-        if type(sample) is not dict or set(sample) != {'elapsedMs', 'allocatedBytes'}:
+        if type(sample) is not dict or set(sample) != {'elapsedMs', 'allocatedBytes', 'cpuMs'}:
             return None
-        time, allocation = sample['elapsedMs'], sample['allocatedBytes']
-        if (type(time) not in (int, float) or not 0 <= time < 1_000_000 or not math.isfinite(time)
+        time, allocation, cpu = sample['elapsedMs'], sample['allocatedBytes'], sample['cpuMs']
+        if (not _milliseconds(time) or (cpu is not False and not _milliseconds(cpu))
                 or (allocation is not False and (type(allocation) is not int or allocation < 0))):
             return None
         elapsed.append(time)
         if allocation is not False:
             allocations.append(allocation)
-    if allocations and len(allocations) != len(samples):
+        if cpu is not False:
+            cpu_times.append(cpu)
+    if any(values and len(values) != len(samples) for values in (allocations, cpu_times)):
         return None
-    return dict(decision=decision, medianMs=median(elapsed), allocatedMedianBytes=median(allocations) if allocations else None)
+    return dict(decision=decision, medianMs=median(elapsed), allocatedMedianBytes=median(allocations) if allocations else None,
+                cpuMedianMs=median(cpu_times) if cpu_times else None)
 
 
 def _match_trajectory(receipt, row):
@@ -78,9 +84,10 @@ def _match_trajectory(receipt, row):
 
 
 def _validate(receipt, row, selection):
-    expected = dict(schema=1, scope='live-borrowed-return-equipment-decision', kind=selection['kind'], mode=selection['mode'],
+    expected = dict(schema=2, scope='live-borrowed-return-equipment-decision', kind=selection['kind'], mode=selection['mode'],
         readOnly=True, trajectoryUnchanged=True, observerRestoredBeforeTiming=True, timer='System.nanoTime',
-        allocationScope='current-jvm-thread-lua-invocation', warmup=3, measuredSamples=20, assessment='not-assessed')
+        allocationScope='current-jvm-thread-lua-invocation', cpuTimer='ThreadMXBean.getCurrentThreadCpuTime',
+        cpuScope='current-jvm-thread-lua-invocation', warmup=3, measuredSamples=20, assessment='not-assessed')
     if (set(receipt) != set(expected) | {'case', 'current', 'currentNative', 'equip', 'returned', 'pickupSequence',
             'returnSequence', 'equipSequence', 'itemId', 'queueCount', 'source', 'loan', 'sourceEvidence', 'trace', 'timing'}
             or any(type(receipt.get(k)) is not type(v) or receipt[k] != v for k, v in expected.items())
@@ -132,8 +139,11 @@ def _validate(receipt, row, selection):
             issues.append(f'Malformed actual Lua call counts ({name})')
             continue
         measured = _timing(timing[name])
+        if not measured:
+            issues.append(f'Malformed or incomplete clean equipment samples ({name})')
+            continue
         normal = metrics.get(name, {}).get('firstDecision', {})
-        if not measured or any(measured['decision'][key] != normal.get(key) for key in ('allowed', 'reason')):
+        if any(measured['decision'][key] != normal.get(key) for key in ('allowed', 'reason')):
             issues.append(f'Clean equipment timing differs from the original natural bank ({name})')
             continue
         count = call['roles']
@@ -143,6 +153,8 @@ def _validate(receipt, row, selection):
         if not enabled and (measured['decision']['reason'] != 'unavailable' or count['returnExecutionSupported']):
             issues.append(f'Queue-off equipment decision exceeded its disabled scope ({name})')
         results[name] = dict(measured, counts=call)
+    if len({result['cpuMedianMs'] is None for result in results.values()}) > 1:
+        return issues + ['Incomplete calling-thread CPU samples across equipment entry points'], {}
     return issues, results
 
 

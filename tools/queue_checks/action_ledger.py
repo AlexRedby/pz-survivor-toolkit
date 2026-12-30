@@ -41,7 +41,8 @@ SCOPES = {
         ('native equipment', 'native equipment events', 'ActionQueueSettlement and provider'),
         'Keep unverified hotbar, activation, drop, proxy and heavy-item effects protected.',
         'test_action_queue_equip test_action_queue_prepared_equip',
-        'equipment/equip-hands magazine-unload/native-equip-edit', 'book-controls'),
+        'equipment/equip-hands magazine-unload/native-equip-edit vehicle-part-restoration/equip-repeated-wrench',
+        'book-controls'),
     'world-setter': _scope(
         'ISRadioAction', 'v1, adjacent device setter', 'unchanged',
         'world device, state field, position', 'exact device before dispatch',
@@ -74,7 +75,8 @@ SCOPES = {
         ('native handcraft', 'native recipe and output', 'native craft and provider'),
         'Require separate proof for replacement, dynamic inputs and loss after enqueue.',
         'test_action_queue_craft test_action_queue_recovery_adapters',
-        'queue-recovery/untouched-handcraft'),
+        'queue-recovery/untouched-handcraft queue-recovery/inventory-handcraft '
+        'queue-recovery/inventory-handcraft-before-rebind queue-recovery/inventory-handcraft-before-allocation'),
     'magazine': _scope(
         'ISUnloadBulletsFromMagazine', 'v1, pending root magazine', 'external',
         'exact magazine, ammo count, per-round output', 'fixed item',
@@ -148,7 +150,8 @@ SCOPES = {
         'no repair replay',
         ('native repair', 'native part condition and material consumption', 'native preparation and provider'),
         'Require exact preparation, root doses and authoritative part identity before replacing the legacy checks.',
-        'test_action_queue_vehicle_repair test_action_queue_repair', ''),
+        'test_action_queue_vehicle_repair test_action_queue_repair',
+        'vehicle-part-restoration/repair-installed-identity-cleanui vehicle-part-restoration/repair-installed-identity-stock'),
     'carried-repair': _scope(
         'ISFixAction', 'bounded pending carried repair', 'native',
         'broken item, selected donor, preparation and usable remainder',
@@ -177,7 +180,20 @@ SCOPES = {
         ('native grooming', 'native appearance and costs', 'ActionQueueRestoration'),
         'Require separate replacement, equipment-history and active checkpoint proofs.',
         'test_action_queue_grooming test_action_queue_grooming_recovery test_action_queue_razor_restoration',
-        'grooming-cancel/native-haircut grooming-recovery/singleton-beard-remainder'),
+        'grooming-cancel/native-haircut grooming-recovery/singleton-beard-remainder razor-restoration/borrowed-razor'),
+    'primitive-bow-iron-nock': _scope(
+        'WPANC_NockArrowAction', 'observed native inventory nock and pre-debit forceStop', 'unmeasured',
+        'exact primitive bow, worn bag and quiver, selected iron arrow, root spare and explicit off-hand choice',
+        'material bound by the WPANC inventory callback',
+        'started native forceStop before arrow debit, with same-queue reset and Host Started revocation',
+        'fresh drink after settlement, no replay verified',
+        ('WPANC native producer. Toolkit action adapter registration is unverified.',
+         'WPANC bow and quiver effects, independent final Host snapshot',
+         'native unload after explicit off-hand choice'),
+        'Keep edits protected. Shared hand-event tracking is partial and certifies neither item. '
+        'Require separate evidence for full callback effects and adapter registration.',
+        'test_action_queue_hand_events test_action_queue_hand_effects test_action_queue_hand_effect_facts',
+        'mod-tool-restoration/iron-arrow-nock'),
     'makeup': _scope(
         'ISApplyMakeUp', 'bounded makeup producer', 'no transient output credit',
         'kit, appearance packet, equipment, movement', 'reviewed kit and reachability',
@@ -281,6 +297,8 @@ def _evidence(catalog, runs):
             continue
         name = row['suite'] + '/' + row['action']
         item = by_action.setdefault(name, dict(scope=row['scope'], option_flags=row.get('option_flags', {}), scenarios={}))
+        if 'option_values' in row:
+            item['option_values'] = row['option_values']
         scenario = item['scenarios'].setdefault(row['scenario'], {})
         scenario[row['kind'] + '/' + row['mode']] = row['status']
     return by_action

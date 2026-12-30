@@ -61,7 +61,8 @@ class ClientPreflight:
         self.token, self.roles = config['token'], config['roles']
         self.selection = selection
         self.adapter = adapters.get(selection.get('suite'))
-        self.rejoin_markers = getattr(self.adapter, 'PREFLIGHT_REJOIN', {})
+        rejoin_markers = getattr(self.adapter, 'preflight_rejoin', None)
+        self.rejoin_markers = rejoin_markers(selection) if rejoin_markers else getattr(self.adapter, 'PREFLIGHT_REJOIN', {})
         self.setup_released, self.released = False, False
         self.clock = clock or time.monotonic
         self.setup_timeout_seconds = config['setup_timeout_seconds']

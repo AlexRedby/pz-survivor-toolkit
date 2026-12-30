@@ -72,7 +72,7 @@ local function watch()
     s.changes[#s.changes+1]=change
     print('[ANIMAL_TERMINAL] MILK '..JSON.encode(change))
 end
-Events.OnTick.Add(function()
+require('QueuePreflight').onTick(Events,function()
     if not observed then return end
     local ok,problem=pcall(watch)
     if not ok then

@@ -2,10 +2,11 @@
 -- volume setter. The disposable rows never reach a scheduler tick.
 local M={}
 
-local function counts()
- local actions,groups,panels=bookControlsWatch()
+local function counts(...)
+ local result=bookControlsWatch(...)
  local _,_,collections=bookControlsDecisionCosts()
- return {actions=actions,groups=groups,panels=panels,collections=assert(collections)}
+ result.collections=assert(collections)
+ return result
 end
 
 local function decisionBank(policy,q,action,volume,clock)
@@ -54,13 +55,17 @@ function M.observe(t,q,temporary,power,volume,clock)
  local volumeIndex=q:indexOf(volume)
  assert(#list==32 and volumeIndex>0 and volumeIndex<=n and q:indexOf(power)==-1)
  local oldPriority=power.toolkitQueuePriority
- local result={scope='blocked-same-tv-decisions',volume=tostring(volume),original=n,cycles=8,banks={},
+ local result={schema=2,scope='blocked-same-tv-decisions',volume=tostring(volume),original=n,cycles=8,banks={},
   power={actionRef=tostring(power),mode='ToggleOnOff',on=true,powered=true,powerable=true,mains=true}}
  for offset,action in ipairs(temporary)do
   assert(rawequal(list[n+offset],action)and rawequal(action.device,volume.device)
    and rawequal(action.deviceData,volume.deviceData))
  end
  local ok,problem=pcall(function()
+  -- These Lua-only cycles use the same VM and observation interval without
+  -- entering the queue, policy or UI. Keep them live at the attached sample.
+  local earlyControl={};earlyControl.self=earlyControl
+  bookControlsWatch('control',earlyControl)
   power.toolkitQueuePriority='urgent'
   for index=n+1,32 do list[index]=nil end
   list[n+1]=power
@@ -89,8 +94,11 @@ function M.observe(t,q,temporary,power,volume,clock)
    if not projected then error(detail,0)end
    bookControlsWatch(panel)
   end
+  local lateControl={};lateControl.self=lateControl
+  bookControlsWatch('control',lateControl)
   result.attached=counts()
   assert(#panels==result.attached.panels and #temporary==result.attached.actions and #temporary==result.attached.groups)
+  assert(result.attached.controls==2 and earlyControl.self==earlyControl and lateControl.self==lateControl)
  end)
  for offset,action in ipairs(temporary)do list[n+offset]=action end
  power.toolkitQueuePriority=oldPriority
@@ -103,8 +111,18 @@ function M.observe(t,q,temporary,power,volume,clock)
  return result
 end
 
-function M.finish(result)
- result.afterDrain=counts()
+function M.finish(result,q)
+ local player=q.character
+ result.drain={queued=#q.queue,timed=player:hasTimedActions(),nativeEmpty=player:getCharacterActions():isEmpty()}
+ assert(result.drain.queued==0 and not result.drain.timed and result.drain.nativeEmpty,
+  'lifetime diagnostic requires a fully drained queue')
+ local drained=counts('afterDrain')
+ result.afterDrain=drained
+ -- Preserve the natural result even when a separate collection clears it.
+ result.afterCollection=false
+ if drained.actions+drained.groups+drained.panels>0 then
+  result.afterCollection=counts('collect')
+ end
  return result
 end
 

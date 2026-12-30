@@ -836,12 +836,6 @@ local function keepBlocked()
 end
 local function finish()
  restorationSample('final')
- if placementSetup.lifetime then
-  local lifetime=require('QueueBookPriorityLifetime').finish(placementSetup.lifetime)
-  lifetime.case=case()
-  raw('PRIORITY_LIFETIME',lifetime)
-  placementSetup.lifetime=nil
- end
  local actual=F.snapshot(state)
  if requestsEnabled then for action,record in pairs(tracks)do requestSample(action,record,'terminal')end end
  assert(not state.replicaGap,'unresolved exact transfer replica gap at final verification')
@@ -860,6 +854,12 @@ local function finish()
   boundary=boundary,records=records,starts=starts,resume=resume or false,tailSnapshot=tailSnapshot or false,volumeSnapshot=volumeSnapshot or false,equipSnapshot=equipSnapshot or false,
   client=actual,server=authorityFinal,restoration=restorationEvidence or false,performance=performance or false,activeEditObservation=activeEditReceipt or false,replicaGaps=replicaGaps or{},finishedAt=now(),tickSpacingMs=tickSpacing or {},capacity=capacityReceipt or false,nativeDebtAbsent=nativeDebtAbsent,blockedReturn=blockedEvidence or false,failureUI=failureUI or false,nativeMethodsUnchanged=true,reset=draining and{entrypoint='ISTimedActionQueue.clear',drained=true,at=draining.at}or false}
  if failedReturnExpected()then row.returnSucceeded=false end
+ if placementSetup.lifetime then
+  local lifetime=require('QueueBookPriorityLifetime').finish(placementSetup.lifetime,queue())
+  lifetime.case=case()
+  raw('PRIORITY_LIFETIME',lifetime)
+  placementSetup.lifetime=nil
+ end
  emit(row);if not passed then failures=failures+1 end
  if not isClient()then previous=state end
  local completedPlayer,completedPen,completedEquip=state.player,state.pen,equip~=nil

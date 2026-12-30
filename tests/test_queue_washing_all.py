@@ -351,7 +351,11 @@ class WashingAllTests(unittest.TestCase):
         selection, row, prep, receipt = current_all(washing.DELAY_CASES[0], kind='mp')
         with self.assertRaisesRegex(ValueError, 'requires menu Host'):
             washing.validate(dict(selection, kind='sp', options={}))
-        self.assertIn(project / 'tests/native_queue/washing/java/ReplicaGate.java', washing.sources(project, selection))
+        sources = washing.sources(project, selection)
+        self.assertIn(project / 'tests/native_queue/washing/java/ReplicaGate.java', sources)
+        self.assertIn(Path(washing.fixture_java.__file__), sources)
+        self.assertNotIn(Path(washing.fixture_java.__file__),
+                         washing.sources(project, dict(selection, cases=[washing.ALL_CASES[0]])))
         with patch.object(washing.craft, 'stage_common'), patch.object(washing, 'stage_replica_gate') as gate:
             washing.stage(project, None, None, None, selection, {}, {})
             gate.assert_called_once()

@@ -2,6 +2,7 @@
 from pathlib import Path
 import math
 from .. import receipts
+from . import archery_restoration_verifier as archery
 from .mod_tool_restoration import CARRIED_MILK_LEFT, REPAIR_DEPLETION_PENDING
 
 PREFIX = '[MOD_TOOL_RESTORATION] '
@@ -356,9 +357,8 @@ def seed_errors(ids):
     if ids.get('case', '').startswith('cut-'):
         from .vegetation_stop_verifier import seed_errors as check
         return check(ids)
-    if ids.get('case', '').startswith('archery-'):
-        from .archery_restoration_verifier import seed_errors as check
-        return check(ids)
+    if ids.get('case') in archery.CASES:
+        return archery.seed_errors(ids)
     if ids.get('case', '').startswith('cart-'):
         return cart_seed_errors(ids)
     if ids.get('case', '').startswith('repair-'):
@@ -422,9 +422,8 @@ def result_errors(ids, result, *, authority, native_receipt=None):
     if ids.get('case', '').startswith('cut-'):
         from .vegetation_stop_verifier import result_errors as check
         return check(ids, result, authority)
-    if ids.get('case', '').startswith('archery-'):
-        from .archery_restoration_verifier import result_errors as check
-        return check(ids, result, authority)
+    if ids.get('case') in archery.CASES:
+        return archery.result_errors(ids, result, authority)
     if ids.get('case', '').startswith('cart-'):
         return cart_result_errors(ids, result, authority)
     if ids['case'].startswith('repair-'):
@@ -527,9 +526,8 @@ def evidence_errors(row, ids, selection):
         if ids['case'] == 'cut-tree-return':
             errors.extend(loan_transfer_errors(row, ids, [ids['toolId']]))
         return errors
-    if ids.get('case', '').startswith('archery-'):
-        from .archery_restoration_verifier import evidence_errors as check
-        return check(ids, row)
+    if ids.get('case') in archery.CASES:
+        return archery.evidence_errors(ids, row, selection)
     if ids.get('case', '').startswith('cart-'):
         return cart_evidence_errors(ids, row, selection)
     if ids['case'].startswith('repair-'):
@@ -651,6 +649,16 @@ def verify(root, selection, catalog):
                 or any(row['denied'] is not True or any(type(row[key]) is not int for key in ('item', 'bag', 'before', 'after'))
                        for row in denied)):
             errors.append('Independent server capacity denial differs from owner evidence or is missing/reordered')
+        archery_cases = [case for case in selection['cases'] if case in archery.CASES]
+        archery_witnesses = {}
+        if archery_cases:
+            producers, settlements = (
+                [row for row in receipts.records(owner, PREFIX, event) if row.get('case') in archery.CASES]
+                for event in ('PRODUCER', 'SETTLEMENT'))
+            if any([row['case'] for row in rows] != archery_cases for rows in (producers, settlements)):
+                errors.append('Missing, duplicate or reordered archery producer or settlement receipts')
+            else:
+                archery_witnesses = dict(zip(archery_cases, zip(producers, settlements)))
         charges = {}
         for ids, result, row in zip(seeds, results, evidence):
             problems = per_case[ids['case']]
@@ -664,6 +672,8 @@ def verify(root, selection, catalog):
                 problems.extend(seed_errors(ids)); problems.extend(result_errors(ids, result, authority=True)); problems.extend(evidence_errors(row,ids,selection))
                 problems.extend(result_errors(ids, dict(row['after'], authority=False), authority=False, native_receipt=result))
                 if row['authority'] != result or not same_physical_rows(ids, row['after'], result): problems.append('Owner and authority physical receipts differ')
+                if ids['case'] in archery_witnesses:
+                    problems.extend(archery.witness_errors(row, *archery_witnesses[ids['case']]))
             except (KeyError, TypeError, ValueError) as error:
                 problems.append(f'Malformed case evidence: {error}')
         if len(charges) == 2 and charges['worksite-metal'] != charges['worksite-metal-control']:
@@ -674,5 +684,8 @@ def verify(root, selection, catalog):
     for case, problems in per_case.items():
         issues.extend(f'{case}: {problem}' for problem in problems)
         reasons = errors + problems
-        outcomes.append(dict(actor='client1', case=case, status='failed' if reasons else 'passed', reason='; '.join(reasons)))
+        result = dict(actor='client1', case=case, status='failed' if reasons else 'passed', reason='; '.join(reasons))
+        if not reasons and case in archery.CASES:
+            result['outcome'] = archery.outcome(case, selection)
+        outcomes.append(result)
     return dict(issues=issues, outcomes=outcomes)

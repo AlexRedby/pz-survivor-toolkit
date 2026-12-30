@@ -56,7 +56,7 @@ function F.prepare(player, case, location)
         sendClothing(player,bag:canBeEquipped(),bag)
         sendClothing(player,ItemBodyLocation.AMMO_STRAP,quiver)
     end
-    local ids = {case=case,bagId=bag:getID(),quiverId=quiver:getID(),bowId=bow:getID(),
+    local ids = {case=case,host=isServer(),bagId=bag:getID(),quiverId=quiver:getID(),bowId=bow:getID(),
         material=Material.IRON,arrowId=arrow:getID(),spareId=spare:getID(),
         choiceId=choice:getID(),tailId=tail:getID()}
     local state={player=player,ids=ids}
@@ -65,6 +65,7 @@ function F.prepare(player, case, location)
 end
 
 function F.resolve(player,ids)
+    assert(ids.host==isClient(),'archery seed authority differs from the client mode')
     local s={player=player,ids=ids}
     if Common.same(F.snapshot(s),ids.baseline) and Common.find(player,ids.choiceId) then return s end
 end

@@ -75,18 +75,21 @@ function Profile.run(context)
  local trace=bookControlsEquipmentTrace(callbacks,roles,{equip=context.equipProducer,read=context.readProducer,
   transfer=ISInventoryTransferAction.new,transferPerform=returned.perform,cleanPane=ISInventoryPane.new})
  assert(trace.restored==true,'equipment observer still attached after diagnosis')
- local timing={}
+ local timing,cpuAvailable={}
  for _,name in each({'evaluateMove','previewMove'})do
   local baseline=receipt(trace.decisions[name],name=='evaluateMove')
   local callback=callbacks[name]
   local samples={}
   for _=1,3 do assert(f.same(baseline,receipt(callback(),name=='evaluateMove')),'restored equipment route differs during warmup')end
   for index=1,20 do
-   local value,elapsed,allocated=bookControlsEquipmentSample(callback)
+   local value,elapsed,allocated,cpu=bookControlsEquipmentSample(callback)
    assert(f.same(baseline,receipt(value,name=='evaluateMove')),'restored equipment decision diverged from observed trajectory')
    assert(kind(elapsed)=='number'and elapsed>=0 and elapsed<math.huge
-    and(allocated==false or kind(allocated)=='number'and allocated>=0 and allocated%1==0),'equipment sample malformed')
-   samples[index]={elapsedMs=elapsed,allocatedBytes=allocated}
+    and(allocated==false or kind(allocated)=='number'and allocated>=0 and allocated%1==0)
+    and(cpu==false or kind(cpu)=='number'and cpu>=0 and cpu<1000000),'equipment sample malformed')
+   assert(cpuAvailable==nil or cpuAvailable==(cpu~=false),'equipment CPU samples are incomplete')
+   cpuAvailable=cpu~=false
+   samples[index]={elapsedMs=elapsed,allocatedBytes=allocated,cpuMs=cpu}
   end
   timing[name]={decision=baseline,samples=samples}
  end
@@ -97,11 +100,12 @@ function Profile.run(context)
   and equal(settle.returnExecutionSupported,roles.returnExecutionSupported)and equal(exec.capacityDeferred,roles.capacityDeferred),
   'equipment observation changed source-owned API identity')
  trace.decisions=nil -- Decisions may retain native snapshots. Only scalar evidence leaves this call.
- return{schema=1,scope='live-borrowed-return-equipment-decision',kind=context.kind,mode=context.mode,case=context.case,
+ return{schema=2,scope='live-borrowed-return-equipment-decision',kind=context.kind,mode=context.mode,case=context.case,
   current=tracks[front].actionRef,currentNative=context.ref(front.action),equip=tracks[equip].actionRef,
   returned=returnRow.actionRef,pickupSequence=pickup.sequence,returnSequence=returnRow.sequence,
   equipSequence=tracks[equip].sequence,itemId=ids.front.id,queueCount=#q.queue,source=ids.source,loan=initialLoan,
   sourceEvidence=sourceEvidence,readOnly=true,trajectoryUnchanged=true,observerRestoredBeforeTiming=true,trace=trace,timing=timing,
-  timer='System.nanoTime',allocationScope='current-jvm-thread-lua-invocation',warmup=3,measuredSamples=20,assessment='not-assessed'}
+  timer='System.nanoTime',allocationScope='current-jvm-thread-lua-invocation',cpuTimer='ThreadMXBean.getCurrentThreadCpuTime',
+  cpuScope='current-jvm-thread-lua-invocation',warmup=3,measuredSamples=20,assessment='not-assessed'}
 end
 return Profile

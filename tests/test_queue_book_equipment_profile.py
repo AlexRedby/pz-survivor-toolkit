@@ -29,9 +29,10 @@ class BookEquipmentProfileTests(unittest.TestCase):
         roles = {name: dict(source=filename, mod='PZSurvivorToolkit') for name, filename in profile.ROLES.items()}
         counts = dict.fromkeys(profile.ROLES, 1)
         counts['returnExecutionSupported'] = 2
-        receipt = dict(schema=1, scope='live-borrowed-return-equipment-decision', kind='sp', mode='toolkit', case=self.CASE,
+        receipt = dict(schema=2, scope='live-borrowed-return-equipment-decision', kind='sp', mode='toolkit', case=self.CASE,
             readOnly=True, trajectoryUnchanged=True, observerRestoredBeforeTiming=True, timer='System.nanoTime',
-            allocationScope='current-jvm-thread-lua-invocation', warmup=3, measuredSamples=20, assessment='not-assessed',
+            allocationScope='current-jvm-thread-lua-invocation', cpuTimer='ThreadMXBean.getCurrentThreadCpuTime',
+            cpuScope='current-jvm-thread-lua-invocation', warmup=3, measuredSamples=20, assessment='not-assessed',
             current=current, currentNative=boundary['native'], equip=equip, returned=returned, pickupSequence=1,
             returnSequence=2, equipSequence=3, itemId=16, queueCount=3, source='world',
             loan=dict(id=16, fullType='Base.BookCarpentry1', state='active', sourceExact=True, destinationExact=True,
@@ -45,7 +46,8 @@ class BookEquipmentProfileTests(unittest.TestCase):
                        transferPerform=dict(source='Nested.lua', mod='EURY_CONTAINERS'),
                        cleanPane=dict(source='ISInventoryPane.lua', mod='CleanUI')),
                        counts={name: dict(roles=dict(counts), sources={'ActionQueuePolicy.lua': 3}) for name in profile.ENTRYPOINTS}),
-            timing={name: dict(decision=dict(decision), samples=[dict(elapsedMs=.5, allocatedBytes=20)] * 20)
+            timing={name: dict(decision=dict(decision),
+                               samples=[dict(elapsedMs=.5, allocatedBytes=20, cpuMs=index / 50) for index in range(20)])
                     for name in profile.ENTRYPOINTS})
         performance = dict(case=self.CASE, metrics=[dict(name=name, firstDecision=dict(allowed=True, reason=False))
                            for name in profile.ENTRYPOINTS])
@@ -64,8 +66,15 @@ class BookEquipmentProfileTests(unittest.TestCase):
         errors, summary = self.analyze(*self.evidence())
         self.assertEqual(errors, [])
         self.assertEqual(summary['assessment'], 'not-assessed')
-        self.assertEqual(summary['cases'][0]['observations']['evaluateMove']['allocatedMedianBytes'], 20)
+        for observation in summary['cases'][0]['observations'].values():
+            self.assertEqual(observation['medianMs'], .5)
+            self.assertEqual(observation['allocatedMedianBytes'], 20)
+            self.assertEqual(observation['cpuMedianMs'], .19)
         for mutate in (
+                lambda receipt: receipt.update(schema=1),
+                lambda receipt: receipt.pop('cpuScope'),
+                lambda receipt: receipt.update(cpuTimer='System.nanoTime'),
+                lambda receipt: receipt.update(cpuScope='process'),
                 lambda receipt: receipt.update(observerRestoredBeforeTiming=False),
                 lambda receipt: receipt.update(returnSequence=3),
                 lambda receipt: receipt.update(loan=False),
@@ -76,6 +85,36 @@ class BookEquipmentProfileTests(unittest.TestCase):
             events, rows = self.evidence()
             mutate(events[0][1])
             self.assertTrue(self.analyze(events, rows)[0], mutate)
+
+    def test_cpu_availability_and_zero_are_distinct(self):
+        for cpu, expected in ((False, None), (0, 0)):
+            with self.subTest(cpu=cpu):
+                events, rows = self.evidence()
+                for bank in events[0][1]['timing'].values():
+                    for sample in bank['samples']:
+                        sample['cpuMs'] = cpu
+                errors, summary = self.analyze(events, rows)
+                self.assertEqual(errors, [])
+                for observation in summary['cases'][0]['observations'].values():
+                    self.assertEqual(observation['cpuMedianMs'], expected)
+
+    def test_rejects_missing_malformed_and_partly_available_cpu(self):
+        for cpu in (False, None, True, '0', -1, 1_000_000, float('nan'), float('inf')):
+            with self.subTest(cpu=cpu):
+                events, rows = self.evidence()
+                events[0][1]['timing']['previewMove']['samples'][0]['cpuMs'] = cpu
+                errors, summary = self.analyze(events, rows)
+                self.assertTrue(errors)
+                self.assertNotIn('previewMove', summary['cases'][0]['observations'])
+        events, rows = self.evidence()
+        del events[0][1]['timing']['previewMove']['samples'][0]['cpuMs']
+        self.assertTrue(self.analyze(events, rows)[0])
+        events, rows = self.evidence()
+        for sample in events[0][1]['timing']['previewMove']['samples']:
+            sample['cpuMs'] = False
+        errors, summary = self.analyze(events, rows)
+        self.assertTrue(errors)
+        self.assertEqual(summary['cases'][0]['observations'], {})
 
     def test_disabled_queue_receives_no_private_authority(self):
         self.selection['mode'] = 'native'

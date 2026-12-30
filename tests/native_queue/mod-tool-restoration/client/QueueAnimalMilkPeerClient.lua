@@ -5,6 +5,7 @@ local F=require 'QueueAnimalMilkPeers'
 local Reconnect=F.variant=='late' and require 'QueueAnimalMilkPeerReconnect' or nil
 local P=require 'QueueEnergyPlacement'
 local player,role,queue,ids,animal,tool,placing,body,phase,since,setting,oldSetting
+local startedNative
 local evidence={}
 local function mark(nextPhase)
  phase,since=nextPhase,getTimestampMs()
@@ -13,9 +14,16 @@ local function send(command,args)
  sendClientCommand(F.module,command,args or {targetId=ids.targetId})
 end
 local function observed()
- local live=body and body.action and queue.current==body and body:isStarted()
-   and player:getCharacterActions():contains(body.action) or false
- return {actor=player:getOnlineID(),targetId=ids.targetId,pose=F.pose(animal),active=live,
+ local native=body and body.action
+ local live=native and queue.current==body and body:isStarted() and not native:finished()
+   and not native:isForceComplete() and player:getCharacterActions():contains(native) or false
+ if live then
+  assert(not startedNative or startedNative==native,'active care body changed its native action')
+  local input=body.Type=='ISMilkAnimal' and body.bucket or body.food
+  assert(body.animal==animal and body.character==player and input and input:getID()==ids.tools[role],
+    'active native action switched its cow, player or input')
+ end
+ return {actor=player:getOnlineID(),targetId=animal:getAnimalID(),pose=F.pose(animal),active=live,
    at=getTimestampMs(),idle=#queue.queue==0 and not player:hasTimedActions(),
    item=F.amount(player,ids,role),body=body and body.Type or false}
 end
@@ -25,7 +33,10 @@ local function fail(reason)
  phase='failed'
 end
 local function start()
- assert(#queue.queue==0 and F.target(ids)==animal and F.tool(player,ids,role)==tool)
+ assert(#queue.queue==0 and not player:hasTimedActions() and F.target(ids)==animal and F.tool(player,ids,role)==tool)
+ if F.variant=='full' and role=='client1' then
+  assert(player:getInventory():getItemsFromFullType(tool:getFullType()):size()==1,'alternate native bottle available')
+ end
  evidence.before=observed()
  local feed=F.variant=='feed' and role=='client1'
  if feed then AnimalContextMenu.onFeedAnimalFood(player,animal,tool)
@@ -34,13 +45,14 @@ local function start()
  for _,action in ipairs(queue.queue) do
   if action.Type==kind and action.animal==animal then assert(not body);body=action end
  end
- assert(body and (feed and body.food or body.bucket)==tool and F.blocked(animal),'wrong native care body or movement flag')
+ assert(body and not body.action and queue.current~=body and (feed and body.food or body.bucket)==tool
+   and F.blocked(animal),'wrong pending native care body or movement flag')
  evidence.queued=observed()
  if config.mode=='toolkit' then
-  local policy=PZSurvivorToolkit.ActionQueuePolicy
-  local denied=policy.previewCancel(queue,body,false)
-  assert(type(denied.reason)=='string','pending care cancellation was opened without a movement proof')
-  evidence.denial=denied.reason
+  local canceled,reason=PZSurvivorToolkit.ActionQueue.cancel(queue,body)
+  assert(canceled==false and (reason=='edit_animal_care' or reason=='edit_unknown')
+    and queue:indexOf(body)>1 and F.blocked(animal),'pending care cancellation was opened without a movement proof')
+  evidence.denial=reason
  end
  mark('working')
 end
@@ -62,6 +74,12 @@ local function receive(command,args)
   assert(phase=='active' and observed().active and args.targetId==ids.targetId)
   evidence.cancel=observed()
   ISTimedActionQueue.clear(player);mark('stopping')
+  send('Canceled',evidence.cancel)
+ elseif command=='ObserveHostAtJoin' then
+  assert(Reconnect and role=='client1' and phase=='active' and args.targetId==ids.targetId)
+  evidence.atGuestJoin=observed()
+  assert(evidence.atGuestJoin.active,'host native action ended during guest reconnect')
+  send('HostAtJoin',evidence.atGuestJoin)
  elseif command=='Observe' then
   assert(args.targetId==ids.targetId and (role=='client1' and phase=='ended' or role=='client2' and phase=='active'))
   evidence.overlap=observed()
@@ -92,7 +110,7 @@ preflight.onGameStart(Events,function()
  setting=PZAPI.ModOptions:getOptions('PZSurvivorToolkit'):getOption('ActionQueue')
  oldSetting=setting:getValue();setting:setValue(config.mode=='toolkit')
  if Reconnect and Reconnect.rejoining() then
-  ids,animal,tool,placing,body=nil,nil,nil,nil,nil
+  ids,animal,tool,placing,body,startedNative=nil,nil,nil,nil,nil,nil
   evidence={}
   mark('rejoin-hello')
  else mark('hello') end
@@ -119,15 +137,24 @@ local function tick()
   animal=F.target(ids);tool=F.tool(player,ids,role)
   if not animal or not animal:isExistInTheWorld() or not tool or not animal:getAttachmentWorldPos('leftmilk')
     or not animal:getAttachmentWorldPos('rightmilk') or animal:getData():getMilkQuantity()<1 then return end
+  if Reconnect and role=='client2' and Reconnect.rejoining() then evidence.rejoined=observed() end
   send('Ready');mark('ready')
  elseif phase=='working' and observed().active then
+  startedNative=body.action
+  evidence.firstLocalUnblocked=false
   evidence.started=observed();send('Started',evidence.started);mark('active')
  elseif (phase=='active' or phase=='stopping') and #queue.queue==0 and not player:hasTimedActions() then
+  assert(startedNative and (not body.action or startedNative==body.action),'terminal care action was replaced')
+  evidence.sameNative=true
   evidence.ended=observed();send('Ended',evidence.ended);mark('ended')
+ elseif phase=='active' then
+  assert(not body.action or startedNative==body.action,'care action replaced while active')
+  if role=='client2' then assert(body.action==startedNative and queue.current==body,'guest stopped before server request') end
+  if not evidence.firstLocalUnblocked and not F.blocked(animal) then evidence.firstLocalUnblocked=getTimestampMs() end
  end
 end
 preflight.onTick(Events,function()
- if not phase or phase=='failed' or phase=='done' then return end
+ if not phase or phase=='failed' or phase=='done' or phase=='leaving' then return end
  local ok,reason=pcall(tick)
  if not ok then fail(reason) end
 end)

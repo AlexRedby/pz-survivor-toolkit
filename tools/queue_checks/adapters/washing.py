@@ -1,14 +1,11 @@
 """Real WashFix flat clothing menus, finite resources and native reset isolation."""
 import json
 import math
-import os
 from pathlib import Path
 import re
-import shutil
-import zipfile
 
 from . import craft
-from .. import preparation_process
+from .. import fixture_java
 
 BATCH_CASES = ['borrowed-batch', 'borrowed-batch-partial', 'borrowed-batch-empty', 'borrowed-batch-lost']
 CLOTHING_CASES = BATCH_CASES + ['borrowed-single-soap', 'cancel-after-pickup']
@@ -101,7 +98,9 @@ def validate(selection):
 
 def sources(project, selection):
     root = Path(project) / 'tests/native_queue'
-    probe = [root / 'washing/java/ReplicaGate.java'] if any(case in DELAY_CASES for case in selection['cases']) else []
+    probe = []
+    if any(case in DELAY_CASES for case in selection['cases']):
+        probe = [root / 'washing/java/ReplicaGate.java', Path(fixture_java.__file__)]
     return [Path(__file__), Path(__file__).with_name('washing_all.py'), Path(craft.__file__), *probe, *sorted((root / 'washing').rglob('*.lua')),
             *sorted((root / 'craft/scripts').rglob('*.txt')), root / 'health/shared/QueueHealthEvents.lua',
             *sorted((root / 'startup').rglob('*.lua'))]
@@ -117,28 +116,9 @@ def stage(project, output, game, jdk, selection, locations, runtime):
 
 
 def stage_replica_gate(project, output, game, jdk, runtime):
-    name = 'WashingReplicaGate'
-    source = Path(project) / 'tests/native_queue/washing/java/ReplicaGate.java'
-    classes = Path(output) / 'washing-replica-gate/classes'
-    classes.mkdir(parents=True)
-    classpath = os.pathsep.join(str(Path(game) / item) for item in ('projectzomboid.jar', 'ZombieBuddy.jar'))
-    preparation_process.run([str(Path(jdk) / 'bin/javac'), '--release', '25', '-cp', classpath, '-d', str(classes), str(source)],
-                             check=True, capture_output=True, text=True, timeout=60)
-    compiled = sorted(classes.rglob('*.class'))
-    if not compiled:
-        raise ValueError('Washing replica gate produced no classes')
-    jar = classes.parent / (name + '.jar')
-    with zipfile.ZipFile(jar, 'x', zipfile.ZIP_DEFLATED) as archive:
-        for path in compiled:
-            archive.write(path, path.relative_to(classes).as_posix())
-    runtime['fixture'].setdefault('mods', []).append(name)
-    for role in runtime['roles'].values():
-        layer = Path(role['cache']) / 'mods' / name / '42'
-        (layer / 'media/java').mkdir(parents=True)
-        (layer / 'mod.info').write_text('name=Disposable washing replica gate\nid=WashingReplicaGate\nversionMin=42.23\n'
-                                      'require=\\ZombieBuddy\njavaPkgName=org.pzsurvivortoolkit.washingfixture\n'
-                                      'javaJarFile=media/java/WashingReplicaGate.jar\n')
-        shutil.copy2(jar, layer / 'media/java' / jar.name)
+    fixture_java.stage(Path(project) / 'tests/native_queue/washing/java/ReplicaGate.java',
+                       Path(output) / 'washing-replica-gate', game, jdk, runtime, name='WashingReplicaGate',
+                       package='org.pzsurvivortoolkit.washingfixture', title='Disposable washing replica gate')
 
 
 def complete(selection, role, text):

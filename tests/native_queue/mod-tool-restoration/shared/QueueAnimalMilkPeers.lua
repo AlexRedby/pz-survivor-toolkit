@@ -64,7 +64,7 @@ end
 function F.amount(player,ids,role)
  local item=F.tool(player,ids,role)
  if role=='client1' and F.variant=='feed' then
-  return {id=ids.tools[role],present=item~=nil,hunger=item and item:getHungChange() or false}
+  return {id=ids.tools[role],present=item~=nil,hunger=item and item:getHungerChange() or false}
  end
  local fluid=assert(assert(item,'missing owned milk vessel'):getFluidContainer())
  return {id=item:getID(),present=true,amount=fluid:getAmount(),capacity=fluid:getCapacity(),full=fluid:isFull(),
@@ -74,7 +74,8 @@ end
 function F.snapshot(state)
  local animal,ids=state.animal,state.ids
  assert(animal:getAnimalID()==ids.targetId and animal:isExistInTheWorld() and not animal:isDead(),'cow disappeared')
- return {targetId=ids.targetId,at=getTimestampMs(),pose=F.pose(animal),milk=animal:getData():getMilkQuantity(),
+ return {targetId=animal:getAnimalID(),at=getTimestampMs(),pose=F.pose(animal),milk=animal:getData():getMilkQuantity(),
+   cowHunger=F.variant=='feed' and animal:getStats():get(CharacterStat.HUNGER) or false,
    client1=F.amount(state.players.client1,ids,'client1'),client2=F.amount(state.players.client2,ids,'client2')}
 end
 return F

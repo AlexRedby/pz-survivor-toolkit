@@ -2,6 +2,7 @@
 import argparse
 import copy
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -1094,17 +1095,26 @@ os.exit(0)
         timing = dict(queueCount=6, probe32=dict(restored=True, temporary=[
             dict(actionRef=f'ISRadioAction 0x{i+40}') for i in range(26)]))
         cases = [dict(records=[dict(role='volume', mode='SetVolume', actionRef=volume+'{changed=true}')])]
-        receipt = dict(case='world.move-volume', scope='blocked-same-tv-decisions', volume=volume, original=6,
+        no_roots = dict(actions=0, groups=0, panels=0, controls=0)
+        receipt = dict(schema=2, case='world.move-volume', scope='blocked-same-tv-decisions', volume=volume, original=6,
                        restored=True, cycles=8, banks=[dict(queueCount=n, action=power, metrics=metrics) for n in (7, 32)],
                        power=dict(actionRef=power, mode='ToggleOnOff', on=True, powered=True, powerable=True,
                                   mains=True, unexecuted=True),
-                       attached=dict(actions=26, groups=26, panels=8, collections=50),
-                       afterDrain=dict(actions=0, groups=0, panels=0, collections=52))
+                       drain=dict(queued=0, timed=False, nativeEmpty=True),
+                       attached=dict(actions=26, groups=26, panels=8, controls=2, collections=50, majorCollections=4),
+                       afterDrain=dict(no_roots, collections=52, majorCollections=4, uiPanels=0,
+                                       activeStack=no_roots.copy(), inactiveStack=no_roots.copy()),
+                       afterCollection=False)
 
-        def verify(row):
-            return a.priority_lifetime(adapter.PREFIX+'PRIORITY_LIFETIME '+json.dumps(row), [timing], cases)
+        def verify(row, order=('PERFORMANCE', 'BOUNDARY', 'DRAIN', 'PRIORITY_LIFETIME')):
+            log = '\n'.join(adapter.PREFIX+name+' '+json.dumps(row if name == 'PRIORITY_LIFETIME' else {})
+                            for name in order)
+            return a.priority_lifetime(log, [timing], cases)
 
-        self.assertTrue(verify(receipt)['allReleased'])
+        result = verify(receipt)
+        self.assertTrue(result['allReleased'])
+        self.assertEqual(result['assessment'], 'cleared-at-drain')
+        self.assertIsNone(result['allReleasedAfterRequest'])
         for change in (lambda r: r['banks'][1].update(action=volume),
                        lambda r: r['power'].update(actionRef=volume),
                        lambda r: r['power'].update(actionRef='ISRadioAction 0x40'),
@@ -1119,14 +1129,117 @@ os.exit(0)
                        lambda r: r['banks'][0]['metrics'][0].update(reason='unavailable'),
                        lambda r: r['banks'][0]['metrics'][1]['samples'].pop(),
                        lambda r: r['banks'][1]['metrics'][0]['first'].update(bytes=True),
+                       lambda r: r.pop('schema'),
+                       lambda r: r['drain'].update(queued=1),
+                       lambda r: r['drain'].update(timed=True),
+                       lambda r: r['drain'].update(nativeEmpty=False),
+                       lambda r: r['attached'].update(controls=1),
                        lambda r: r['attached'].update(panels=7),
+                       lambda r: r['afterDrain'].update(majorCollections=True),
+                       lambda r: r['afterDrain'].update(majorCollections=3),
+                       lambda r: r['afterDrain']['activeStack'].update(actions=1),
+                       lambda r: r['afterDrain'].update(uiPanels=1),
+                       lambda r: r.update(afterCollection=r['afterDrain']),
                        lambda r: r['afterDrain'].update(collections=49)):
             changed = json.loads(json.dumps(receipt))
             change(changed)
             with self.assertRaises(ValueError):
                 verify(changed)
-        receipt['afterDrain'].update(panels=1, collections=50)
-        self.assertFalse(verify(receipt)['allReleased'])
+        with self.assertRaises(ValueError):
+            verify(receipt, ('PERFORMANCE', 'BOUNDARY', 'PRIORITY_LIFETIME', 'DRAIN'))
+
+        receipt['afterCollection'] = dict(copy.deepcopy(receipt['afterDrain']), collections=57,
+                                          majorBeforeRequest=4, majorCollections=5, freshControlCleared=True)
+        receipt['afterDrain'].update(actions=26, groups=26, panels=8, controls=2)
+        result = verify(receipt)
+        self.assertFalse(result['allReleased'])
+        self.assertTrue(result['allReleasedAfterRequest'])
+        self.assertEqual(result['collections'], 2)
+        self.assertEqual(result['majorCyclesBeforeRequest'], 0)
+        self.assertEqual(result['majorCyclesAfterRequest'], 1)
+        self.assertEqual(result['assessment'], 'cleared-after-gc-request')
+        self.assertEqual(result['receipt']['afterDrain']['actions'], 26)
+
+        receipt['afterCollection'].update(actions=1, groups=1, panels=1, uiPanels=1)
+        receipt['afterCollection']['inactiveStack']['actions'] = 1
+        result = verify(receipt)
+        self.assertFalse(result['allReleasedAfterRequest'])
+        self.assertEqual(result['assessment'], 'live-after-major-cycle-with-cleared-controls')
+        for change in ({'freshControlCleared': False}, {'controls': 1}, {'majorCollections': 4}):
+            changed = copy.deepcopy(receipt)
+            changed['afterCollection'].update(change)
+            self.assertEqual(verify(changed)['assessment'], 'inconclusive-collection-controls')
+        missing_major = copy.deepcopy(receipt)
+        for field in ('attached', 'afterDrain', 'afterCollection'):
+            missing_major[field]['majorCollections'] = False
+        missing_major['afterCollection']['majorBeforeRequest'] = False
+        self.assertEqual(verify(missing_major)['assessment'], 'inconclusive-collection-controls')
+        for change in ({'majorBeforeRequest': 3}, {'controls': 3}, {'panels': 9}, {'groups': True},
+                       {'freshControlCleared': 1}, {'uiPanels': 2}):
+            changed = copy.deepcopy(receipt)
+            changed['afterCollection'].update(change)
+            with self.assertRaises(ValueError):
+                verify(changed)
+        with self.assertRaises(ValueError):
+            verify(dict(receipt, afterCollection=False))
+
+    def test_priority_lifetime_waits_for_full_drain_and_preserves_natural_counts(self):
+        lua = shutil.which('luajit') or shutil.which('lua')
+        if not lua:
+            self.skipTest('Lua runtime unavailable')
+        fixture = ROOT/'tests/native_queue/book-controls/client/QueueBookPriorityLifetime.lua'
+        source = r"""
+local probe=dofile(arg[1])
+local commands={}
+local afterDrain={actions=1,groups=0,panels=0}
+local afterCollection={actions=0,groups=0,panels=0}
+function bookControlsWatch(command)
+ commands[#commands+1]=command
+ return command=='afterDrain' and afterDrain or afterCollection
+end
+function bookControlsDecisionCosts()return 0,0,#commands,0 end
+local player={timed=false,nativeEmpty=true}
+function player:hasTimedActions()return self.timed end
+function player:getCharacterActions()return {isEmpty=function()return self.nativeEmpty end}end
+local q={queue={{}},character=player}
+assert(not pcall(probe.finish,{},q)and #commands==0)
+q.queue={};player.timed=true
+assert(not pcall(probe.finish,{},q)and #commands==0)
+player.timed=false;player.nativeEmpty=false
+assert(not pcall(probe.finish,{},q)and #commands==0)
+player.nativeEmpty=true
+local result=probe.finish({},q)
+assert(commands[1]=='afterDrain'and commands[2]=='collect'and #commands==2)
+assert(result.afterDrain.actions==1 and result.afterDrain.collections==1)
+assert(result.afterCollection.actions==0 and result.afterCollection.collections==2)
+commands={};afterDrain={actions=0,groups=0,panels=0}
+result=probe.finish({},q)
+assert(commands[1]=='afterDrain'and #commands==1 and result.afterCollection==false)
+os.exit(0)
+"""
+        subprocess.run([lua, '-e', source, '--', 'unused', str(fixture)], check=True)
+
+    @unittest.skipUnless(os.environ.get('PZ_NATIVE_BOOK_LIFETIME_CHECK') == '1',
+                         'opt-in Kahlua lifetime check requires PZ_GAME and PZ_JDK')
+    def test_real_kahlua_lifetime_distinguishes_direct_roots_and_detached_controls(self):
+        game, jdk = (Path(os.environ[key]).expanduser().resolve() for key in ('PZ_GAME', 'PZ_JDK'))
+        fixture = ROOT/'tests/native_queue/book-controls'
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in ('JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'DYLD_INSERT_LIBRARIES')}
+        with tempfile.TemporaryDirectory(prefix='pz-book-lifetime-') as directory:
+            output = Path(directory)
+            shutil.copyfile(game/'stdlib.lua', output/'stdlib.lua')
+            probe = adapter._stop_probe(ROOT, output, game, jdk, lifetime=True)
+            classpath = os.pathsep.join(map(str, (probe, game/'projectzomboid.jar', game/'ZombieBuddy.jar')))
+            subprocess.run([str(jdk/'bin/javac'), '--release', '25', '-cp', classpath, '-d', directory,
+                            str(fixture/'java/DecisionLifetimeChecks.java')], check=True, env=environment, timeout=30)
+            result = subprocess.run([str(jdk/'bin/java'), '-XX:+UseZGC', '-Xmx128m', '-cp',
+                                     directory+os.pathsep+classpath,
+                                     'net.alexredby.bookcontrolsprobe.DecisionLifetimeChecks',
+                                     str(fixture/'client/QueueBookPriorityLifetime.lua')],
+                                    cwd=output, env=environment, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+            self.assertIn('BOOK_CONTROLS_LIFETIME_PASS', result.stdout)
 
     def test_panel_draws_preserve_frame_gaps_denials_and_cache_hits(self):
         selection, client, _ = self.log_bank(kind='sp', precise=True, cases=['world.move-volume'])

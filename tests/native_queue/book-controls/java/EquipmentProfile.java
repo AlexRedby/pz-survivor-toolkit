@@ -1,9 +1,9 @@
 package net.alexredby.bookcontrolsprobe;
 
-import com.sun.management.ThreadMXBean;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.security.MessageDigest;
 import java.security.ProtectionDomain;
 import java.util.Arrays;
@@ -35,8 +35,9 @@ public final class EquipmentProfile {
     private static final List<String> ROLES = List.of("policyInspect", "definitionsInspect", "matchesNative",
             "executionInspect", "capacityDeferred", "returnExecutionSupported", "cartInvolvement", "compatTransferPerform");
     private static final Object[] NO_ARGS = {};
-    private static final ThreadMXBean ALLOCATION = ManagementFactory.getThreadMXBean() instanceof ThreadMXBean allocating
-            ? allocating : null;
+    private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
+    private static final com.sun.management.ThreadMXBean ALLOCATION =
+            THREADS instanceof com.sun.management.ThreadMXBean allocating ? allocating : null;
     private static volatile Trace active;
 
     private record Trace(Thread owner, IdentityHashMap<Prototype, Integer> counts) {
@@ -189,15 +190,27 @@ public final class EquipmentProfile {
                 ? ALLOCATION.getThreadAllocatedBytes(Thread.currentThread().threadId()) : -1;
     }
 
+    static Object cpuMillis(long before, long after) {
+        if (before == -1 && after == -1) return Boolean.FALSE;
+        if (before < 0 || after < before)
+            throw new IllegalStateException("Incomplete or nonmonotonic calling-thread CPU counter");
+        return (after - before) / 1_000_000.0;
+    }
+
     static int sample(LuaCallFrame frame, int arguments) {
         if (active != null || arguments != 1 || !(frame.get(0) instanceof LuaClosure callback))
             throw new IllegalStateException("Clean equipment sample requires its uninstrumented Lua callback");
-        long beforeBytes = allocated(), start = System.nanoTime();
+        boolean cpuEnabled = THREADS.isCurrentThreadCpuTimeSupported() && THREADS.isThreadCpuTimeEnabled();
+        long beforeBytes = allocated();
+        long beforeCpu = cpuEnabled ? THREADS.getCurrentThreadCpuTime() : -1;
+        long start = System.nanoTime();
         Object result = invoke(frame, callback);
-        long elapsed = System.nanoTime() - start, afterBytes = allocated();
-        frame.push(result);
-        frame.push(elapsed / 1_000_000.0);
-        return 2 + frame.push(beforeBytes >= 0 && afterBytes >= beforeBytes ? (double) (afterBytes - beforeBytes) : Boolean.FALSE);
+        long elapsed = System.nanoTime() - start;
+        long afterCpu = cpuEnabled ? THREADS.getCurrentThreadCpuTime() : -1;
+        long afterBytes = allocated();
+        Object cpuMs = cpuMillis(beforeCpu, afterCpu);
+        Object bytes = beforeBytes >= 0 && afterBytes >= beforeBytes ? (double) (afterBytes - beforeBytes) : Boolean.FALSE;
+        return frame.push(result, elapsed / 1_000_000.0) + frame.push(bytes, cpuMs);
     }
 
     // Keep method references and lambda creation out of the inlined game method.

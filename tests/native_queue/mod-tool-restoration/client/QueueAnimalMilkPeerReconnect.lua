@@ -48,14 +48,17 @@ local function tick()
   local option=assert(menu.exitOption)
   assert(option.internal=='EXIT' and type(option.onMouseDown)=='function')
   write('pending');exitAt,exitPhase=nil,nil
+  print('[MOD_TOOL_RESTORATION] MILK_PEER_NATIVE_EXIT client2')
   F.raw('MILK_PEER_EXIT',{role=role,actor=getPlayer():getOnlineID(),at=now(),nativeExit=true})
   option.onMouseDown(option,0,0)
  end
  if isIngameState() then return end
  local menu=MainScreen and MainScreen.instance
- if not menu or menu.inGame~=false or not menu:isVisible() then return end
- if read(checkpoint)=='pending' and not connecting and ConnectToServer and ConnectToServer.instance then
+ if not menu or menu.inGame~=false then return end
+ if read(checkpoint)=='pending' and menu:isVisible() and not connecting and ConnectToServer and ConnectToServer.instance then
   write('connecting');connecting=true
+  print('[MOD_TOOL_RESTORATION] MILK_PEER_NATIVE_RECONNECT client2')
+  F.raw('MILK_PEER_CONNECT',{role=role,at=now(),nativeConnectToServer=true})
   ConnectToServer.instance:connect(menu,'Animal milk peer rejoin',role,'smoke-local-only','127.0.0.1','',
       tostring(config.port),'',false,true,1)
   return

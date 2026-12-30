@@ -554,11 +554,13 @@ def verify_milk_peers(root, selection):
 
     prefix = '[MOD_TOOL_RESTORATION] '
     case = 'animal-milk-peers'
-    roles = ('client1', 'client2')
+    host, guest = roles = ('client1', 'client2')
     errors = []
     evidence = {}
     variant = selection.get('options', {}).get('milk_peer_variant', 'full')
     enabled = selection['mode'] == 'toolkit'
+    feeding = variant == 'feed'
+    host_canceled = variant in ('stop', 'late')
 
     def require(condition, reason):
         if not condition:
@@ -567,137 +569,228 @@ def verify_milk_peers(root, selection):
     def number(value):
         return type(value) in (float, int) and math.isfinite(value)
 
+    def identity(value):
+        return type(value) is int and value >= 0
+
+    def ordered(*times):
+        return all(identity(at) for at in times) and list(times) == sorted(times)
+
     def read(role, marker):
-        log = (Path(root) / (role + '-launch.log')).read_text(errors='replace')
-        if role in roles:
-            require(receipts.records(log, prefix, 'COMPLETE') == [dict(cases=[case])],
-                    role + ' missing or duplicate milk peer completion')
-        row, = receipts.records(log, prefix, marker)
-        return row
+        rows = receipts.records(logs[role], prefix, marker)
+        require(len(rows) == 1, role + ' requires exactly one ' + marker + ' receipt')
+        return rows[0]
 
     def pose(value):
         return (set(value) == {'blocked', 'x', 'y', 'z', 'running'}
                 and type(value['blocked']) is bool and type(value['running']) is bool
                 and all(number(value[key]) for key in ('x', 'y', 'z')))
 
+    def item_state(item, role):
+        require(identity(item['id']) and item['id'] == ids['tools'][role] and type(item['present']) is bool,
+                'Unexpected vessel or food identity for ' + role)
+        if feeding and role == host:
+            require(number(item['hunger']) if item['present'] else item['hunger'] is False,
+                    'Unknown native food state')
+            return
+        require(item['present'] is True and type(item['full']) is bool
+                and all(number(item[key]) for key in ('milk', 'amount', 'capacity'))
+                and 0 <= item['amount'] <= item['capacity'] and item['capacity'] > 0
+                and item['full'] == (item['capacity'] - item['amount'] < .00010001)
+                and abs(item['milk'] - item['amount']) < .00001,
+                'Physical vessel loss, replacement or mixed fluid for ' + role)
+
+    def client_sample(sample, role, kind, active, idle):
+        require(pose(sample['pose']) and identity(sample['actor']) and sample['actor'] == ids['actors'][role]
+                and identity(sample['targetId']) and sample['targetId'] == ids['targetId']
+                and sample['active'] is active and sample['idle'] is idle and identity(sample['at'])
+                and sample['body'] == kind, 'Unrelated native client action or movement sample for ' + role)
+        item_state(sample['item'], role)
+
+    def native_overlap(actions):
+        require(identity(actions['targetId']) and actions['targetId'] == ids['targetId']
+                and all(identity(actions[k]) for k in ('guestDoses', 'laterDoses', 'outsideReleases'))
+                and 0 < actions['laterDoses'] < actions['guestDoses'],
+                'Missing guest doses on the same server action before and after the host terminal')
+        first = host if variant == 'late' else guest
+        for role in roles:
+            action = actions[role]
+            terminal = 'stop' if role == guest or host_canceled else 'perform'
+            require(all(identity(action[k]) for k in ('actor', 'item', 'start', 'finish', 'releases'))
+                    and all(type(action[k]) is bool for k in ('startedBlocked', 'before', 'after'))
+                    and action['actor'] == ids['actors'][role] and action['item'] == ids['tools'][role]
+                    and action['body'] == ('ISFeedAnimalFromHand' if feeding and role == host else 'ISMilkAnimal')
+                    and action['start'] == (1 if role == first else 2) and action['finish'] == (3 if role == host else 4)
+                    and action['terminal'] == terminal and action['startedBlocked'] is True
+                    and (not action['before'] or action['after'] or action['releases'] > 0)
+                    and number(action['guestAmount']), 'Wrong native action, terminal or movement observation for ' + role)
+        owner, peer = actions[host], actions[guest]
+        require(guest_first[guest]['amount'] <= owner['guestAmount'] < overlap[guest]['amount']
+                and peer['guestAmount'] == final[guest]['amount'],
+                'Server guest dose is not tied to the overlapping native action')
+        return (owner['before'] and owner['after'] and peer['before']
+                and owner['releases'] == actions['outsideReleases'] == 0)
+
     try:
+        logs = {role: (Path(root) / (role + '-launch.log')).read_text(errors='replace') for role in (*roles, 'server')}
         authority = read('server', 'MILK_PEER_AUTHORITY')
         clients = {role: read(role, 'MILK_PEER_CLIENT') for role in roles}
+        for role in roles:
+            require(read(role, 'COMPLETE') == dict(cases=[case]), role + ' completed a different case')
         ids = authority['ids']
         require(ids['case'] == case and ids['variant'] == variant
                 and all(set(ids[name]) == set(roles) for name in ('actors', 'tools', 'localProof', 'replicaProof'))
-                and all(type(value) is int and value >= 0 for value in (ids['targetId'], ids['online'],
+                and all(identity(value) for value in (ids['targetId'], ids['online'],
                          *ids['actors'].values(), *ids['tools'].values()))
                 and all(len(set(ids[name].values())) == 2 for name in ('actors', 'tools'))
                 and isinstance(ids['fluid'], str) and ids['fluid'], 'Wrong cow, variant or distinct actor/tool IDs')
-        targets = dict(client1=ids['placement'], client2=dict(ids['placement'], x=ids['placement']['x']+2))
+        targets = {host: ids['placement'], guest: dict(ids['placement'], x=ids['placement']['x']+2)}
         for role in roles:
             placement.validate(ids['localProof'][role], targets[role], 'local', centered=True)
             placement.validate(ids['replicaProof'][role], targets[role], 'replica', centered=True)
-        snapshots = [authority[name] for name in ('initial', 'guestFirst', 'afterHost', 'overlap', 'beforeStop', 'final')]
-        initial, guest, host_done, overlap, before_stop, final = snapshots
-        connection = authority.get('connection', False)
+        initial, guest_first, host_done, overlap, before_stop, guest_done, final = (
+            authority[name] for name in ('initial', 'guestFirst', 'afterHost', 'overlap', 'beforeStop', 'guestEnded', 'final'))
+        stop_sent = authority['stopSent']
+        connection = authority['connection']
+        snapshots = [initial]
         if variant == 'late':
-            require(connection['actorReplaced'] is True and type(connection['oldActor']) is int
-                    and type(connection['newActor']) is int and connection['newActor']==ids['actors']['client2']
-                    and number(connection['disconnectedAt']), 'Missing replaced guest actor or authoritative departure')
-            exited, joined = connection['hostAtExit'], connection['hostAtJoin']
-            require(exited['at']<=connection['disconnectedAt']<=joined['at'] and exited['pose']['blocked'] is True
-                    and joined['client2']['amount']==exited['client2']['amount']==0
-                    and 0<exited['client1']['amount']<=joined['client1']['amount']<=guest['client1']['amount']
-                    and joined['client1']['full'] is False,
-                    'Host did not retain a paid native action through actual guest absence and rejoin')
-            snapshots[1:1] = [exited, joined]
-            exit_event = read('client2', 'MILK_PEER_EXIT')
-            rejoin_event = read('client2', 'MILK_PEER_REJOIN')
-            require(exit_event['role']==rejoin_event['role']=='client2' and exit_event['nativeExit'] is True
-                    and rejoin_event['nativeConnect'] is True and exit_event['actor']==connection['oldActor']
-                    and rejoin_event['actor']==connection['newActor']
-                    and number(exit_event['at']) and number(rejoin_event['at'])
-                    and exit_event['at']<rejoin_event['at']<=clients['client2']['started']['at'],
-                    'Missing ordered native menu Exit and ConnectToServer receipts')
+            snapshots.extend((connection['hostAtExit'], connection['hostAtJoin']))
+        snapshots.append(guest_first)
+        if host_canceled:
+            snapshots.append(stop_sent)
         else:
-            require(connection is False, 'Unexpected guest reconnect evidence')
-        if variant in ('stop','late'):
-            require(isinstance(authority['stopSent'], dict), 'Missing requested host native cancellation')
-            snapshots.insert(snapshots.index(host_done), authority['stopSent'])
-        else:
-            require(authority['stopSent'] is False, 'Natural host operation was cancelled')
+            require(stop_sent is False, 'Natural host operation was cancelled')
+        snapshots.extend((host_done, overlap, before_stop, guest_done, final))
+        fluid_roles = (guest,) if feeding else roles
         for value in snapshots:
-            require(pose(value['pose']) and value['targetId'] == ids['targetId']
-                    and number(value['at']) and number(value['milk']) and 0 <= value['milk'] <= initial['milk'],
+            require(pose(value['pose']) and identity(value['targetId']) and value['targetId'] == ids['targetId']
+                    and identity(value['at']) and number(value['milk']) and 0 <= value['milk'] <= initial['milk'],
                     'Missing live authority simulation sample')
             for role in roles:
-                item = value[role]
-                require(type(item['id']) is int and item['id'] == ids['tools'][role] and type(item['present']) is bool,
-                        'Unexpected authority vessel or feed item identity')
-                if variant == 'feed' and role == 'client1':
-                    require((item['present'] and number(item['hunger'])) or
-                            (not item['present'] and item['hunger'] is False), 'Unknown feed item state')
-                else:
-                    require(item['present'] is True and type(item['full']) is bool
-                            and all(number(item[key]) for key in ('milk','amount','capacity'))
-                            and 0 <= item['amount'] <= item['capacity'] and abs(item['milk']-item['amount']) < .00001,
-                            'Physical vessel loss, replacement or mixed fluid')
-            gain = sum(value[role]['amount'] - initial[role]['amount'] for role in roles
-                       if role != 'client1' or variant != 'feed')
-            require(abs(initial['milk'] - value['milk'] - gain)<.00003, 'Cow debit does not match the two exact vessels')
-        require([value['at'] for value in snapshots] == sorted(value['at'] for value in snapshots)
-                and initial['pose']['blocked'] is False and guest['pose']['blocked'] is True
-                and initial['client2']['amount']==0 and 0<guest['client2']['amount']<=host_done['client2']['amount']
-                and host_done['client2']['amount']<overlap['client2']['amount']<=before_stop['client2']['amount']<=final['client2']['amount']
-                and overlap['milk']>.1 and overlap['client2']['full'] is False,
-                'No paid native guest dose before host admission and after host termination')
-        if variant == 'feed':
-            before, after = initial['client1'], final['client1']
-            require(initial['client1']==guest['client1'] and before['present'] is True and before['hunger']<0
-                    and (after['present'] is False or after['hunger'] > before['hunger']),
-                    'Native non-milking writer did not pay its feed effect')
+                item_state(value[role], role)
+            for role in fluid_roles:
+                require(value[role]['capacity'] == initial[role]['capacity'], 'Authority vessel capacity changed')
+            gain = sum(value[role]['amount'] - initial[role]['amount'] for role in fluid_roles)
+            require(abs(initial['milk'] - value['milk'] - gain) < .00003, 'Cow debit does not match the two exact vessels')
+        require(ordered(*(value['at'] for value in snapshots))
+                and all(before['milk'] >= after['milk'] and all(before[role]['amount'] <= after[role]['amount']
+                    for role in fluid_roles) for before, after in zip(snapshots, snapshots[1:])),
+                'Authority samples do not form a monotonic native milk ledger')
+        require(initial['pose']['blocked'] is False and guest_first['pose']['blocked'] is True
+                and initial[guest]['amount'] == 0 < guest_first[guest]['amount']
+                and host_done[guest]['amount'] < overlap[guest]['amount']
+                and overlap['milk'] > .1 and overlap[guest]['full'] is False,
+                'No paid native guest dose before admission and after host termination')
+        require(guest_done[guest] == final[guest] and guest_done['milk'] == final['milk']
+                and final['at'] - guest_done['at'] >= 1250 and guest_done['milk'] > .1
+                and guest_done[guest]['full'] is False,
+                'Missing quiet terminal window after active guest stop with remaining room and milk')
+        require(all(value[host] == host_done[host] for value in (overlap, before_stop, guest_done, final)),
+                'Host input kept changing after the host action ended')
+        native_held = native_overlap(authority['actions'])
+        if feeding:
+            before, after = initial[host], host_done[host]
+            require(before == guest_first[host] and before['present'] is True and before['hunger'] < 0
+                    and (after['present'] is False or after['hunger'] > before['hunger'])
+                    and number(guest_first['cowHunger']) and number(host_done['cowHunger'])
+                    and 0 <= host_done['cowHunger'] < guest_first['cowHunger'] <= 1,
+                    'Native non-milking writer did not pay with the food and reduce cow hunger')
         else:
-            require((variant=='late' or initial['client1']==guest['client1'])
-                    and final['client1']['amount']>initial['client1']['amount']
-                    and (variant != 'full' or final['client1']['full'] is True
-                         and .0499 < final['client1']['amount']-initial['client1']['amount'] < .0501),
+            require((variant == 'late' or initial[host] == guest_first[host])
+                    and initial[host]['full'] is False and host_done[host]['amount'] > initial[host]['amount'],
                     'Host vessel failed to pay the selected milk dose')
+            if variant == 'full':
+                require(host_done[host]['full'] is True and .0499 < host_done[host]['amount']-initial[host]['amount'] < .0501,
+                        'Host vessel did not fill and terminate with its native dose')
+            if host_canceled:
+                require(initial[host]['amount'] < stop_sent[host]['amount'] <= host_done[host]['amount']
+                        and host_done[host]['full'] is False and host_done['milk'] > .1,
+                        'Host stop did not interrupt a partially paid action with milk and capacity left')
+        require(set(authority['canceled']) == ({host, guest} if host_canceled else {guest}),
+                'Authority lacks the selected native clear receipts')
         for role, client in clients.items():
-            kind = 'ISFeedAnimalFromHand' if variant=='feed' and role=='client1' else 'ISMilkAnimal'
-            require(client['variant']==variant and client['queueEnabled'] is enabled and client['optionRestored'] is True
-                    and (not enabled or isinstance(client.get('denial'),str) and client['denial']),
+            kind = 'ISFeedAnimalFromHand' if feeding and role == host else 'ISMilkAnimal'
+            require(client['variant'] == variant and client['queueEnabled'] is enabled and client['optionRestored'] is True
+                    and (client.get('denial') in ('edit_animal_care', 'edit_unknown') if enabled else 'denial' not in client),
                     'Peer editor state or protected pending cancellation differs')
-            for phase in ('before','queued','started','ended','overlap'):
-                sample = client[phase]
-                require(pose(sample['pose']) and type(sample['actor']) is int and sample['actor']==ids['actors'][role]
-                        and sample['targetId']==ids['targetId'] and sample['item']['id']==ids['tools'][role]
-                        and type(sample['active']) is bool and type(sample['idle']) is bool and number(sample['at'])
-                        and sample['body']==(False if phase=='before' else kind),
-                        'Unrelated native client writer or flag sample')
-            require(client['before']['idle'] and client['queued']['pose']['blocked'] is True
-                    and client['started']['active'] is True and client['started']['pose']['blocked'] is True
-                    and client['ended']['active'] is False and client['ended']['idle'] is True
-                    and client['overlap']['active'] is (role=='client2')
-                    and client['started']==authority['started'][role] and client['ended']==authority['ended'][role]
-                    and client['overlap']==authority['observations'][role],
+            phases = (('before', False, False, True), ('queued', kind, False, False),
+                      ('started', kind, True, False), ('ended', kind, False, True),
+                      ('overlap', kind, role == guest, role == host))
+            for phase, body, active, idle in phases:
+                client_sample(client[phase], role, body, active, idle)
+            release = client['firstLocalUnblocked']
+            require(client['sameNative'] is True and (release is False
+                    or ordered(client['started']['at'], release, client['ended']['at'])),
+                    'Client action was replaced or local movement sample is outside its lifetime')
+            require(client['queued']['pose']['blocked'] is True and client['started']['pose']['blocked'] is True
+                    and ordered(initial['at'], client['before']['at'], client['queued']['at'], client['started']['at'])
+                    and ordered(overlap['at'], client['overlap']['at'], before_stop['at'])
+                    and all(client[phase] == authority[key][role] for phase, key in (
+                        ('started', 'started'), ('ended', 'ended'), ('overlap', 'observations'))),
                     'Client native start, overlapped body or terminal receipt differs')
-            if role == 'client2' or variant in ('stop','late'):
-                require(client['cancel']['active'] is True and client['cancel']['body']==kind
-                        and client['started']['at']<=client['cancel']['at']<=client['ended']['at'],
+            if role in authority['canceled']:
+                client_sample(client['cancel'], role, kind, True, False)
+                requested = stop_sent if role == host else before_stop
+                require(client['cancel'] == authority['canceled'][role]
+                        and ordered(client['started']['at'], requested['at'], client['cancel']['at'], client['ended']['at']),
                         'Missing native clear of exact started action')
             else:
                 require('cancel' not in client, 'Natural host completion was replaced by cancellation')
-        released = not final['pose']['blocked']
-        held = all(value['pose']['blocked'] for value in (host_done, overlap, before_stop))
+        require(ordered(clients[host]['started']['at'], clients[host]['ended']['at'], host_done['at'], overlap['at'])
+                and ordered(clients[guest]['started']['at'], guest_first['at'], overlap['at'],
+                            clients[guest]['overlap']['at'], clients[guest]['ended']['at'], guest_done['at']),
+                'Client and authority receipts do not place the guest action across host termination')
+        if variant == 'late':
+            exited, joined = connection['hostAtExit'], connection['hostAtJoin']
+            returned = clients[guest]['rejoined']
+            client_sample(returned, guest, False, False, True)
+            require(ordered(joined['at'], returned['at'], clients[guest]['before']['at'])
+                    and returned['item']['amount'] == 0, 'Late replica was sampled after guest admission')
+            exit_event, connect_event, rejoin_event = (read(guest, name) for name in (
+                'MILK_PEER_EXIT', 'MILK_PEER_CONNECT', 'MILK_PEER_REJOIN'))
+            placement.validate(connection['oldLocalProof'], targets[guest], 'local', centered=True)
+            placement.validate(connection['oldReplicaProof'], targets[guest], 'replica', centered=True)
+            host_at_join = clients[host]['atGuestJoin']
+            client_sample(host_at_join, host, 'ISMilkAnimal', True, False)
+            require(connection['actorReplaced'] is True and identity(connection['oldActor'])
+                    and connection['oldActor'] != ids['actors'][host] and identity(connection['newActor'])
+                    and connection['newActor'] == ids['actors'][guest] and host_at_join == connection['hostClientAtJoin']
+                    and ordered(clients[host]['started']['at'], exited['at'], exit_event['at'],
+                                connection['disconnectedAt'], joined['at'], host_at_join['at'], clients[guest]['before']['at'])
+                    and ordered(exit_event['at'], connect_event['at'], rejoin_event['at'], joined['at'])
+                    and exit_event['role'] == connect_event['role'] == rejoin_event['role'] == guest
+                    and exit_event['nativeExit'] is True and connect_event['nativeConnectToServer'] is True
+                    and rejoin_event['nativeConnect'] is True and exit_event['actor'] == connection['oldActor']
+                    and rejoin_event['actor'] == connection['newActor'],
+                    'Missing ordered native Exit, authoritative absence and ConnectToServer receipts')
+            require(exited['pose']['blocked'] is True and joined[guest]['amount'] == exited[guest]['amount'] == 0
+                    and initial[host]['amount'] < exited[host]['amount'] < joined[host]['amount']
+                    and joined[host]['full'] is False,
+                    'No authority dose across actual guest absence and rejoin with the host still active')
+        else:
+            require(connection is False and ordered(guest_first['at'], clients[host]['before']['at']),
+                    'Missing guest-first admission or unexpected guest reconnect')
+        first_unblocked = authority['firstAuthorityUnblocked']
+        sample_unblocked = [value['at'] for value in (host_done, overlap, before_stop) if not value['pose']['blocked']]
+        require((first_unblocked is False and not sample_unblocked) or
+                (ordered(host_done['at'], first_unblocked, before_stop['at'])
+                 and (not sample_unblocked or first_unblocked <= min(sample_unblocked))),
+                'Missing or inconsistent authority movement observation during overlap')
         evidence.update(authority=authority, clients=clients,
-                        authorityHeldThroughOverlap=held, authorityReleased=released,
-                        ownerLocalReleased=not clients['client1']['overlap']['pose']['blocked'],
-                        guestLocalHeldDuringOverlap=clients['client2']['overlap']['pose']['blocked'],
-                        guestLocalReleased=not clients['client2']['ended']['pose']['blocked'],
+                        authorityHeldThroughOverlap=native_held and first_unblocked is False,
+                        hostTerminalReleased=authority['actions'][host]['releases'] > 0,
+                        guestHeldOnRejoin=clients[guest]['rejoined']['pose']['blocked'] if variant == 'late' else None,
+                        authorityReleased=not final['pose']['blocked'],
+                        ownerLocalReleased=not clients[host]['overlap']['pose']['blocked'],
+                        guestLocalHeldDuringOverlap=clients[guest]['overlap']['pose']['blocked']
+                        and clients[guest]['firstLocalUnblocked'] is False,
+                        guestLocalReleased=not clients[guest]['ended']['pose']['blocked'],
                         authorityTravelAfterHost=math.hypot(overlap['pose']['x']-host_done['pose']['x'],
                                                            overlap['pose']['y']-host_done['pose']['y']))
-    except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as error:
         errors.append('Invalid milking peer evidence: ' + str(error))
     return dict(issues=errors, evidence=evidence, outcomes=[
         dict(actor=role, case=case, status='failed' if errors else 'passed', reason='; '.join(errors),
              outcome=dict(effectsVerified=not errors, serverAuthorityVerified=not errors,
                           authorityHeldThroughOverlap=not errors and evidence['authorityHeldThroughOverlap'],
-                          clientReleaseObserved=not errors and evidence['ownerLocalReleased' if role=='client1' else 'guestLocalReleased']))
+                          clientReleaseObserved=not errors and evidence['ownerLocalReleased' if role == host else 'guestLocalReleased']))
         for role in roles])

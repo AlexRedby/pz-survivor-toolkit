@@ -18,7 +18,12 @@ Events.OnClientCommand.Add(function(module,command,player,args)
    if config.options and config.options.washing_body_soap_transition then
     assert(args.case=='body-full' and not soapHook and not WMI_WashYourself.serverStart,'unexpected body soap observer')
     Soap=require 'QueueWashingBodySoap';state.ids.bodySoapTransition=true
-    soapHook=function(action)Soap.observeStart(assert(state),action)end
+    soapHook=function(action)
+     assert(WMI_WashYourself.serverStart==soapHook,'foreign body soap observer')
+     -- Observe the list once. Completion must run with the original WMI class.
+     WMI_WashYourself.serverStart=nil
+     Soap.observeStart(assert(state),action)
+    end
     WMI_WashYourself.serverStart=soapHook
    end
    if F.isDelayedReplica(args.case)then F.armReplica(state)end
@@ -63,8 +68,8 @@ Events.OnTick.Add(function()
  local ok,value,reason=pcall(F.verify,state)
  if ok and value then
   if soapHook then
-   assert(WMI_WashYourself.serverStart==soapHook,'foreign body soap observer')
-   WMI_WashYourself.serverStart=nil;soapHook=nil
+   assert(state.soapBodyAction and WMI_WashYourself.serverStart==nil,'body soap start did not restore the WMI class')
+   soapHook=nil
   end
   print('[WASHING_TEST] VERIFIED '..JSON.encode(value));sendServerCommand(state.player,'WashingTest','Verified',value)
   previous=state;state,pending=nil,nil;step=step+1

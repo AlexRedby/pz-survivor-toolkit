@@ -36,43 +36,62 @@ def fixture(variant='full', mode='toolkit', held=False, released=False):
         return dict(id=ids['tools']['client1'],present=not eaten,hunger=False if eaten else -.1)
     def authority(at, block, host_gain, guest_gain, fed=False):
         seed = .95 if full else 0
-        return dict(targetId=ids['targetId'],at=at,pose=animal(block),milk=3-host_gain-guest_gain,
-                    client1=food(fed) if feed else fluid('client1',seed+host_gain,1 if full else 3),
-                    client2=fluid('client2',guest_gain,3))
+        return dict(targetId=ids['targetId'], at=at, pose=animal(block), milk=3-host_gain-guest_gain,
+                    cowHunger=(.5 if fed else .8) if feed else False,
+                    client1=food(fed) if feed else fluid('client1', seed+host_gain, 1 if full else 3),
+                    client2=fluid('client2', guest_gain, 3))
     gain = 0 if feed else .05 if full else .1
-    initial = authority(0,False,0,0)
+    initial = authority(0, False, 0, 0)
     late = variant == 'late'
-    guest_first = authority(10,True,gain if late else 0,.1)
-    host_done = authority(30,held,gain,.2,feed)
-    overlap = authority(40,held,gain,.3,feed)
-    before_stop = authority(50,held,gain,.4,feed)
-    final = authority(60,False,gain,.4,feed)
-    authority_row = dict(ids=ids,initial=initial,guestFirst=guest_first,afterHost=host_done,overlap=overlap,
-                         beforeStop=before_stop,final=final,stopSent=authority(20,True,gain,.2) if variant in ('stop','late') else False,
-                         started={},ended={},observations={},connection=False)
+    guest_first = authority(100, True, gain if late else 0, .1)
+    host_done = authority(300, held, gain, .2, feed)
+    overlap = authority(400, held, gain, .3, feed)
+    before_stop = authority(500, held, gain, .4, feed)
+    guest_done = authority(600, False, gain, .4, feed)
+    final = authority(1850, False, gain, .4, feed)
+    authority_row = dict(ids=ids, initial=initial, guestFirst=guest_first, afterHost=host_done, overlap=overlap,
+                         beforeStop=before_stop, guestEnded=guest_done, final=final,
+                         stopSent=authority(200, True, gain, .2) if variant in ('stop', 'late') else False,
+                         started={}, ended={}, canceled={}, observations={}, connection=False,
+                         firstAuthorityUnblocked=False if held else host_done['at'])
+    authority_row['actions'] = dict(targetId=9, guestDoses=4, laterDoses=2, outsideReleases=0,
+        client1=dict(actor=1, item=101, body='ISFeedAnimalFromHand' if feed else 'ISMilkAnimal',
+                     start=1 if late else 2, finish=3, terminal='stop' if variant in ('stop', 'late') else 'perform',
+                     startedBlocked=True, before=True, after=held, releases=int(not held), guestAmount=.2),
+        client2=dict(actor=2, item=102, body='ISMilkAnimal', start=2 if late else 1, finish=4, terminal='stop',
+                     startedBlocked=True, before=held, after=False, releases=1, guestAmount=.4))
     if late:
-        authority_row['connection'] = dict(oldActor=33,newActor=2,actorReplaced=True,disconnectedAt=4,
-            hostAtExit=authority(3,True,.05,0),hostAtJoin=authority(7,True,.085,0))
-    clients={}
+        authority_row['connection'] = dict(oldActor=33, newActor=2, actorReplaced=True, disconnectedAt=40,
+            hostAtExit=authority(30, True, .05, 0), hostAtJoin=authority(70, True, .085, 0),
+            oldLocalProof=centered(guest, 'local'), oldReplicaProof=centered(guest, 'replica'))
+    clients = {}
     for role in roles:
-        host_role = role=='client1'
+        host_role = role == 'client1'
         kind = 'ISFeedAnimalFromHand' if feed and host_role else 'ISMilkAnimal'
         def sample(at, active, block, item, idle=False, body_type=kind):
-            return dict(actor=ids['actors'][role],targetId=ids['targetId'],pose=animal(block),
-                        active=active,idle=idle,at=at,item=item,body=body_type)
-        values=dict(variant=variant,queueEnabled=mode=='toolkit',optionRestored=True,
-                    before=sample(1,False,False,initial[role],idle=True,body_type=False),
-                    queued=sample(5,False,True,initial[role]),
-                    started=sample(9,True,True,initial[role]),
-                    ended=sample(31 if host_role else 56,False,host_role and not released,final[role],idle=True),
-                    overlap=sample(41,not host_role,not host_role or not released,overlap[role],idle=host_role))
-        if mode=='toolkit':
-            values['denial']='edit_unknown'
-        if not host_role or variant in ('stop','late'):
-            values['cancel']=sample(29 if host_role else 52,True,True,before_stop[role])
-        clients[role]=values
-        for client,server in (('started','started'),('ended','ended'),('overlap','observations')):
-            authority_row[server][role]=copy.deepcopy(values[client])
+            return dict(actor=ids['actors'][role], targetId=ids['targetId'], pose=animal(block),
+                        active=active, idle=idle, at=at, item=copy.deepcopy(item), body=body_type)
+        before_at = (10 if late else 110) if host_role else (80 if late else 10)
+        values = dict(variant=variant, queueEnabled=mode=='toolkit', optionRestored=True,
+                      sameNative=True, firstLocalUnblocked=False,
+                      before=sample(before_at, False, False, initial[role], idle=True, body_type=False),
+                      queued=sample(before_at+1, False, True, initial[role]),
+                      started=sample(before_at+2, True, True, initial[role]),
+                      ended=sample(290 if host_role else 560, False, host_role and not released, final[role], idle=True),
+                      overlap=sample(410, not host_role, not host_role or not released, overlap[role], idle=host_role))
+        if mode == 'toolkit':
+            values['denial'] = 'edit_animal_care' if feed and host_role else 'edit_unknown'
+        if not host_role or variant in ('stop', 'late'):
+            values['cancel'] = sample(210 if host_role else 520, True, True, before_stop[role])
+            authority_row['canceled'][role] = copy.deepcopy(values['cancel'])
+        if late and host_role:
+            values['atGuestJoin'] = sample(75, True, True, authority_row['connection']['hostAtJoin'][role])
+            authority_row['connection']['hostClientAtJoin'] = copy.deepcopy(values['atGuestJoin'])
+        if late and not host_role:
+            values['rejoined'] = sample(79, False, False, initial[role], idle=True, body_type=False)
+        clients[role] = values
+        for client, server in (('started', 'started'), ('ended', 'ended'), ('overlap', 'observations')):
+            authority_row[server][role] = copy.deepcopy(values[client])
     selection = dict(suite=adapter.SUITE,cases=[case],kind='mp',mode=mode,clients=2,languages=['EN','RU'],
                      mods=list(adapter.MODS),options=dict(mp_host=True,milk_peer_variant=variant))
     return selection,authority_row,clients
@@ -86,8 +105,9 @@ class MilkPeersTests(unittest.TestCase):
         for role, value in clients.items():
             events=[]
             if role=='client2' and selection['options']['milk_peer_variant']=='late':
-                events += [('MILK_PEER_EXIT',dict(role=role,actor=33,at=3,nativeExit=True)),
-                           ('MILK_PEER_REJOIN',dict(role=role,actor=2,at=8,nativeConnect=True))]
+                events += [('MILK_PEER_EXIT', dict(role=role, actor=authority['connection']['oldActor'], at=35, nativeExit=True)),
+                           ('MILK_PEER_CONNECT', dict(role=role, at=50, nativeConnectToServer=True)),
+                           ('MILK_PEER_REJOIN', dict(role=role, actor=2, at=65, nativeConnect=True))]
             events.append(('MILK_PEER_CLIENT',value))
             (root/(role+'-launch.log')).write_text(''.join(prefix+name+' '+json.dumps(row)+'\n'
                 for name,row in events)+complete+'\n')
@@ -98,12 +118,12 @@ class MilkPeersTests(unittest.TestCase):
             for mode in ('native','toolkit'):
                 with self.subTest(variant=variant,mode=mode), tempfile.TemporaryDirectory() as temporary:
                     root=Path(temporary)
-                    for released in (False,True):
-                        s,a,c=fixture(variant,mode,released,released)
+                    for held, released in ((False, False), (False, True), (True, False), (True, True)):
+                        s,a,c=fixture(variant,mode,held,released)
                         adapter.validate(s)
                         result=self.write(root,s,a,c)
                         self.assertEqual(result['issues'],[])
-                        self.assertIs(result['evidence']['authorityHeldThroughOverlap'],released)
+                        self.assertIs(result['evidence']['authorityHeldThroughOverlap'], held)
                         self.assertIs(result['evidence']['ownerLocalReleased'],released)
                         self.assertTrue(result['evidence']['guestLocalHeldDuringOverlap'])
 
@@ -115,6 +135,9 @@ class MilkPeersTests(unittest.TestCase):
             lambda a,c:c['client1']['started'].update(actor=2),
             lambda a,c:c['client2'].pop('cancel'),
             lambda a,c:a.update(stopSent=True),
+            lambda a,c:a['canceled']['client2'].update(actor=1),
+            lambda a,c:c['client1'].update(denial='unavailable'),
+            lambda a,c:a['final'].update(at=601),
         )
         with tempfile.TemporaryDirectory() as temporary:
             for mutate in mutations:
@@ -132,6 +155,149 @@ class MilkPeersTests(unittest.TestCase):
             self.assertTrue(verifier.verify_milk_peers(root,selection)['issues'])
             authority['connection']['actorReplaced']=False
             self.assertTrue(self.write(root,selection,authority,clients)['issues'])
+
+    def test_server_lifetimes_and_client_bodies_must_actually_overlap(self):
+        mutations = (
+            lambda a,c:a['actions']['client1'].update(finish=2),
+            lambda a,c:a['actions']['client2'].update(terminal='perform'),
+            lambda a,c:a['actions']['client2'].update(item=101),
+            lambda a,c:a['actions']['client1'].update(guestAmount=.3),
+            lambda a,c:a['actions']['client2'].update(guestAmount=.33),
+            lambda a,c:a['actions'].update(laterDoses=0),
+            lambda a,c:a['actions'].update(laterDoses=True),
+            lambda a,c:a['actions'].update(targetId=10),
+            lambda a,c:a['actions']['client1'].update(releases=0),
+            lambda a,c:c['client2'].update(sameNative=False),
+            lambda a,c:c['client2'].update(firstLocalUnblocked=810),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            for mutate in mutations:
+                s,a,c = fixture()
+                mutate(a,c)
+                self.assertTrue(self.write(Path(temporary),s,a,c)['issues'])
+            s,a,c = fixture('late')
+            c['client2']['rejoined']['at'] = 85
+            self.assertTrue(self.write(Path(temporary),s,a,c)['issues'])
+
+    def test_release_inside_callback_is_not_hidden_by_reblocked_snapshots(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            s,a,c = fixture(held=True)
+            a['actions']['client1']['releases'] = 1
+            result = self.write(Path(temporary),s,a,c)
+            self.assertEqual(result['issues'], [])
+            self.assertTrue(result['evidence']['hostTerminalReleased'])
+            self.assertFalse(result['evidence']['authorityHeldThroughOverlap'])
+            self.assertTrue(result['evidence']['guestLocalHeldDuringOverlap'])
+            a['actions']['client1']['releases'] = 0
+            a['actions']['outsideReleases'] = 1
+            result = self.write(Path(temporary),s,a,c)
+            self.assertFalse(result['evidence']['hostTerminalReleased'])
+            self.assertFalse(result['evidence']['authorityHeldThroughOverlap'])
+
+    def test_tick_observation_reports_transient_authority_release_between_receipts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            selection, authority, clients = fixture(held=True, released=False)
+            authority['firstAuthorityUnblocked'] = authority['afterHost']['at'] + 1
+            result = self.write(Path(temporary), selection, authority, clients)
+            self.assertEqual(result['issues'], [])
+            self.assertFalse(result['evidence']['authorityHeldThroughOverlap'])
+            self.assertTrue(result['evidence']['guestLocalHeldDuringOverlap'])
+
+    def test_post_stop_replay_fails_even_when_the_extra_dose_balances(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            selection, authority, clients = fixture()
+            authority['final']['milk'] -= .1
+            authority['final']['client2']['amount'] += .1
+            authority['final']['client2']['milk'] += .1
+            self.assertTrue(self.write(Path(temporary), selection, authority, clients)['issues'])
+
+    def test_full_and_stop_require_host_effect_at_termination(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            selection, authority, clients = fixture()
+            authority['afterHost']['client1'] = copy.deepcopy(authority['initial']['client1'])
+            authority['afterHost']['milk'] += .05
+            self.assertTrue(self.write(root, selection, authority, clients)['issues'])
+            selection, authority, clients = fixture('stop')
+            authority['stopSent']['client1'] = copy.deepcopy(authority['initial']['client1'])
+            authority['stopSent']['milk'] += .1
+            self.assertTrue(self.write(root, selection, authority, clients)['issues'])
+
+    def test_feed_receipt_requires_cow_effect_with_the_food_consumption(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            selection, authority, clients = fixture('feed')
+            authority['afterHost']['cowHunger'] = authority['guestFirst']['cowHunger']
+            self.assertTrue(self.write(Path(temporary), selection, authority, clients)['issues'])
+
+    def test_late_join_requires_host_native_body_on_return_and_allows_online_id_reuse(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            selection, authority, clients = fixture('late')
+            authority['connection']['oldActor'] = authority['connection']['newActor']
+            self.assertEqual(self.write(root, selection, authority, clients)['issues'], [])
+            authority['connection']['hostClientAtJoin']['active'] = False
+            clients['client1']['atGuestJoin']['active'] = False
+            self.assertTrue(self.write(root, selection, authority, clients)['issues'])
+
+    def test_only_late_selects_second_guest_native_start(self):
+        from queue_checks.report import window_size_evidence
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            start = '[QUEUE_TEST] WINDOW_SIZE width=1600 height=900\n'
+            (root/'client1-launch.log').write_text(start)
+            (root/'client2-launch.log').write_text(start*2)
+            selection, _, _ = fixture('late')
+            selection['window_size'] = [1600, 900]
+            self.assertEqual(window_size_evidence(root, selection)['issues'], [])
+            selection['options']['milk_peer_variant'] = 'full'
+            self.assertTrue(window_size_evidence(root, selection)['issues'])
+
+    def test_late_guest_renews_preflight_only_after_owned_native_exit_and_connect(self):
+        from queue_checks.preflight import ClientPreflight, PREFIX
+
+        token, roles = 'a' * 32, ['client1', 'client2']
+        complete = adapter.PREFIX + 'COMPLETE ' + json.dumps(dict(cases=[adapter.MILK_PEER_CASE])) + '\n'
+        leaving = '[MOD_TOOL_RESTORATION] MILK_PEER_NATIVE_EXIT client2\n'
+        joining = '[MOD_TOOL_RESTORATION] MILK_PEER_NATIVE_RECONNECT client2\n'
+
+        def receipt(role, event, **fields):
+            return PREFIX + json.dumps(dict(role=role, event=event, token=token, **fields)) + '\n'
+
+        def setup(role):
+            return receipt(role, 'setup-started', paused=False) + receipt(role, 'setup-ready')
+
+        for variant in ('late', 'full'):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                for role in roles:
+                    (root/role/'Lua').mkdir(parents=True)
+                runtime = dict(roles={role: dict(cache=str(root/role)) for role in roles}, fixture=dict(preflight=dict(
+                    version=2, token=token, roles=roles, setup_timeout_seconds=120)))
+                selection, _, _ = fixture(variant)
+                monitor = ClientPreflight(root, runtime, selection)
+                logs = {role: receipt(role, 'ready') for role in roles}
+                monitor.check(logs, {})
+                for role in roles:
+                    logs[role] += setup(role)
+                self.assertTrue(monitor.check(logs, {}))
+                if variant == 'full':
+                    self.assertTrue(monitor.check(dict(logs, client2=logs['client2']+complete), {}))
+                restart = receipt('client2', 'ready') + setup('client2')
+                invalid_rejoins = [joining+restart, restart+complete]
+                if variant == 'late':
+                    invalid_rejoins.append(leaving+joining+complete)
+                for invalid in invalid_rejoins:
+                    with self.assertRaises(RuntimeError):
+                        monitor.check(dict(logs, client2=logs['client2']+invalid), {})
+                resumed = dict(logs, client2=logs['client2']+leaving+joining+restart+complete)
+                if variant == 'late':
+                    execution = {}
+                    self.assertTrue(monitor.check(resumed, execution))
+                    self.assertIn('setup-ready', execution['preflight']['rejoin']['client2'])
+                else:
+                    with self.assertRaises(RuntimeError):
+                        monitor.check(resumed, {})
 
     def test_selection_rejects_nonmatching_mode_and_no_guest(self):
         s,_,_=fixture()

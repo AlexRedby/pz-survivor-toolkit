@@ -1,10 +1,9 @@
 """Native selected-mod medical and field tool restoration without P4."""
 from pathlib import Path
-import os
 import shutil
-import zipfile
 
-from .. import preparation_process, receipts
+from .. import fixture_java, receipts
+from .archery_restoration_verifier import CASES as ARCHERY_CASES, NOCK, STOP, TRACKING_SCOPE, TRACKING_STATUS
 from .fishing_restoration_verifier import HOTBAR_LINE
 from .razor_restoration import MODS, audit_bridge
 from .firearm_restoration_verifier import REFUSAL_CASES
@@ -26,7 +25,7 @@ CASES += ['repair-complete', 'repair-deplete', REPAIR_DEPLETION_PENDING, 'repair
 
 CASES += ['cart-repair', 'cart-flashlight', 'cart-repair-stop']
 
-CASES += ['archery-nock', 'archery-nock-stop']
+CASES += ARCHERY_CASES
 
 CASES += ['cut-scythe-stop', 'cut-tree-stop', 'cut-tree-return']
 CASES += ['compost', 'animal-feed-carried']
@@ -48,8 +47,30 @@ PEER_CASE = 'animal-care-peers'
 MILK_PEER_CASE = 'animal-milk-peers'
 MILK_PEER_VARIANTS = ('full', 'stop', 'feed', 'late')
 
+def _archery_scenario():
+    common = dict(bowPreparationVerified=True, freshDrinkCompleted=True, queueEditorEnabled=True,
+                  handEffectStatus=TRACKING_STATUS, handEffectScope=TRACKING_SCOPE, handEffectComplete=False)
+    nocked = dict(common, selectedArrowNockedVerified=True, explicitOffHandUnloadVerified=True,
+                  replacementArrowInQuiverVerified=True)
+    stopped = dict(common, nativeStopBeforeArrowDebitVerified=True, nativeQueueResetVerified=True)
+    host = dict(serverAuthorityVerified=True, freshHostStartedVerified=True)
+    return dict(modes=['toolkit'], mods=list(MODS),
+                scope='One actor in selected-pack macOS SP/menu Host with the queue editor enabled. '
+                      'The WPANC inventory callback equips a primitive bow from a worn bag and nocks the selected '
+                      'quiver iron arrow while the spare stays in root. Explicit off-hand equip creates a replacement '
+                      'arrow of the same material and condition in the quiver. Direct native forceStop before debit '
+                      'keeps the original arrow and equipped bow, resets the queue and revokes Host Started. '
+                      'A fresh drink finishes after either branch. Host witnesses current Started on the owner and '
+                      'final physical state on the server. Hand-event tracking is partial, limited to current '
+                      'source state. Queue edit permissions and Toolkit cleanup require separate evidence.',
+                checks={'success-empty': {NOCK: nocked}, 'cancel-active': {STOP: stopped},
+                        'server-authority': {NOCK: dict(nocked, **host),
+                                             STOP: dict(stopped, **host, hostStartedRevokedVerified=True)}})
+
+
 def definitions():
-    return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS), cases=[
+    return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS),
+                       scenario_actions={'iron-arrow-nock': _archery_scenario()}, cases=[
         dict(id=case, kinds=['sp', 'mp'], languages=['EN'], modes=['toolkit'],
              producer='fixture', capability='effect') for case in [*CASES, *CARRIED_ONLY]] + [
         dict(id=case, kinds=['mp'], languages=['EN'], modes=['toolkit'],
@@ -96,6 +117,23 @@ def validate(selection):
         raise ValueError('Mod tool restoration requires ordered SP/menu Host cases with a saved world only for carried reload, selected pack without P4 and a boolean editor setting')
 
 
+def window_start_counts(selection):
+    if (selection.get('suite') != SUITE or selection.get('cases') != [MILK_PEER_CASE]
+            or not isinstance(selection.get('options'), dict) or selection['options'].get('milk_peer_variant') != 'late'):
+        return {}
+    try:
+        validate(selection)
+    except (TypeError, ValueError):
+        return {}
+    return {'client2': 2}
+
+
+def preflight_rejoin(selection):
+    if window_start_counts(selection):
+        return {'client2': (PREFIX + 'MILK_PEER_NATIVE_EXIT client2', PREFIX + 'MILK_PEER_NATIVE_RECONNECT client2')}
+    return {}
+
+
 def carried_seed(selection):
     from .. import report, worlds
     source = selection['options']['world_template']
@@ -134,10 +172,14 @@ def sources(project, selection):
                       'source-manifest.json', 'snapshot-hashes.json', 'server-launch.log', 'client1-launch.log')]
     if set(selection['cases']).intersection(REFUSAL_CASES):
         seed_files.extend([root / 'book-controls/java/Main.java', Path(__file__).with_name('book_controls.py')])
+    if selection['cases'] == [MILK_PEER_CASE]:
+        seed_files.extend([root / SUITE / 'java/MilkPeerActions.java', Path(fixture_java.__file__)])
+    if _towel_cases(selection):
+        seed_files.extend([root / SUITE / 'java/Main.java', Path(fixture_java.__file__)])
     return [*seed_files, *sorted((root / SUITE).rglob('*.lua')), *sorted((root / 'startup').rglob('*.lua')),
             root / 'health/shared/QueueHealthEvents.lua', root / 'animal-fixes/shared/QueueAnimalFixSetup.lua',
             root / 'support/QueueEnergyPlacement.lua',
-            root / 'support/QueuePreflight.lua', root / 'consumable-restoration/shared/QueueConsumableRestoration.lua', *([root / SUITE / 'java/Main.java'] if _towel_cases(selection) else []),
+            root / 'support/QueuePreflight.lua', root / 'consumable-restoration/shared/QueueConsumableRestoration.lua',
             Path(__file__), Path(__file__).with_name('razor_restoration.py'),
             Path(__file__).with_name('consumable_restoration.py'),
             *verifier_sources(project, selection)]
@@ -145,30 +187,6 @@ def sources(project, selection):
 
 def _towel_cases(selection):
     return any(case in ('towel-stop', 'towel-deplete') for case in selection['cases'])
-
-
-def _stage_towel_probe(project, output, game, jdk, runtime):
-    name = 'FieldStopProbe'
-    build = Path(output) / 'towel-stop-probe'
-    classes = build / 'classes'
-    classes.mkdir(parents=True)
-    source = Path(project) / 'tests/native_queue' / SUITE / 'java/Main.java'
-    classpath = os.pathsep.join(str(Path(game) / jar) for jar in ('projectzomboid.jar', 'ZombieBuddy.jar'))
-    preparation_process.run([str(Path(jdk) / 'bin/javac'), '--release', '25', '-cp', classpath,
-                             '-d', str(classes), str(source)], check=True, capture_output=True, text=True, timeout=60)
-    jar = build / (name + '.jar')
-    with zipfile.ZipFile(jar, 'x') as archive:
-        for path in sorted(classes.rglob('*.class')):
-            entry = zipfile.ZipInfo(path.relative_to(classes).as_posix())
-            archive.writestr(entry, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
-    runtime.setdefault('fixture', {}).setdefault('mods', []).append(name)
-    for role in runtime['roles'].values():
-        layer = Path(role['cache']) / 'mods' / name / '42'
-        (layer / 'media/java').mkdir(parents=True)
-        (layer / 'mod.info').write_text(f'name=Disposable towel stop observation\nid={name}\nversionMin=42.22\n'
-                                       f'require=\\ZombieBuddy\njavaPkgName=net.alexredby.fieldstopprobe\n'
-                                       f'javaJarFile=media/java/{jar.name}\n')
-        shutil.copy2(jar, layer / 'media/java' / jar.name)
 
 
 def stage(project, output, game, jdk, selection, locations, runtime):
@@ -182,9 +200,15 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     if set(selection['cases']).intersection(REFUSAL_CASES):
         from .book_controls import stage_stop_probe
         stage_stop_probe(project, output, game, jdk, runtime)
-    if _towel_cases(selection):
-        _stage_towel_probe(project, output, game, jdk, runtime)
     root = Path(project) / 'tests/native_queue'
+    if _towel_cases(selection):
+        fixture_java.stage(root / SUITE / 'java/Main.java', Path(output) / 'towel-stop-probe', game, jdk, runtime,
+                           name='FieldStopProbe', package='net.alexredby.fieldstopprobe',
+                           title='Disposable towel stop observation', version='42.22')
+    if selection['cases'] == [MILK_PEER_CASE]:
+        fixture_java.stage(root / SUITE / 'java/MilkPeerActions.java', Path(output) / 'milk-peer-actions', game, jdk,
+                           runtime, name='MilkPeerActions', package='org.pzsurvivortoolkit.milkfixture',
+                           title='Disposable animal care action observation')
     saved = carried_seed(selection)[1] if selection['cases'] == [RELOAD] else None
     for role in runtime['roles'].values():
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'
@@ -239,6 +263,7 @@ def verifier_sources(project, selection):
             Path(project) / 'tests/test_fishing_restoration_receipts.py',
             Path(__file__).with_name('farming_restoration_verifier.py'),
             Path(__file__).with_name('archery_restoration_verifier.py'),
+            Path(project) / 'tests/test_queue_archery_restoration.py',
             Path(__file__).with_name('vegetation_stop_verifier.py'),
             Path(__file__).with_name('weapon_upgrade_restoration_verifier.py'),
             Path(__file__).with_name('weapon_upgrade_lifecycle_verifier.py'),

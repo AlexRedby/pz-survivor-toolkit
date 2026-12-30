@@ -1518,17 +1518,91 @@ def _distribution(values):
                 p99=data[math.ceil(.99 * len(data))-1], maximum=data[-1])
 
 
+def _lifetime_sample(sample, limits, *, paths=False, collected=False):
+    keys = set(limits) | {'collections', 'majorCollections'}
+    if paths:
+        keys.update(('activeStack', 'inactiveStack', 'uiPanels'))
+    if collected:
+        keys.update(('majorBeforeRequest', 'freshControlCleared'))
+    if (not isinstance(sample, dict) or sample.keys() != keys
+            or any(type(sample[name]) is not int or not 0 <= sample[name] <= limit for name, limit in limits.items())
+            or type(sample['collections']) is not int or sample['collections'] < 0):
+        raise ValueError('Invalid weak reference counts')
+    major = sample['majorCollections']
+    if major is not False and (type(major) is not int or not 0 <= major <= sample['collections']):
+        raise ValueError('Invalid ZGC major cycle count')
+    if paths:
+        for key in ('activeStack', 'inactiveStack'):
+            roots = sample[key]
+            if (not isinstance(roots, dict) or roots.keys() != limits.keys()
+                    or any(type(count) is not int or not 0 <= count <= sample[name] for name, count in roots.items())):
+                raise ValueError('Invalid direct Kahlua stack observations')
+        if type(sample['uiPanels']) is not int or not 0 <= sample['uiPanels'] <= sample['panels']:
+            raise ValueError('Invalid direct UIManager panel observations')
+    if collected:
+        before = sample['majorBeforeRequest']
+        if (type(before) is not type(major) or not 0 <= before <= major
+                or type(sample['freshControlCleared']) is not bool):
+            raise ValueError('Invalid post-drain collection controls')
+
+
+def _lifetime_observation(receipt, original):
+    limits = dict(actions=32-original, groups=32-original, panels=8, controls=2)
+    subjects = ('actions', 'groups', 'panels')
+    attached, drained, collected = (receipt[name] for name in ('attached', 'afterDrain', 'afterCollection'))
+    _lifetime_sample(attached, limits)
+    attached_counts = {key: attached[key] for key in limits}
+    _lifetime_sample(drained, attached_counts, paths=True)
+    if (attached_counts != limits or drained['collections'] < attached['collections']
+            or type(drained['majorCollections']) is not type(attached['majorCollections'])
+            or drained['majorCollections'] < attached['majorCollections']):
+        raise ValueError('Invalid attached or drained weak reference evidence')
+
+    released = not any(drained[key] for key in subjects)
+    major_after_request = None
+    all_released_after_request = None
+    if released:
+        if collected is not False:
+            raise ValueError('Unexpected GC request after all subjects cleared naturally')
+        assessment = 'cleared-at-drain'
+    else:
+        _lifetime_sample(collected, {key: drained[key] for key in limits}, paths=True, collected=True)
+        before = collected['majorBeforeRequest']
+        if (collected['collections'] < drained['collections']
+                or type(before) is not type(drained['majorCollections']) or before < drained['majorCollections']):
+            raise ValueError('Collection counters went backwards after drain')
+        major_after_request = None if before is False else collected['majorCollections'] - before
+        all_released_after_request = not any(collected[key] for key in subjects)
+        if all_released_after_request:
+            assessment = 'cleared-after-gc-request'
+        elif major_after_request and collected['controls'] == 0 and collected['freshControlCleared']:
+            assessment = 'live-after-major-cycle-with-cleared-controls'
+        else:
+            assessment = 'inconclusive-collection-controls'
+    return dict(allReleased=released, allReleasedAfterRequest=all_released_after_request,
+                assessment=assessment, collections=drained['collections']-attached['collections'],
+                majorCyclesBeforeRequest=None if drained['majorCollections'] is False else
+                drained['majorCollections']-attached['majorCollections'],
+                majorCyclesAfterRequest=major_after_request,
+                directPathScope='current Kahlua coroutine chain object slots and top-level UIManager panels')
+
+
 def priority_lifetime(text, timing_rows, cases):
-    """Short and full temporary suffix. Never infer a leak from a live weak reference."""
+    """Separate natural weak-reference liveness, collection controls and observed direct references."""
     receipts = raw(text, 'PRIORITY_LIFETIME')
     if len(receipts) != 1 or len(timing_rows) != 1 or len(cases) != 1 or not isinstance(receipts[0], dict):
         raise ValueError('Missing or duplicated priority lifetime evidence')
     receipt, timing = receipts[0], timing_rows[0]
     original = timing['queueCount']
-    if (receipt.get('scope') != 'blocked-same-tv-decisions' or receipt.get('case') != 'world.move-volume'
+    if (not _exact(receipt.get('schema'), 2) or receipt.get('scope') != 'blocked-same-tv-decisions'
+            or receipt.get('case') != 'world.move-volume'
             or type(original) is not int or not 1 <= original < 31 or not _exact(receipt.get('original'), original)
             or receipt.get('cycles') != 8 or receipt.get('restored') is not True or timing['probe32']['restored'] is not True):
         raise ValueError('Missing eligible live reader and restored temporary suffix')
+    markers = [text.find(PREFIX + name + ' ') for name in ('PERFORMANCE', 'BOUNDARY', 'DRAIN', 'PRIORITY_LIFETIME')]
+    if markers[0] < 0 or markers != sorted(markers) or not _exact(receipt.get('drain'),
+            dict(queued=0, timed=False, nativeEmpty=True)):
+        raise ValueError('Priority lifetime requires a fully drained queue after timing')
     records = cases[0]['records']
     setters = [r['actionRef'] for r in records if r['role'] == 'volume' and r['mode'] == 'SetVolume']
     if len(setters) != 1 or not _same_action(setters[0], receipt.get('volume')):
@@ -1542,12 +1616,7 @@ def priority_lifetime(text, timing_rows, cases):
     if not action or not re.fullmatch(r'ISRadioAction 0x[0-9a-fA-F]+', action) or any(
             _same_action(action, row['actionRef']) for row in other):
         raise ValueError('Priority power-off reused an original or ordinary timing row')
-    attached, drained = receipt['attached'], receipt['afterDrain']
-    expected = dict(actions=32-original, groups=32-original, panels=8)
-    if (any(type(row.get(key)) is not int or row[key] < 0 for row in (attached, drained)
-            for key in (*expected, 'collections')) or drained['collections'] < attached['collections']
-            or any(attached[k] != count or drained[k] > count for k, count in expected.items())):
-        raise ValueError('Invalid weak reference counts')
+    observation = _lifetime_observation(receipt, original)
     if not isinstance(receipt['banks'], list) or len(receipt['banks']) != 2:
         raise ValueError('Missing short or full priority bank')
     summaries = []
@@ -1569,8 +1638,7 @@ def priority_lifetime(text, timing_rows, cases):
                     raise ValueError('Invalid timing or allocation observation')
             summary[metric['name']] = {k: _distribution(s[k] for s in samples) for k in ('wallMs', 'cpuMs', 'bytes')}
         summaries.append(summary)
-    return dict(receipt=receipt, summary=summaries, collections=drained['collections']-attached['collections'],
-                allReleased=all(drained[k] == 0 for k in expected), scope='blocked decisions and detached fixture tables only')
+    return dict(receipt=receipt, summary=summaries, **observation, scope='blocked decisions and temporary fixture tables')
 
 
 def panel_frames(text, timing_rows, *, costs=False):
