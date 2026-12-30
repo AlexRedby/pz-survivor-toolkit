@@ -189,6 +189,46 @@ class CampaignTests(unittest.TestCase):
         self.assertNotIn('warehouse-peer-host', plan['sets']['sp'])
         self.assertIn('warehouse-peer-host', items['Warehouse client workload']['jobs'])
 
+    def test_queue_campaign_preserves_platforms_and_native_controls(self):
+        plan = json.loads((ROOT / 'tests/native_queue/plans/in-game-campaign.example.json').read_text())
+        jobs = {job['id']: job for job in plan['jobs']}
+        selected = plan['sets']['queue']
+        covered = [job for block in plan['campaign'] if block['id'].startswith('queue-')
+                   for job in block['jobs']]
+        self.assertCountEqual(selected, covered)
+        self.assertEqual(len(selected), len(set(selected)))
+        self.assertTrue({'queue-registry-sp', 'queue-registry-host'} <= set(selected))
+        for identifier in selected:
+            job = jobs[identifier]
+            with self.subTest(job=identifier):
+                host = job['kind'] == 'mp'
+                self.assertEqual(job.get('options', {}).get('mp_host', False), host)
+                self.assertEqual(identifier in plan['sets']['host'], host)
+                self.assertEqual(identifier in plan['sets']['sp'], not host)
+                self.assertIn(identifier, plan['sets']['full'])
+                if job['suite'] == 'craft-ui' and job.get('options', {}).get('neat_keep_picker'):
+                    # The stock batch has no queue edits. Keep the same picker
+                    # and pack but never compare unlike cases as a matched pair.
+                    base = 'queue-neat-' + ('host' if host else 'sp')
+                    stock, edits = jobs[base + '-stock'], jobs[base]
+                    self.assertIn(identifier, (base, base + '-stock'))
+                    self.assertIn(base, selected)
+                    self.assertIn(base + '-stock', selected)
+                    self.assertEqual((stock['mode'], stock['case']), ('native', 'neat-batch'))
+                    self.assertEqual(edits.get('mode', 'toolkit'), 'toolkit')
+                    self.assertEqual(edits['case'], 'neat-move-waiting-batch,neat-cancel-waiting,neat-cancel-all-later')
+                    self.assertNotIn('control_job', edits)
+                    for field in ('suite', 'kind', 'language', 'options', 'mods', 'resources'):
+                        self.assertEqual(stock.get(field), edits.get(field), field)
+                elif job.get('mode') == 'native':
+                    self.assertTrue(any(jobs[key].get('control_job') == identifier for key in selected))
+                if 'control_job' in job:
+                    self.assertIn(job['control_job'], selected)
+                    control = jobs[job['control_job']]
+                    self.assertEqual(control['mode'], 'native')
+                    for field in ('suite', 'kind', 'case', 'language', 'options', 'mods', 'resources'):
+                        self.assertEqual(control.get(field), job.get(field), field)
+
     def test_full_example_preflights_and_keeps_subset_report_without_launching(self):
         plan=json.loads((ROOT/'tests/native_queue/plans/in-game-campaign.example.json').read_text())
         with tempfile.TemporaryDirectory() as folder:
@@ -212,11 +252,15 @@ class CampaignTests(unittest.TestCase):
             self.assertEqual(value['campaign']['status'],'pending')
             self.assertEqual(len(value['campaign']['blocks']),len(plan['campaign']))
             self.assertTrue(all(row['boundary'] for row in value['sessions'] if len(row['jobs'])==1))
-            args.sets=['qualification']
-            with patch.object(cli.native,'source_inputs',side_effect=lambda project,game,jdk,selection,*a,**kw: cli.adapters.get(selection['suite']).validate(selection)), patch('sys.stdout',io.StringIO()) as out: self.assertEqual(cli.batch(args,cli.load_catalog()),0)
-            value=json.loads(out.getvalue())
-            self.assertEqual(value['jobs_without_reuse'],len(plan['sets']['qualification']))
-            self.assertTrue(any(job['status']=='not-selected' for item in value['campaign']['blocks'] for job in item['jobs']))
+            for name in ('qualification', 'queue'):
+                args.sets = [name]
+                with self.subTest(subset=name), patch.object(cli.native, 'source_inputs', side_effect=lambda project,game,jdk,selection,*a,**kw: cli.adapters.get(selection['suite']).validate(selection)), patch('sys.stdout', io.StringIO()) as out:
+                    self.assertEqual(cli.batch(args, cli.load_catalog()), 0)
+                    value = json.loads(out.getvalue())
+                    self.assertEqual(value['jobs_without_reuse'], len(plan['sets'][name]))
+                    states = {job['id']: job['status'] for item in value['campaign']['blocks'] for job in item['jobs']}
+                    self.assertEqual({key for key, state in states.items() if state == 'planned'}, set(plan['sets'][name]))
+                    self.assertIn('not-selected', states.values())
 
 
 class CampaignResumeTests(unittest.TestCase):

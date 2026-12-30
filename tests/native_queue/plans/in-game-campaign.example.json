@@ -861,6 +861,1385 @@
       "kind": "sp",
       "language": "EN",
       "boundary": "The driver radial-menu screenshots use a separate vehicle and UI setup."
+    },
+    {
+      "id": "queue-registry-sp",
+      "suite": "startup",
+      "case": "loaded",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Read the registry once after startup, before any scenario changes the loaded actions.",
+      "options": {
+        "queue_registry": true
+      }
+    },
+    {
+      "id": "queue-registry-host",
+      "suite": "startup",
+      "case": "loaded",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Read the registry once after startup, before any scenario changes the loaded actions.",
+      "options": {
+        "queue_registry": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-razor-sp",
+      "suite": "razor-restoration",
+      "case": "restore-success,empty-primary,new-primary-intent",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "The grouped hand cases need a fresh actor, worn bag and authority inventory baseline."
+    },
+    {
+      "id": "queue-razor-host",
+      "suite": "razor-restoration",
+      "case": "restore-success,empty-primary,new-primary-intent",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "The grouped hand cases need a fresh actor, worn bag and authority inventory baseline.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-archery-sp",
+      "suite": "mod-tool-restoration",
+      "case": "archery-nock,archery-nock-stop",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Both cases share bow setup and verify the actual recipe closures through a reset."
+    },
+    {
+      "id": "queue-archery-host",
+      "suite": "mod-tool-restoration",
+      "case": "archery-nock,archery-nock-stop",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Both cases share bow setup and verify the actual recipe closures through a reset.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-wrench-sp-control",
+      "suite": "vehicle-part-restoration",
+      "case": "equip-repeated-wrench",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Start with empty hands and separate items for the transfers before and after the equip requests."
+    },
+    {
+      "id": "queue-wrench-sp",
+      "suite": "vehicle-part-restoration",
+      "case": "equip-repeated-wrench",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-wrench-sp-control",
+      "boundary": "Start with empty hands and separate items for the transfers before and after the equip requests."
+    },
+    {
+      "id": "queue-wrench-host-control",
+      "suite": "vehicle-part-restoration",
+      "case": "equip-repeated-wrench",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Start with empty hands and separate items for the transfers before and after the equip requests.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-wrench-host",
+      "suite": "vehicle-part-restoration",
+      "case": "equip-repeated-wrench",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-wrench-host-control",
+      "boundary": "Start with empty hands and separate items for the transfers before and after the equip requests.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-neat-sp-stock",
+      "suite": "craft-ui",
+      "case": "neat-batch",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use the same Keep picker for a stock batch and for the separate Toolkit edits. The stock batch has no edit commands.",
+      "options": {
+        "neat_stock_returns": true,
+        "neat_keep_picker": true
+      }
+    },
+    {
+      "id": "queue-neat-sp",
+      "suite": "craft-ui",
+      "case": "neat-move-waiting-batch,neat-cancel-waiting,neat-cancel-all-later",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Use the same Keep picker for a stock batch and for the separate Toolkit edits. The stock batch has no edit commands.",
+      "options": {
+        "neat_stock_returns": true,
+        "neat_keep_picker": true
+      }
+    },
+    {
+      "id": "queue-neat-host-stock",
+      "suite": "craft-ui",
+      "case": "neat-batch",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use the same Keep picker for a stock batch and for the separate Toolkit edits. The stock batch has no edit commands.",
+      "options": {
+        "neat_stock_returns": true,
+        "neat_keep_picker": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-neat-host",
+      "suite": "craft-ui",
+      "case": "neat-move-waiting-batch,neat-cancel-waiting,neat-cancel-all-later",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Use the same Keep picker for a stock batch and for the separate Toolkit edits. The stock batch has no edit commands.",
+      "options": {
+        "neat_stock_returns": true,
+        "neat_keep_picker": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-priority-sp",
+      "suite": "book-controls",
+      "case": "world.move-volume",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Use a fresh queue for conflicting power and volume actions. Check collection only after all timing samples and queue drain.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "priority_lifetime": true
+      }
+    },
+    {
+      "id": "queue-priority-host",
+      "suite": "book-controls",
+      "case": "world.move-volume",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Use a fresh queue for conflicting power and volume actions. Check collection only after all timing samples and queue drain.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "priority_lifetime": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-cold-move-sp",
+      "suite": "book-controls",
+      "case": "world.move-volume",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Capture the first release before any warm-up or panel timing.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "cold_gesture": true
+      }
+    },
+    {
+      "id": "queue-cold-move-host",
+      "suite": "book-controls",
+      "case": "world.move-volume",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Capture the first release before any warm-up or panel timing.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "cold_gesture": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-panel-sp",
+      "suite": "book-controls",
+      "case": "world.move-volume",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Capture main-thread draws and live checks on moving targets separately from the first release.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "panel_frames": true,
+        "panel_costs": true
+      }
+    },
+    {
+      "id": "queue-panel-host",
+      "suite": "book-controls",
+      "case": "world.move-volume",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Capture main-thread draws and live checks on moving targets separately from the first release.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "panel_frames": true,
+        "panel_costs": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-cold-return-sp",
+      "suite": "book-controls",
+      "case": "world.header-cancel",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Start with a borrowed book and a fresh return provider before any other gesture.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "cold_gesture": true,
+        "book_restoration_provider": "native-returns"
+      }
+    },
+    {
+      "id": "queue-cold-return-host",
+      "suite": "book-controls",
+      "case": "world.header-cancel",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Start with a borrowed book and a fresh return provider before any other gesture.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "cold_gesture": true,
+        "book_restoration_provider": "native-returns",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-magazine-sp-control",
+      "suite": "magazine-unload",
+      "case": "bulk",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use a fresh ammunition supply and remove the waiting magazine after the first debit.",
+      "options": {
+        "unload_missing_pending": true
+      }
+    },
+    {
+      "id": "queue-magazine-sp",
+      "suite": "magazine-unload",
+      "case": "bulk",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-magazine-sp-control",
+      "boundary": "Use a fresh ammunition supply and remove the waiting magazine after the first debit.",
+      "options": {
+        "unload_missing_pending": true
+      }
+    },
+    {
+      "id": "queue-magazine-host-control",
+      "suite": "magazine-unload",
+      "case": "bulk",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use a fresh ammunition supply and remove the waiting magazine after the first debit.",
+      "options": {
+        "unload_missing_pending": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-magazine-host",
+      "suite": "magazine-unload",
+      "case": "bulk",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-magazine-host-control",
+      "boundary": "Use a fresh ammunition supply and remove the waiting magazine after the first debit.",
+      "options": {
+        "unload_missing_pending": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-pickup-host-control",
+      "suite": "queue-transfer-peers",
+      "case": "contested-pickup",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "A second real player must win the pickup while a separate transfer remains pending.",
+      "options": {
+        "peer_independent_grab": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-pickup-host",
+      "suite": "queue-transfer-peers",
+      "case": "contested-pickup",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-pickup-host-control",
+      "boundary": "A second real player must win the pickup while a separate transfer remains pending.",
+      "options": {
+        "peer_independent_grab": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-consumption-sp-control",
+      "suite": "queue-recovery",
+      "case": "untouched-consumption",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Start from a fresh hunger and thirst baseline before interrupting the meal."
+    },
+    {
+      "id": "queue-consumption-sp",
+      "suite": "queue-recovery",
+      "case": "untouched-consumption",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-consumption-sp-control",
+      "boundary": "Start from a fresh hunger and thirst baseline before interrupting the meal."
+    },
+    {
+      "id": "queue-consumption-host-control",
+      "suite": "queue-recovery",
+      "case": "untouched-consumption",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Start from a fresh hunger and thirst baseline before interrupting the meal.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-consumption-host",
+      "suite": "queue-recovery",
+      "case": "untouched-consumption",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-consumption-host-control",
+      "boundary": "Start from a fresh hunger and thirst baseline before interrupting the meal.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-handcraft-sp-control",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "The direct constructor and inventory menu have different completion owners and need separate cancellations."
+    },
+    {
+      "id": "queue-handcraft-sp",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-handcraft-sp-control",
+      "boundary": "The direct constructor and inventory menu have different completion owners and need separate cancellations."
+    },
+    {
+      "id": "queue-handcraft-host-control",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "The direct constructor and inventory menu have different completion owners and need separate cancellations.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-handcraft-host",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-handcraft-host-control",
+      "boundary": "The direct constructor and inventory menu have different completion owners and need separate cancellations.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-inventory-craft-sp-control",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use the actual inventory menu with a fresh sheet, a decoy and a waiting CraftSheetRope request.",
+      "options": {
+        "handcraft_inventory_menu": true
+      }
+    },
+    {
+      "id": "queue-inventory-craft-sp",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-inventory-craft-sp-control",
+      "boundary": "Use the actual inventory menu with a fresh sheet, a decoy and a waiting CraftSheetRope request.",
+      "options": {
+        "handcraft_inventory_menu": true
+      }
+    },
+    {
+      "id": "queue-inventory-craft-host-control",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use the actual inventory menu with a fresh sheet, a decoy and a waiting CraftSheetRope request.",
+      "options": {
+        "handcraft_inventory_menu": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-inventory-craft-host",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-inventory-craft-host-control",
+      "boundary": "Use the actual inventory menu with a fresh sheet, a decoy and a waiting CraftSheetRope request.",
+      "options": {
+        "handcraft_inventory_menu": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-before-rebind-sp",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Only a restored command reaches this loss boundary. Remove the chosen sheet and preserve the independent reader.",
+      "options": {
+        "handcraft_inventory_menu": true,
+        "handcraft_inventory_loss": "before-rebind"
+      }
+    },
+    {
+      "id": "queue-before-rebind-host",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Only a restored command reaches this loss boundary. Remove the chosen sheet and preserve the independent reader.",
+      "options": {
+        "handcraft_inventory_menu": true,
+        "handcraft_inventory_loss": "before-rebind",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-before-allocation-sp",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Only a restored command reaches this loss boundary. Remove the chosen sheet and preserve the independent reader.",
+      "options": {
+        "handcraft_inventory_menu": true,
+        "handcraft_inventory_loss": "before-allocation"
+      }
+    },
+    {
+      "id": "queue-before-allocation-host",
+      "suite": "queue-recovery",
+      "case": "untouched-handcraft",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Only a restored command reaches this loss boundary. Remove the chosen sheet and preserve the independent reader.",
+      "options": {
+        "handcraft_inventory_menu": true,
+        "handcraft_inventory_loss": "before-allocation",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-wash-sp-control",
+      "suite": "washing",
+      "case": "body-full,body-water-limited,body-cancel,bandage-multiple,all-mixed-inventory,all-changed-endpoint,all-reset-after-first,all-bandage-capacity,all-bandage-reset,all-bandage-lost-destination",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Check full, partial and cancelled body washes before fresh clothing and bandage cases. Verify exact inventory changes, water costs and separate reset outcomes."
+    },
+    {
+      "id": "queue-wash-sp",
+      "suite": "washing",
+      "case": "body-full,body-water-limited,body-cancel,bandage-multiple,all-mixed-inventory,all-changed-endpoint,all-reset-after-first,all-bandage-capacity,all-bandage-reset,all-bandage-lost-destination",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-wash-sp-control",
+      "boundary": "Check full, partial and cancelled body washes before fresh clothing and bandage cases. Verify exact inventory changes, water costs and separate reset outcomes."
+    },
+    {
+      "id": "queue-wash-host-control",
+      "suite": "washing",
+      "case": "body-full,body-water-limited,body-cancel,bandage-multiple,all-mixed-inventory,all-changed-endpoint,all-reset-after-first,all-bandage-capacity,all-bandage-reset,all-bandage-lost-destination",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Check full, partial and cancelled body washes before fresh clothing and bandage cases. Verify exact inventory changes, water costs and separate reset outcomes.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-wash-host",
+      "suite": "washing",
+      "case": "body-full,body-water-limited,body-cancel,bandage-multiple,all-mixed-inventory,all-changed-endpoint,all-reset-after-first,all-bandage-capacity,all-bandage-reset,all-bandage-lost-destination",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-wash-host-control",
+      "boundary": "Check full, partial and cancelled body washes before fresh clothing and bandage cases. Verify exact inventory changes, water costs and separate reset outcomes.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-bandage-sp-control",
+      "suite": "washing",
+      "case": "all-bandage-capacity",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Insert a second clean result during the water debit with fresh bag capacity.",
+      "options": {
+        "washing_bandage_competing_result": true
+      }
+    },
+    {
+      "id": "queue-bandage-sp",
+      "suite": "washing",
+      "case": "all-bandage-capacity",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-bandage-sp-control",
+      "boundary": "Insert a second clean result during the water debit with fresh bag capacity.",
+      "options": {
+        "washing_bandage_competing_result": true
+      }
+    },
+    {
+      "id": "queue-bandage-host-control",
+      "suite": "washing",
+      "case": "all-bandage-capacity",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Insert a second clean result during the water debit with fresh bag capacity.",
+      "options": {
+        "washing_bandage_competing_result": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-bandage-host",
+      "suite": "washing",
+      "case": "all-bandage-capacity",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-bandage-host-control",
+      "boundary": "Insert a second clean result during the water debit with fresh bag capacity.",
+      "options": {
+        "washing_bandage_competing_result": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-delayed-wash-host-control",
+      "suite": "washing",
+      "case": "all-mixed-inventory,all-delayed-replica,all-delayed-replica-reset",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Hold the Host inventory update across the wash and reset, separately from the ordinary endpoint cases.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-delayed-wash-host",
+      "suite": "washing",
+      "case": "all-mixed-inventory,all-delayed-replica,all-delayed-replica-reset",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-delayed-wash-host-control",
+      "boundary": "Hold the Host inventory update across the wash and reset, separately from the ordinary endpoint cases.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-soap-sp-control",
+      "suite": "washing",
+      "case": "body-full",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Keep the soap transition independent from the water and soap costs in the Wash All cases.",
+      "options": {
+        "washing_body_soap_transition": true
+      }
+    },
+    {
+      "id": "queue-soap-sp",
+      "suite": "washing",
+      "case": "body-full",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-soap-sp-control",
+      "boundary": "Keep the soap transition independent from the water and soap costs in the Wash All cases.",
+      "options": {
+        "washing_body_soap_transition": true
+      }
+    },
+    {
+      "id": "queue-soap-host-control",
+      "suite": "washing",
+      "case": "body-full",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Keep the soap transition independent from the water and soap costs in the Wash All cases.",
+      "options": {
+        "washing_body_soap_transition": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-soap-host",
+      "suite": "washing",
+      "case": "body-full",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-soap-host-control",
+      "boundary": "Keep the soap transition independent from the water and soap costs in the Wash All cases.",
+      "options": {
+        "washing_body_soap_transition": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-cook-sp-control",
+      "suite": "craft-ui",
+      "case": "cook-evolved-return",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use a fresh recipe panel and separate borrowed ingredients for the return chain."
+    },
+    {
+      "id": "queue-cook-sp",
+      "suite": "craft-ui",
+      "case": "cook-evolved-return",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-cook-sp-control",
+      "boundary": "Use a fresh recipe panel and separate borrowed ingredients for the return chain."
+    },
+    {
+      "id": "queue-cook-host-control",
+      "suite": "craft-ui",
+      "case": "cook-evolved-return",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use a fresh recipe panel and separate borrowed ingredients for the return chain.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-cook-host",
+      "suite": "craft-ui",
+      "case": "cook-evolved-return",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-cook-host-control",
+      "boundary": "Use a fresh recipe panel and separate borrowed ingredients for the return chain.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-cook-choice-host-control",
+      "suite": "craft-ui",
+      "case": "cook-evolved-strict",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use a separate Host order with the chosen ingredient and an available alternative.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-cook-choice-host",
+      "suite": "craft-ui",
+      "case": "cook-evolved-strict",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-cook-choice-host-control",
+      "boundary": "Use a separate Host order with the chosen ingredient and an available alternative.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-cook-cancel-host",
+      "suite": "craft-ui",
+      "case": "cook-evolved-strict",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Cancel the strict recipe while it is still pending and preserve the independent tail.",
+      "options": {
+        "cook_strict_cancel_pending": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-repair-cleanui-sp-control",
+      "suite": "vehicle-part-restoration",
+      "case": "repair-installed-identity",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use the dedicated CleanUI mechanics menu and its identical control. Vehicle overhaul mods hide the welding option.",
+      "options": {
+        "vehicle_repair_source": "cleanui"
+      },
+      "mods": [
+        "ZombieBuddy",
+        "PZToolkitJavaPatches",
+        "AnimalTrailerSyncMPFix",
+        "NeatUI_Framework",
+        "MoodleFramework",
+        "damnlib",
+        "MVXIVY_UTILS",
+        "CleanUI",
+        "PZSurvivorToolkit",
+        "VHSSkillNameInTooltip",
+        "MPFastForward",
+        "EURY_CONTAINERS",
+        "CleanHotBar",
+        "Neat_Crafting",
+        "Project_Cook",
+        "B42MoodleDescriptionsExpanded",
+        "DetailedDescriptionsForOccupationsAndTraits",
+        "PeekAView",
+        "PZShareMapNotes",
+        "BetterGeneratorInfo",
+        "MapSymbolsPlusDeonHand",
+        "NeatUI_Equipment",
+        "EURY_CLOTHINGINFO",
+        "SpnOpenClothBase",
+        "SpnOpenCloth",
+        "RainCleansBlood",
+        "ImmersiveSnow",
+        "Neat_Building_UIOnly",
+        "EatSmartInt",
+        "Drink_Smart",
+        "WashFix",
+        "Neat_Crafting_AddonXP",
+        "Neat_Building_AddonXP",
+        "SmartRadialMenu",
+        "WashOrRot_MP",
+        "GasPumpIndicator",
+        "MiniHealthPlus",
+        "TheShortcut",
+        "TVRadio_ReInvented",
+        "RealisticDash",
+        "Navigator",
+        "SaucedCarts",
+        "saucedwheelbarrow",
+        "saucedwheelbarrow_Craft",
+        "ZombieVisibilityFix",
+        "PlumbedSinkMainsFix",
+        "FurniturePushPull",
+        "VanillaVehiclesAnimated",
+        "AnimatedVehiclePartsFix",
+        "CarRoofFix",
+        "NepHighBeams",
+        "ReverseDriveLights",
+        "92jeepYJ",
+        "ArcheryNexus",
+        "WildernessProgressionArcheryNexusCompanion",
+        "EURY_DST",
+        "STEXPERIENCE_B42",
+        "Ivmakk_ForagingTooltipExtended",
+        "JB_BugsInLights"
+      ]
+    },
+    {
+      "id": "queue-repair-cleanui-sp",
+      "suite": "vehicle-part-restoration",
+      "case": "repair-installed-identity",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-repair-cleanui-sp-control",
+      "boundary": "Use the dedicated CleanUI mechanics menu and its identical control. Vehicle overhaul mods hide the welding option.",
+      "options": {
+        "vehicle_repair_source": "cleanui"
+      },
+      "mods": [
+        "ZombieBuddy",
+        "PZToolkitJavaPatches",
+        "AnimalTrailerSyncMPFix",
+        "NeatUI_Framework",
+        "MoodleFramework",
+        "damnlib",
+        "MVXIVY_UTILS",
+        "CleanUI",
+        "PZSurvivorToolkit",
+        "VHSSkillNameInTooltip",
+        "MPFastForward",
+        "EURY_CONTAINERS",
+        "CleanHotBar",
+        "Neat_Crafting",
+        "Project_Cook",
+        "B42MoodleDescriptionsExpanded",
+        "DetailedDescriptionsForOccupationsAndTraits",
+        "PeekAView",
+        "PZShareMapNotes",
+        "BetterGeneratorInfo",
+        "MapSymbolsPlusDeonHand",
+        "NeatUI_Equipment",
+        "EURY_CLOTHINGINFO",
+        "SpnOpenClothBase",
+        "SpnOpenCloth",
+        "RainCleansBlood",
+        "ImmersiveSnow",
+        "Neat_Building_UIOnly",
+        "EatSmartInt",
+        "Drink_Smart",
+        "WashFix",
+        "Neat_Crafting_AddonXP",
+        "Neat_Building_AddonXP",
+        "SmartRadialMenu",
+        "WashOrRot_MP",
+        "GasPumpIndicator",
+        "MiniHealthPlus",
+        "TheShortcut",
+        "TVRadio_ReInvented",
+        "RealisticDash",
+        "Navigator",
+        "SaucedCarts",
+        "saucedwheelbarrow",
+        "saucedwheelbarrow_Craft",
+        "ZombieVisibilityFix",
+        "PlumbedSinkMainsFix",
+        "FurniturePushPull",
+        "VanillaVehiclesAnimated",
+        "AnimatedVehiclePartsFix",
+        "CarRoofFix",
+        "NepHighBeams",
+        "ReverseDriveLights",
+        "92jeepYJ",
+        "ArcheryNexus",
+        "WildernessProgressionArcheryNexusCompanion",
+        "EURY_DST",
+        "STEXPERIENCE_B42",
+        "Ivmakk_ForagingTooltipExtended",
+        "JB_BugsInLights"
+      ]
+    },
+    {
+      "id": "queue-repair-cleanui-host-control",
+      "suite": "vehicle-part-restoration",
+      "case": "repair-installed-identity",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use the dedicated CleanUI mechanics menu and its identical control. Vehicle overhaul mods hide the welding option.",
+      "options": {
+        "vehicle_repair_source": "cleanui",
+        "mp_host": true
+      },
+      "mods": [
+        "ZombieBuddy",
+        "PZToolkitJavaPatches",
+        "AnimalTrailerSyncMPFix",
+        "NeatUI_Framework",
+        "MoodleFramework",
+        "damnlib",
+        "MVXIVY_UTILS",
+        "CleanUI",
+        "PZSurvivorToolkit",
+        "VHSSkillNameInTooltip",
+        "MPFastForward",
+        "EURY_CONTAINERS",
+        "CleanHotBar",
+        "Neat_Crafting",
+        "Project_Cook",
+        "B42MoodleDescriptionsExpanded",
+        "DetailedDescriptionsForOccupationsAndTraits",
+        "PeekAView",
+        "PZShareMapNotes",
+        "BetterGeneratorInfo",
+        "MapSymbolsPlusDeonHand",
+        "NeatUI_Equipment",
+        "EURY_CLOTHINGINFO",
+        "SpnOpenClothBase",
+        "SpnOpenCloth",
+        "RainCleansBlood",
+        "ImmersiveSnow",
+        "Neat_Building_UIOnly",
+        "EatSmartInt",
+        "Drink_Smart",
+        "WashFix",
+        "Neat_Crafting_AddonXP",
+        "Neat_Building_AddonXP",
+        "SmartRadialMenu",
+        "WashOrRot_MP",
+        "GasPumpIndicator",
+        "MiniHealthPlus",
+        "TheShortcut",
+        "TVRadio_ReInvented",
+        "RealisticDash",
+        "Navigator",
+        "SaucedCarts",
+        "saucedwheelbarrow",
+        "saucedwheelbarrow_Craft",
+        "ZombieVisibilityFix",
+        "PlumbedSinkMainsFix",
+        "FurniturePushPull",
+        "VanillaVehiclesAnimated",
+        "AnimatedVehiclePartsFix",
+        "CarRoofFix",
+        "NepHighBeams",
+        "ReverseDriveLights",
+        "92jeepYJ",
+        "ArcheryNexus",
+        "WildernessProgressionArcheryNexusCompanion",
+        "EURY_DST",
+        "STEXPERIENCE_B42",
+        "Ivmakk_ForagingTooltipExtended",
+        "JB_BugsInLights"
+      ]
+    },
+    {
+      "id": "queue-repair-cleanui-host",
+      "suite": "vehicle-part-restoration",
+      "case": "repair-installed-identity",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-repair-cleanui-host-control",
+      "boundary": "Use the dedicated CleanUI mechanics menu and its identical control. Vehicle overhaul mods hide the welding option.",
+      "options": {
+        "vehicle_repair_source": "cleanui",
+        "mp_host": true
+      },
+      "mods": [
+        "ZombieBuddy",
+        "PZToolkitJavaPatches",
+        "AnimalTrailerSyncMPFix",
+        "NeatUI_Framework",
+        "MoodleFramework",
+        "damnlib",
+        "MVXIVY_UTILS",
+        "CleanUI",
+        "PZSurvivorToolkit",
+        "VHSSkillNameInTooltip",
+        "MPFastForward",
+        "EURY_CONTAINERS",
+        "CleanHotBar",
+        "Neat_Crafting",
+        "Project_Cook",
+        "B42MoodleDescriptionsExpanded",
+        "DetailedDescriptionsForOccupationsAndTraits",
+        "PeekAView",
+        "PZShareMapNotes",
+        "BetterGeneratorInfo",
+        "MapSymbolsPlusDeonHand",
+        "NeatUI_Equipment",
+        "EURY_CLOTHINGINFO",
+        "SpnOpenClothBase",
+        "SpnOpenCloth",
+        "RainCleansBlood",
+        "ImmersiveSnow",
+        "Neat_Building_UIOnly",
+        "EatSmartInt",
+        "Drink_Smart",
+        "WashFix",
+        "Neat_Crafting_AddonXP",
+        "Neat_Building_AddonXP",
+        "SmartRadialMenu",
+        "WashOrRot_MP",
+        "GasPumpIndicator",
+        "MiniHealthPlus",
+        "TheShortcut",
+        "TVRadio_ReInvented",
+        "RealisticDash",
+        "Navigator",
+        "SaucedCarts",
+        "saucedwheelbarrow",
+        "saucedwheelbarrow_Craft",
+        "ZombieVisibilityFix",
+        "PlumbedSinkMainsFix",
+        "FurniturePushPull",
+        "VanillaVehiclesAnimated",
+        "AnimatedVehiclePartsFix",
+        "CarRoofFix",
+        "NepHighBeams",
+        "ReverseDriveLights",
+        "92jeepYJ",
+        "ArcheryNexus",
+        "WildernessProgressionArcheryNexusCompanion",
+        "EURY_DST",
+        "STEXPERIENCE_B42",
+        "Ivmakk_ForagingTooltipExtended",
+        "JB_BugsInLights"
+      ]
+    },
+    {
+      "id": "queue-repair-stock-sp-control",
+      "suite": "vehicle-part-restoration",
+      "case": "repair-installed-identity",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use the dedicated Stock mechanics menu and its identical control. Vehicle overhaul mods hide the welding option.",
+      "options": {
+        "vehicle_repair_source": "stock"
+      },
+      "mods": [
+        "ZombieBuddy",
+        "PZToolkitJavaPatches",
+        "AnimalTrailerSyncMPFix",
+        "NeatUI_Framework",
+        "MoodleFramework",
+        "damnlib",
+        "MVXIVY_UTILS",
+        "PZSurvivorToolkit",
+        "VHSSkillNameInTooltip",
+        "MPFastForward",
+        "EURY_CONTAINERS",
+        "CleanHotBar",
+        "Neat_Crafting",
+        "Project_Cook",
+        "B42MoodleDescriptionsExpanded",
+        "DetailedDescriptionsForOccupationsAndTraits",
+        "PeekAView",
+        "PZShareMapNotes",
+        "BetterGeneratorInfo",
+        "MapSymbolsPlusDeonHand",
+        "NeatUI_Equipment",
+        "EURY_CLOTHINGINFO",
+        "SpnOpenClothBase",
+        "SpnOpenCloth",
+        "RainCleansBlood",
+        "ImmersiveSnow",
+        "Neat_Building_UIOnly",
+        "EatSmartInt",
+        "Drink_Smart",
+        "WashFix",
+        "Neat_Crafting_AddonXP",
+        "Neat_Building_AddonXP",
+        "SmartRadialMenu",
+        "WashOrRot_MP",
+        "GasPumpIndicator",
+        "MiniHealthPlus",
+        "TheShortcut",
+        "TVRadio_ReInvented",
+        "RealisticDash",
+        "Navigator",
+        "SaucedCarts",
+        "saucedwheelbarrow",
+        "saucedwheelbarrow_Craft",
+        "ZombieVisibilityFix",
+        "PlumbedSinkMainsFix",
+        "FurniturePushPull",
+        "VanillaVehiclesAnimated",
+        "AnimatedVehiclePartsFix",
+        "CarRoofFix",
+        "NepHighBeams",
+        "ReverseDriveLights",
+        "92jeepYJ",
+        "ArcheryNexus",
+        "WildernessProgressionArcheryNexusCompanion",
+        "EURY_DST",
+        "STEXPERIENCE_B42",
+        "Ivmakk_ForagingTooltipExtended",
+        "JB_BugsInLights"
+      ]
+    },
+    {
+      "id": "queue-repair-stock-sp",
+      "suite": "vehicle-part-restoration",
+      "case": "repair-installed-identity",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-repair-stock-sp-control",
+      "boundary": "Use the dedicated Stock mechanics menu and its identical control. Vehicle overhaul mods hide the welding option.",
+      "options": {
+        "vehicle_repair_source": "stock"
+      },
+      "mods": [
+        "ZombieBuddy",
+        "PZToolkitJavaPatches",
+        "AnimalTrailerSyncMPFix",
+        "NeatUI_Framework",
+        "MoodleFramework",
+        "damnlib",
+        "MVXIVY_UTILS",
+        "PZSurvivorToolkit",
+        "VHSSkillNameInTooltip",
+        "MPFastForward",
+        "EURY_CONTAINERS",
+        "CleanHotBar",
+        "Neat_Crafting",
+        "Project_Cook",
+        "B42MoodleDescriptionsExpanded",
+        "DetailedDescriptionsForOccupationsAndTraits",
+        "PeekAView",
+        "PZShareMapNotes",
+        "BetterGeneratorInfo",
+        "MapSymbolsPlusDeonHand",
+        "NeatUI_Equipment",
+        "EURY_CLOTHINGINFO",
+        "SpnOpenClothBase",
+        "SpnOpenCloth",
+        "RainCleansBlood",
+        "ImmersiveSnow",
+        "Neat_Building_UIOnly",
+        "EatSmartInt",
+        "Drink_Smart",
+        "WashFix",
+        "Neat_Crafting_AddonXP",
+        "Neat_Building_AddonXP",
+        "SmartRadialMenu",
+        "WashOrRot_MP",
+        "GasPumpIndicator",
+        "MiniHealthPlus",
+        "TheShortcut",
+        "TVRadio_ReInvented",
+        "RealisticDash",
+        "Navigator",
+        "SaucedCarts",
+        "saucedwheelbarrow",
+        "saucedwheelbarrow_Craft",
+        "ZombieVisibilityFix",
+        "PlumbedSinkMainsFix",
+        "FurniturePushPull",
+        "VanillaVehiclesAnimated",
+        "AnimatedVehiclePartsFix",
+        "CarRoofFix",
+        "NepHighBeams",
+        "ReverseDriveLights",
+        "92jeepYJ",
+        "ArcheryNexus",
+        "WildernessProgressionArcheryNexusCompanion",
+        "EURY_DST",
+        "STEXPERIENCE_B42",
+        "Ivmakk_ForagingTooltipExtended",
+        "JB_BugsInLights"
+      ]
+    },
+    {
+      "id": "queue-repair-stock-host-control",
+      "suite": "vehicle-part-restoration",
+      "case": "repair-installed-identity",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use the dedicated Stock mechanics menu and its identical control. Vehicle overhaul mods hide the welding option.",
+      "options": {
+        "vehicle_repair_source": "stock",
+        "mp_host": true
+      },
+      "mods": [
+        "ZombieBuddy",
+        "PZToolkitJavaPatches",
+        "AnimalTrailerSyncMPFix",
+        "NeatUI_Framework",
+        "MoodleFramework",
+        "damnlib",
+        "MVXIVY_UTILS",
+        "PZSurvivorToolkit",
+        "VHSSkillNameInTooltip",
+        "MPFastForward",
+        "EURY_CONTAINERS",
+        "CleanHotBar",
+        "Neat_Crafting",
+        "Project_Cook",
+        "B42MoodleDescriptionsExpanded",
+        "DetailedDescriptionsForOccupationsAndTraits",
+        "PeekAView",
+        "PZShareMapNotes",
+        "BetterGeneratorInfo",
+        "MapSymbolsPlusDeonHand",
+        "NeatUI_Equipment",
+        "EURY_CLOTHINGINFO",
+        "SpnOpenClothBase",
+        "SpnOpenCloth",
+        "RainCleansBlood",
+        "ImmersiveSnow",
+        "Neat_Building_UIOnly",
+        "EatSmartInt",
+        "Drink_Smart",
+        "WashFix",
+        "Neat_Crafting_AddonXP",
+        "Neat_Building_AddonXP",
+        "SmartRadialMenu",
+        "WashOrRot_MP",
+        "GasPumpIndicator",
+        "MiniHealthPlus",
+        "TheShortcut",
+        "TVRadio_ReInvented",
+        "RealisticDash",
+        "Navigator",
+        "SaucedCarts",
+        "saucedwheelbarrow",
+        "saucedwheelbarrow_Craft",
+        "ZombieVisibilityFix",
+        "PlumbedSinkMainsFix",
+        "FurniturePushPull",
+        "VanillaVehiclesAnimated",
+        "AnimatedVehiclePartsFix",
+        "CarRoofFix",
+        "NepHighBeams",
+        "ReverseDriveLights",
+        "92jeepYJ",
+        "ArcheryNexus",
+        "WildernessProgressionArcheryNexusCompanion",
+        "EURY_DST",
+        "STEXPERIENCE_B42",
+        "Ivmakk_ForagingTooltipExtended",
+        "JB_BugsInLights"
+      ]
+    },
+    {
+      "id": "queue-repair-stock-host",
+      "suite": "vehicle-part-restoration",
+      "case": "repair-installed-identity",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-repair-stock-host-control",
+      "boundary": "Use the dedicated Stock mechanics menu and its identical control. Vehicle overhaul mods hide the welding option.",
+      "options": {
+        "vehicle_repair_source": "stock",
+        "mp_host": true
+      },
+      "mods": [
+        "ZombieBuddy",
+        "PZToolkitJavaPatches",
+        "AnimalTrailerSyncMPFix",
+        "NeatUI_Framework",
+        "MoodleFramework",
+        "damnlib",
+        "MVXIVY_UTILS",
+        "PZSurvivorToolkit",
+        "VHSSkillNameInTooltip",
+        "MPFastForward",
+        "EURY_CONTAINERS",
+        "CleanHotBar",
+        "Neat_Crafting",
+        "Project_Cook",
+        "B42MoodleDescriptionsExpanded",
+        "DetailedDescriptionsForOccupationsAndTraits",
+        "PeekAView",
+        "PZShareMapNotes",
+        "BetterGeneratorInfo",
+        "MapSymbolsPlusDeonHand",
+        "NeatUI_Equipment",
+        "EURY_CLOTHINGINFO",
+        "SpnOpenClothBase",
+        "SpnOpenCloth",
+        "RainCleansBlood",
+        "ImmersiveSnow",
+        "Neat_Building_UIOnly",
+        "EatSmartInt",
+        "Drink_Smart",
+        "WashFix",
+        "Neat_Crafting_AddonXP",
+        "Neat_Building_AddonXP",
+        "SmartRadialMenu",
+        "WashOrRot_MP",
+        "GasPumpIndicator",
+        "MiniHealthPlus",
+        "TheShortcut",
+        "TVRadio_ReInvented",
+        "RealisticDash",
+        "Navigator",
+        "SaucedCarts",
+        "saucedwheelbarrow",
+        "saucedwheelbarrow_Craft",
+        "ZombieVisibilityFix",
+        "PlumbedSinkMainsFix",
+        "FurniturePushPull",
+        "VanillaVehiclesAnimated",
+        "AnimatedVehiclePartsFix",
+        "CarRoofFix",
+        "NepHighBeams",
+        "ReverseDriveLights",
+        "92jeepYJ",
+        "ArcheryNexus",
+        "WildernessProgressionArcheryNexusCompanion",
+        "EURY_DST",
+        "STEXPERIENCE_B42",
+        "Ivmakk_ForagingTooltipExtended",
+        "JB_BugsInLights"
+      ]
     }
   ],
   "sets": {
@@ -966,7 +2345,40 @@
       "door-icon-sp",
       "warehouse-dense-sp",
       "vva-lamps-sp",
-      "vva-pickup-reload-sp"
+      "vva-pickup-reload-sp",
+      "queue-registry-sp",
+      "queue-razor-sp",
+      "queue-archery-sp",
+      "queue-wrench-sp-control",
+      "queue-wrench-sp",
+      "queue-neat-sp-stock",
+      "queue-neat-sp",
+      "queue-priority-sp",
+      "queue-cold-move-sp",
+      "queue-panel-sp",
+      "queue-cold-return-sp",
+      "queue-magazine-sp-control",
+      "queue-magazine-sp",
+      "queue-consumption-sp-control",
+      "queue-consumption-sp",
+      "queue-handcraft-sp-control",
+      "queue-handcraft-sp",
+      "queue-inventory-craft-sp-control",
+      "queue-inventory-craft-sp",
+      "queue-before-rebind-sp",
+      "queue-before-allocation-sp",
+      "queue-wash-sp-control",
+      "queue-wash-sp",
+      "queue-bandage-sp-control",
+      "queue-bandage-sp",
+      "queue-soap-sp-control",
+      "queue-soap-sp",
+      "queue-cook-sp-control",
+      "queue-cook-sp",
+      "queue-repair-cleanui-sp-control",
+      "queue-repair-cleanui-sp",
+      "queue-repair-stock-sp-control",
+      "queue-repair-stock-sp"
     ],
     "host": [
       "retention-host",
@@ -1000,7 +2412,47 @@
       "food-age-host",
       "warehouse-dense-host",
       "vva-lamps-host",
-      "vva-driving-host"
+      "vva-driving-host",
+      "queue-registry-host",
+      "queue-razor-host",
+      "queue-archery-host",
+      "queue-wrench-host-control",
+      "queue-wrench-host",
+      "queue-neat-host-stock",
+      "queue-neat-host",
+      "queue-priority-host",
+      "queue-cold-move-host",
+      "queue-panel-host",
+      "queue-cold-return-host",
+      "queue-magazine-host-control",
+      "queue-magazine-host",
+      "queue-pickup-host-control",
+      "queue-pickup-host",
+      "queue-consumption-host-control",
+      "queue-consumption-host",
+      "queue-handcraft-host-control",
+      "queue-handcraft-host",
+      "queue-inventory-craft-host-control",
+      "queue-inventory-craft-host",
+      "queue-before-rebind-host",
+      "queue-before-allocation-host",
+      "queue-wash-host-control",
+      "queue-wash-host",
+      "queue-bandage-host-control",
+      "queue-bandage-host",
+      "queue-delayed-wash-host-control",
+      "queue-delayed-wash-host",
+      "queue-soap-host-control",
+      "queue-soap-host",
+      "queue-cook-host-control",
+      "queue-cook-host",
+      "queue-cook-choice-host-control",
+      "queue-cook-choice-host",
+      "queue-cook-cancel-host",
+      "queue-repair-cleanui-host-control",
+      "queue-repair-cleanui-host",
+      "queue-repair-stock-host-control",
+      "queue-repair-stock-host"
     ],
     "full": [
       "retention-host",
@@ -1059,11 +2511,159 @@
       "vva-lamps-host",
       "vva-lamps-sp",
       "vva-pickup-reload-sp",
-      "vva-driving-host"
+      "vva-driving-host",
+      "queue-registry-sp",
+      "queue-registry-host",
+      "queue-razor-sp",
+      "queue-razor-host",
+      "queue-archery-sp",
+      "queue-archery-host",
+      "queue-wrench-sp-control",
+      "queue-wrench-sp",
+      "queue-wrench-host-control",
+      "queue-wrench-host",
+      "queue-neat-sp-stock",
+      "queue-neat-sp",
+      "queue-neat-host-stock",
+      "queue-neat-host",
+      "queue-priority-sp",
+      "queue-priority-host",
+      "queue-cold-move-sp",
+      "queue-cold-move-host",
+      "queue-panel-sp",
+      "queue-panel-host",
+      "queue-cold-return-sp",
+      "queue-cold-return-host",
+      "queue-magazine-sp-control",
+      "queue-magazine-sp",
+      "queue-magazine-host-control",
+      "queue-magazine-host",
+      "queue-pickup-host-control",
+      "queue-pickup-host",
+      "queue-consumption-sp-control",
+      "queue-consumption-sp",
+      "queue-consumption-host-control",
+      "queue-consumption-host",
+      "queue-handcraft-sp-control",
+      "queue-handcraft-sp",
+      "queue-handcraft-host-control",
+      "queue-handcraft-host",
+      "queue-inventory-craft-sp-control",
+      "queue-inventory-craft-sp",
+      "queue-inventory-craft-host-control",
+      "queue-inventory-craft-host",
+      "queue-before-rebind-sp",
+      "queue-before-rebind-host",
+      "queue-before-allocation-sp",
+      "queue-before-allocation-host",
+      "queue-wash-sp-control",
+      "queue-wash-sp",
+      "queue-wash-host-control",
+      "queue-wash-host",
+      "queue-bandage-sp-control",
+      "queue-bandage-sp",
+      "queue-bandage-host-control",
+      "queue-bandage-host",
+      "queue-delayed-wash-host-control",
+      "queue-delayed-wash-host",
+      "queue-soap-sp-control",
+      "queue-soap-sp",
+      "queue-soap-host-control",
+      "queue-soap-host",
+      "queue-cook-sp-control",
+      "queue-cook-sp",
+      "queue-cook-host-control",
+      "queue-cook-host",
+      "queue-cook-choice-host-control",
+      "queue-cook-choice-host",
+      "queue-cook-cancel-host",
+      "queue-repair-cleanui-sp-control",
+      "queue-repair-cleanui-sp",
+      "queue-repair-cleanui-host-control",
+      "queue-repair-cleanui-host",
+      "queue-repair-stock-sp-control",
+      "queue-repair-stock-sp",
+      "queue-repair-stock-host-control",
+      "queue-repair-stock-host"
     ],
     "vva-lamps": [
       "vva-lamps-host",
       "vva-lamps-sp"
+    ],
+    "queue": [
+      "queue-registry-sp",
+      "queue-registry-host",
+      "queue-razor-sp",
+      "queue-razor-host",
+      "queue-archery-sp",
+      "queue-archery-host",
+      "queue-wrench-sp-control",
+      "queue-wrench-sp",
+      "queue-wrench-host-control",
+      "queue-wrench-host",
+      "queue-neat-sp-stock",
+      "queue-neat-sp",
+      "queue-neat-host-stock",
+      "queue-neat-host",
+      "queue-priority-sp",
+      "queue-priority-host",
+      "queue-cold-move-sp",
+      "queue-cold-move-host",
+      "queue-panel-sp",
+      "queue-panel-host",
+      "queue-cold-return-sp",
+      "queue-cold-return-host",
+      "queue-magazine-sp-control",
+      "queue-magazine-sp",
+      "queue-magazine-host-control",
+      "queue-magazine-host",
+      "queue-pickup-host-control",
+      "queue-pickup-host",
+      "queue-consumption-sp-control",
+      "queue-consumption-sp",
+      "queue-consumption-host-control",
+      "queue-consumption-host",
+      "queue-handcraft-sp-control",
+      "queue-handcraft-sp",
+      "queue-handcraft-host-control",
+      "queue-handcraft-host",
+      "queue-inventory-craft-sp-control",
+      "queue-inventory-craft-sp",
+      "queue-inventory-craft-host-control",
+      "queue-inventory-craft-host",
+      "queue-before-rebind-sp",
+      "queue-before-rebind-host",
+      "queue-before-allocation-sp",
+      "queue-before-allocation-host",
+      "queue-wash-sp-control",
+      "queue-wash-sp",
+      "queue-wash-host-control",
+      "queue-wash-host",
+      "queue-bandage-sp-control",
+      "queue-bandage-sp",
+      "queue-bandage-host-control",
+      "queue-bandage-host",
+      "queue-delayed-wash-host-control",
+      "queue-delayed-wash-host",
+      "queue-soap-sp-control",
+      "queue-soap-sp",
+      "queue-soap-host-control",
+      "queue-soap-host",
+      "queue-cook-sp-control",
+      "queue-cook-sp",
+      "queue-cook-host-control",
+      "queue-cook-host",
+      "queue-cook-choice-host-control",
+      "queue-cook-choice-host",
+      "queue-cook-cancel-host",
+      "queue-repair-cleanui-sp-control",
+      "queue-repair-cleanui-sp",
+      "queue-repair-cleanui-host-control",
+      "queue-repair-cleanui-host",
+      "queue-repair-stock-sp-control",
+      "queue-repair-stock-sp",
+      "queue-repair-stock-host-control",
+      "queue-repair-stock-host"
     ]
   },
   "campaign": [
@@ -1184,6 +2784,279 @@
       "gates": []
     },
     {
+      "id": "queue-registry",
+      "title": "Loaded queue adapters",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-registry-sp",
+        "queue-registry-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-razor",
+      "title": "Borrowed razor and hand restoration",
+      "todo": "TODO.md#next-queue-deliveries",
+      "jobs": [
+        "queue-razor-sp",
+        "queue-razor-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-archery",
+      "title": "Pending and interrupted nocking",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-archery-sp",
+        "queue-archery-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-wrench",
+      "title": "Repeated wrench equip",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-wrench-sp-control",
+        "queue-wrench-sp",
+        "queue-wrench-host-control",
+        "queue-wrench-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-neat",
+      "title": "Neat Crafting tool selection and pending batches",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-neat-sp-stock",
+        "queue-neat-sp",
+        "queue-neat-host-stock",
+        "queue-neat-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-priority",
+      "title": "Priority decisions on one TV",
+      "todo": "TODO.md#queue-edit-and-performance-qualification",
+      "jobs": [
+        "queue-priority-sp",
+        "queue-priority-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-cold-move",
+      "title": "First volume drag",
+      "todo": "TODO.md#queue-edit-and-performance-qualification",
+      "jobs": [
+        "queue-cold-move-sp",
+        "queue-cold-move-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-panel",
+      "title": "Queue panel during drag",
+      "todo": "TODO.md#queue-edit-and-performance-qualification",
+      "jobs": [
+        "queue-panel-sp",
+        "queue-panel-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-cold-return",
+      "title": "First cancellation with an owed book return",
+      "todo": "TODO.md#queue-edit-and-performance-qualification",
+      "jobs": [
+        "queue-cold-return-sp",
+        "queue-cold-return-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-magazine",
+      "title": "Lost pending magazine",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-magazine-sp-control",
+        "queue-magazine-sp",
+        "queue-magazine-host-control",
+        "queue-magazine-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-pickup",
+      "title": "Rejected pickup and independent transfer",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-pickup-host-control",
+        "queue-pickup-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-consumption",
+      "title": "Recovery of untouched food and drink",
+      "todo": "TODO.md#extend-cancelled-queue-recovery",
+      "jobs": [
+        "queue-consumption-sp-control",
+        "queue-consumption-sp",
+        "queue-consumption-host-control",
+        "queue-consumption-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-handcraft",
+      "title": "Recovery of a directly queued craft",
+      "todo": "TODO.md#extend-cancelled-queue-recovery",
+      "jobs": [
+        "queue-handcraft-sp-control",
+        "queue-handcraft-sp",
+        "queue-handcraft-host-control",
+        "queue-handcraft-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-inventory-craft",
+      "title": "Recovery of a craft selected in inventory",
+      "todo": "TODO.md#extend-cancelled-queue-recovery",
+      "jobs": [
+        "queue-inventory-craft-sp-control",
+        "queue-inventory-craft-sp",
+        "queue-inventory-craft-host-control",
+        "queue-inventory-craft-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-before-rebind",
+      "title": "Sheet lost before rebuilding the craft",
+      "todo": "TODO.md#extend-cancelled-queue-recovery",
+      "jobs": [
+        "queue-before-rebind-sp",
+        "queue-before-rebind-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-before-allocation",
+      "title": "Sheet lost before native craft allocation",
+      "todo": "TODO.md#extend-cancelled-queue-recovery",
+      "jobs": [
+        "queue-before-allocation-sp",
+        "queue-before-allocation-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-wash",
+      "title": "WashFix results and return destinations",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-wash-sp-control",
+        "queue-wash-sp",
+        "queue-wash-host-control",
+        "queue-wash-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-bandage",
+      "title": "Competing clean bandage at the water debit",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-bandage-sp-control",
+        "queue-bandage-sp",
+        "queue-bandage-host-control",
+        "queue-bandage-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-delayed-wash",
+      "title": "WashFix inventory delay and reset",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-delayed-wash-host-control",
+        "queue-delayed-wash-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-soap",
+      "title": "Soap selection at body wash",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-soap-sp-control",
+        "queue-soap-sp",
+        "queue-soap-host-control",
+        "queue-soap-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-cook",
+      "title": "Project Cook ingredient return",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-cook-sp-control",
+        "queue-cook-sp",
+        "queue-cook-host-control",
+        "queue-cook-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-cook-choice",
+      "title": "Project Cook strict ingredient",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-cook-choice-host-control",
+        "queue-cook-choice-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-cook-cancel",
+      "title": "Cancel a waiting strict ingredient",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-cook-cancel-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-repair-cleanui",
+      "title": "CleanUI repair after a hood swap",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-repair-cleanui-sp-control",
+        "queue-repair-cleanui-sp",
+        "queue-repair-cleanui-host-control",
+        "queue-repair-cleanui-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-repair-stock",
+      "title": "Stock repair after a hood swap",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-repair-stock-sp-control",
+        "queue-repair-stock-sp",
+        "queue-repair-stock-host-control",
+        "queue-repair-stock-host"
+      ],
+      "gates": []
+    },
+    {
       "id": "runtime-log-audit",
       "title": "Runtime log audit",
       "todo": "TODO.md#shared-in-game-verification-campaign",
@@ -1244,7 +3117,80 @@
         "vva-lamps-sp",
         "vva-pickup-reload-sp",
         "vva-driving-host",
-        "door-icon-sp"
+        "door-icon-sp",
+        "queue-registry-sp",
+        "queue-registry-host",
+        "queue-razor-sp",
+        "queue-razor-host",
+        "queue-archery-sp",
+        "queue-archery-host",
+        "queue-wrench-sp-control",
+        "queue-wrench-sp",
+        "queue-wrench-host-control",
+        "queue-wrench-host",
+        "queue-neat-sp-stock",
+        "queue-neat-sp",
+        "queue-neat-host-stock",
+        "queue-neat-host",
+        "queue-priority-sp",
+        "queue-priority-host",
+        "queue-cold-move-sp",
+        "queue-cold-move-host",
+        "queue-panel-sp",
+        "queue-panel-host",
+        "queue-cold-return-sp",
+        "queue-cold-return-host",
+        "queue-magazine-sp-control",
+        "queue-magazine-sp",
+        "queue-magazine-host-control",
+        "queue-magazine-host",
+        "queue-pickup-host-control",
+        "queue-pickup-host",
+        "queue-consumption-sp-control",
+        "queue-consumption-sp",
+        "queue-consumption-host-control",
+        "queue-consumption-host",
+        "queue-handcraft-sp-control",
+        "queue-handcraft-sp",
+        "queue-handcraft-host-control",
+        "queue-handcraft-host",
+        "queue-inventory-craft-sp-control",
+        "queue-inventory-craft-sp",
+        "queue-inventory-craft-host-control",
+        "queue-inventory-craft-host",
+        "queue-before-rebind-sp",
+        "queue-before-rebind-host",
+        "queue-before-allocation-sp",
+        "queue-before-allocation-host",
+        "queue-wash-sp-control",
+        "queue-wash-sp",
+        "queue-wash-host-control",
+        "queue-wash-host",
+        "queue-bandage-sp-control",
+        "queue-bandage-sp",
+        "queue-bandage-host-control",
+        "queue-bandage-host",
+        "queue-delayed-wash-host-control",
+        "queue-delayed-wash-host",
+        "queue-soap-sp-control",
+        "queue-soap-sp",
+        "queue-soap-host-control",
+        "queue-soap-host",
+        "queue-cook-sp-control",
+        "queue-cook-sp",
+        "queue-cook-host-control",
+        "queue-cook-host",
+        "queue-cook-choice-host-control",
+        "queue-cook-choice-host",
+        "queue-cook-cancel-host",
+        "queue-repair-cleanui-sp-control",
+        "queue-repair-cleanui-sp",
+        "queue-repair-cleanui-host-control",
+        "queue-repair-cleanui-host",
+        "queue-repair-stock-sp-control",
+        "queue-repair-stock-sp",
+        "queue-repair-stock-host-control",
+        "queue-repair-stock-host"
       ],
       "gates": []
     },
