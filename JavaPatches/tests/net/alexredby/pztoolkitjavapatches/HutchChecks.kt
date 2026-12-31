@@ -7,7 +7,6 @@ import java.util.HashMap
 import java.util.HashSet
 import sun.misc.Unsafe
 import zombie.characters.animals.IsoAnimal
-import zombie.core.PerformanceSettings
 import zombie.iso.IsoCell
 import zombie.iso.IsoChunk
 import zombie.iso.IsoObject
@@ -127,9 +126,8 @@ object HutchChecks {
         // Native IsoObject removal unregisters entities even for this isolated fixture.
         NativeFixtureAccess.field(zombie.entity.GameEntityManager::class.java, "engine")
             .set(null, zombie.entity.Engine())
-        PerformanceSettings.fboRenderChunk = false
 
-        // B42.22 owns the null-slot check. Exercise native cleanup without applying patches.
+        // The game owns the null-slot check. Exercise native cleanup without applying patches.
         for (mode in 0 until 3) {
             zombie.network.GameClient.client = mode == 0
             zombie.network.GameServer.server = mode == 2
