@@ -142,15 +142,15 @@ local function installOwnIntent(saved)
         or not selectorMeta(utils,nil)or foodAge~=nil and(type(foodAge)~='table'or not selectorMeta(foodAge,nil))then return end
     -- Use the same exact selected context source already qualified by the own
     -- producer. CleanUI's public callbacks retain native equipment execution.
-    local cleanContext=nativeReadRole==3252
-    local callbacks = {OnPrimaryWeapon = {menu.OnPrimaryWeapon,cleanContext and 4161 or 3642},
-        OnSecondWeapon = {menu.OnSecondWeapon,cleanContext and 4228 or 3708},
-        OnTwoHandsEquip = {menu.OnTwoHandsEquip,cleanContext and 4206 or 3686},
-        equipWeapon = {menu.equipWeapon,cleanContext and 4244 or 3724},
-        transferIfNeeded = {menu.transferIfNeeded,cleanContext and 2268 or 1915}}
+    local cleanContext=nativeReadRole==3283
+    local callbacks = {OnPrimaryWeapon = {menu.OnPrimaryWeapon,cleanContext and 4192 or 3642},
+        OnSecondWeapon = {menu.OnSecondWeapon,cleanContext and 4259 or 3708},
+        OnTwoHandsEquip = {menu.OnTwoHandsEquip,cleanContext and 4237 or 3686},
+        equipWeapon = {menu.equipWeapon,cleanContext and 4275 or 3724},
+        transferIfNeeded = {menu.transferIfNeeded,cleanContext and 2299 or 1915}}
     if cleanContext then
-        callbacks.cleanUIResetStaleTimedActionRetrigger={menu.cleanUIResetStaleTimedActionRetrigger,4059}
-        callbacks.cleanUILogTimedActionFix={menu.cleanUILogTimedActionFix,4053}
+        callbacks.cleanUIResetStaleTimedActionRetrigger={menu.cleanUIResetStaleTimedActionRetrigger,4090}
+        callbacks.cleanUILogTimedActionFix={menu.cleanUILogTimedActionFix,4084}
     end
     local bindings={{owner = _G, keys = {"PZSurvivorToolkit","ISInventoryPaneContextMenu","ISEquipWeaponAction",
             "ISInventoryTransferAction","ISInventoryPane","ISPanel","ISUIElement","ISBaseObject","ISInventoryTransferUtil",
@@ -188,8 +188,8 @@ local function installOwnIntent(saved)
             return foodAge and foodAge.protocol==1 and foodAge.enhancedSourceSha256==digest
                 and type(update)=='function' and origin(update,'ISInventoryPane.lua') and firstLine(update)==updateLine
         end
-        if line==4102 or line==4104 then
-            return cleanPane(580428090,4102,4104,'7a6a92a82a82e12bd332c1a2152f9d9528ad0e8cb2895c372cec3243f3dae0f4',984)
+        if line==4098 or line==4100 then
+            return cleanPane(959566265,4098,4100,'989c52968cd57cc612af2a673b3c4cf8523d781267173177ef3791ef0f8b47ad',981)
         end
         if line==4044 or line==4046 then
             return cleanPane(1372747599,4044,4046,'ff5bde8a4adc4e76d70e13ac4d541e0e023e9e3f1170054aeb7e10910e81f1aa',983)
@@ -201,7 +201,7 @@ local function installOwnIntent(saved)
         or firstLine(install) ~= 260 or firstLine(poll) ~= 187
         or not sourceMatches("media/lua/client/PZSurvivorToolkit/ActionQueueTidyIntent.lua",1522744840,"PZSurvivorToolkit",true)
         or not selectorBinding()or not origin(actual,"ISInventoryPane.lua")or not selectedSelector()
-        or not sourceMatches("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua",cleanContext and 3617806727 or 2508918337) then return end
+        or not sourceMatches("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua",cleanContext and 4171685530 or 2508918337) then return end
     for name, entry in pairs(callbacks) do
         if type(entry[1]) ~= "function" or not origin(entry[1],"ISInventoryPaneContextMenu.lua")
             or firstLine(entry[1]) ~= entry[2] or not selectorBinding()
@@ -285,7 +285,7 @@ local function selectMenuRoles(watch)
         local path = "media/lua/client/ISUI/ISInventoryPaneContextMenu.lua"
         local role = false
         if sourceMatches(path, 2508918337) then role, nativeWringRole, nativeDryRole = 2818, 2579, 2757
-        elseif sourceMatches(path, 3617806727) then role, nativeWringRole, nativeDryRole = 3252, 2982, 3191 end
+        elseif sourceMatches(path, 4171685530) then role, nativeWringRole, nativeDryRole = 3283, 3013, 3222 end
         if not watch() then return false end
         nativeReadRole = role
     end
@@ -515,8 +515,8 @@ observeNative = function(action)
     if not watch or saved.producer ~= nativeProducer
         or not origin(callback, "ISInventoryPaneContextMenu.lua") or not watch() then return false end
     local lineOk, line = pcall(firstLine, callback)
-    if not lineOk or (method == "readItem" and line ~= 2818 and line ~= 3252)
-        or (method == "onWringClothing" and line ~= 2579 and line ~= 2982) or not watch() then return false end
+    if not lineOk or (method == "readItem" and line ~= 2818 and line ~= 3283)
+        or (method == "onWringClothing" and line ~= 2579 and line ~= 3013) or not watch() then return false end
     if method == "readItem" and saved.enabled() ~= true or not watch() then return false end
     -- Unsupported source is not reread for every book click.
     if not selectMenuRoles(watch) then return false end

@@ -37,6 +37,7 @@ GAME_SOURCES = {
 }
 
 CLEAN_PANE = Source('CleanUIInventoryPaneSource', 'ISUI/ISInventoryPane.lua')
+CLEAN_ACTIVE_IDS = Source('CleanUIActiveIDsSource', 'CleanUI/CleanUI_ActiveIDs.lua', optional=True)
 CLEAN_CONTEXT = Source('NativeCleanUIInventoryContextSource', 'ISUI/ISInventoryPaneContextMenu.lua')
 CLEAN_RESTORATION_SOURCES = (
     Source('CleanUIInventoryPaneSource', 'ISUI/ISInventoryPane.lua', optional=True),
@@ -44,6 +45,11 @@ CLEAN_RESTORATION_SOURCES = (
 CLEAN_PAGES = (
     Source('CleanUIInventoryPageSource', 'ISUI/ISInventoryPage.lua'),
     Source('CleanUIVanillaInventoryPageSource', 'CleanUI/Vanilla/CleanUI_Vanilla_ISInventoryPage.lua'),
+)
+BC_CATEGORY_SOURCES = (
+    Source('NativeBCInventoryCategorySource', 'Categorize/InventoryCategory.lua'),
+    Source('NativeBCCategoryStoreSource', 'Categorize/CategoryStore.lua'),
+    Source('NativeBCFluidCategoriesSource', 'Categorize/FluidCategories.lua'),
 )
 COOK_BALANCE_SOURCES = (
     Source('NativeCookCraftPanelSource', 'client/Project_Cook/HandCraftPanel/PJCK_CraftActionPanel.lua'),
@@ -220,11 +226,11 @@ INTEGRATIONS = {
             'test_action_queue_weapon_upgrade_bulk.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_firearm_restoration.lua': CLEAN_RESTORATION_SOURCES,
             'test_action_queue_restoration_composition.lua': CLEAN_RESTORATION_SOURCES,
-            'test_inventory_tags.lua': (CLEAN_PANE,),
+            'test_inventory_tags.lua': (CLEAN_PANE, CLEAN_ACTIVE_IDS),
             'test_inventory_category_groups.lua': (CLEAN_PANE,),
             'test_inventory_filter.lua': (CLEAN_PANE, Source('CleanUIInventoryTransferHandlerSource',
                                                           'ISUI/ISInventoryPageTransferHandler.lua', optional=True)),
-            'test_inventory_search.lua': (CLEAN_PANE,),
+            'test_inventory_search.lua': (CLEAN_PANE, CLEAN_ACTIVE_IDS),
             'test_inventory_layout.lua': (CLEAN_PANE,),
             'test_inventory_interaction.lua': (CLEAN_PANE,),
             'test_inventory_transfer_operations.lua': (CLEAN_PANE, Source('CleanUIVanillaInventoryPaneSource',
@@ -296,16 +302,14 @@ INTEGRATIONS = {
                    'client/PZSurvivorToolkit/ContainerConfigurationMenus.lua'],
         'option': 'bc_filter_source', 'root': 'media/lua/client/BetterContainers',
         'argument': 'Categorize/CategoryFilters.lua',
-        'tests': {'test_bc_filter_compat.lua': (
+        'tests': {'test_bc_filter_compat.lua': BC_CATEGORY_SOURCES + (
                       Source('NativeBCFilterSource', 'Categorize/CategoryFilters.lua'),
-                      Source('NativeBCInventoryCategorySource', 'Categorize/InventoryCategory.lua'),
-                      Source('NativeBCCategoryStoreSource', 'Categorize/CategoryStore.lua'),
                       Source('NativeBCIniWriterSource', '_IO/IniWriter.lua'),
-                      Source('NativeBCIOSource', '_IO/_IO.lua')),
-                  'test_inventory_search.lua': (Source('NativeBCInventoryCategorySource', 'Categorize/InventoryCategory.lua'),
-                                                Source('NativeBCCategoryStoreSource', 'Categorize/CategoryStore.lua')),
-                  'test_inventory_tags.lua': (Source('NativeBCInventoryCategorySource', 'Categorize/InventoryCategory.lua'),
-                                              Source('NativeBCCategoryStoreSource', 'Categorize/CategoryStore.lua')),
+                      Source('NativeBCIOSource', '_IO/_IO.lua'),
+                      Source('NativeBCStorageSource', '_IO/Storage.lua'),
+                      Source('NativeBCMigrationSource', '_IO/Migration.lua')),
+                  'test_inventory_search.lua': BC_CATEGORY_SOURCES,
+                  'test_inventory_tags.lua': BC_CATEGORY_SOURCES,
                   'test_inventory_freshness.lua': (Source('NativeBCFreshnessSource', 'Upgrades/FoodFreshness.lua'),),
                   'test_smart_deposit.lua': (Source('NativeBCSmartDepositSource', 'Proximity/Proximity_SmartDeposit.lua'),),
                   'test_inventory_refresh.lua': (Source('NativeBCProximitySource', 'Proximity.lua'),

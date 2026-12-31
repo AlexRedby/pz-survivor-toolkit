@@ -54,6 +54,7 @@ class ModIntegrations(unittest.TestCase):
                     ('ISUI/ISInventoryPageTransferHandler.lua', 'CleanUI transfer handler'),
                     ('ISUI/ISInventoryPaneContextMenu.lua', 'CleanUI context'),
                     ('ISUI/CleanUI_ModOptions.lua', 'CleanUI options'),
+                    ('CleanUI/CleanUI_ActiveIDs.lua', 'CleanUI active IDs'),
                     ('ISUI/ISInventoryPage.lua', 'CleanUI page'),
                     ('CleanUI/Vanilla/CleanUI_Vanilla_ISInventoryPane.lua', 'CleanUI vanilla pane'),
                     ('CleanUI/Vanilla/CleanUI_Vanilla_ISInventoryPage.lua', 'CleanUI vanilla page')):
@@ -67,8 +68,11 @@ class ModIntegrations(unittest.TestCase):
                 ('Categorize/CategoryFilters.lua', 'category filters'),
                 ('Categorize/InventoryCategory.lua', 'inventory category'),
                 ('Categorize/CategoryStore.lua', 'category store'),
+                ('Categorize/FluidCategories.lua', 'fluid categories'),
                 ('_IO/IniWriter.lua', 'INI writer'),
-                ('_IO/_IO.lua', 'INI IO')):
+                ('_IO/_IO.lua', 'INI IO'),
+                ('_IO/Storage.lua', 'storage'),
+                ('_IO/Migration.lua', 'migration')):
             self.write(root / relative, text)
         if full:
             self.write(root / 'Upgrades/FoodFreshness.lua', 'BC freshness')
@@ -338,6 +342,8 @@ class ModIntegrations(unittest.TestCase):
                          args.integration_sources['test_inventory_filter.lua']['CleanUIInventoryPaneSource'])
         self.assertEqual({'CleanUIInventoryPaneSource': 'CleanUI pane'},
                          self.bound(args, 'test_inventory_category_groups.lua'))
+        for test in ('test_inventory_search.lua', 'test_inventory_tags.lua'):
+            self.assertEqual('CleanUI active IDs', self.bound(args, test)['CleanUIActiveIDsSource'])
         self.assertEqual(self.game / 'media/lua', args.native_action_root)
         self.assertEqual(self.game / 'media/lua/client/ISUI/ISInventoryPane.lua', args.native_inventory_pane)
 
@@ -402,11 +408,15 @@ class ModIntegrations(unittest.TestCase):
         for test in ('test_inventory_search.lua', 'test_inventory_tags.lua'):
             self.assertEqual('inventory category', self.bound(args, test)['NativeBCInventoryCategorySource'])
             self.assertEqual('category store', self.bound(args, test)['NativeBCCategoryStoreSource'])
+            self.assertEqual('fluid categories', self.bound(args, test)['NativeBCFluidCategoriesSource'])
         self.assertEqual({'NativeBCFilterSource': 'category filters',
                           'NativeBCInventoryCategorySource': 'inventory category',
                           'NativeBCCategoryStoreSource': 'category store',
+                          'NativeBCFluidCategoriesSource': 'fluid categories',
                           'NativeBCIniWriterSource': 'INI writer',
-                          'NativeBCIOSource': 'INI IO'}, self.bound(args, 'test_bc_filter_compat.lua'))
+                          'NativeBCIOSource': 'INI IO',
+                          'NativeBCStorageSource': 'storage',
+                          'NativeBCMigrationSource': 'migration'}, self.bound(args, 'test_bc_filter_compat.lua'))
         smart = self.bound(args, 'test_smart_deposit.lua')
         self.assertEqual('BC smart deposit', smart['NativeBCSmartDepositSource'])
         refresh = self.bound(args, 'test_inventory_refresh.lua')
@@ -439,8 +449,11 @@ class ModIntegrations(unittest.TestCase):
         self.assertEqual({'NativeBCFilterSource': 'category filters',
                           'NativeBCInventoryCategorySource': 'inventory category',
                           'NativeBCCategoryStoreSource': 'category store',
+                          'NativeBCFluidCategoriesSource': 'fluid categories',
                           'NativeBCIniWriterSource': 'INI writer',
-                          'NativeBCIOSource': 'INI IO'}, self.bound(args, 'test_bc_filter_compat.lua'))
+                          'NativeBCIOSource': 'INI IO',
+                          'NativeBCStorageSource': 'storage',
+                          'NativeBCMigrationSource': 'migration'}, self.bound(args, 'test_bc_filter_compat.lua'))
         self.assertIsNone(args.native_action_root)
 
     def test_container_filter_helpers_use_per_file_layers_and_are_required(self):

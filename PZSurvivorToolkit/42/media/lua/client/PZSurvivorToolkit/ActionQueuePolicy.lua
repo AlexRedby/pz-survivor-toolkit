@@ -56,6 +56,7 @@ local equipOwner={module=require 'PZSurvivorToolkit/ActionQueueEquip'}
 equipOwner.inspect=equipOwner.module and equipOwner.module.inspect
 equipOwner.schedule=equipOwner.module and equipOwner.module.inspectSchedule
 equipOwner.adopt=equipOwner.module and equipOwner.module.adoptBase
+equipOwner.project = EditModel and EditModel.evaluate
 local clothingInspect=Clothing and Clothing.inspect
 local clothingWeight=Clothing and Clothing.removalWeight
 local clothingBindings=Clothing and Clothing.bindingsTrusted
@@ -1377,7 +1378,7 @@ function nativePlan.edit(queue,first,last,to,context)
     return {status="allowed",nativeSchedule=true,externalCapacity=true,
         nativeAdmission=scope.nativePrepared and "unsubmitted-carried-fetch"or nil}
 end
-local function equipmentResources(action)
+local function equipmentResources(action, context)
     local owned=fitnessEquipment.inspect(action)
     if owned then return owned end
     local result=itemResources(action)
@@ -1393,7 +1394,7 @@ local function equipmentResources(action)
                 and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.inspect==equipOwner.inspect
                 and type(equipOwner.inspect)=="function" then
                 if equipOwner.trusted==nil then equipOwner.trusted=Proof.closure(equipOwner.inspect,"ActionQueueEquip.lua")
-                    and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueEquip.lua",3194890822,"PZSurvivorToolkit",true)end
+                    and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueEquip.lua",1080449671,"PZSurvivorToolkit",true)end
                 if equipOwner.trusted and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.inspect==equipOwner.inspect then
                     local contract
                     if nativeMode and activeDecision.nativePrepared then
@@ -1401,7 +1402,14 @@ local function equipmentResources(action)
                         if equipOwner.module.inspectSchedule==equipOwner.schedule and type(equipOwner.schedule)=="function"then
                             contract=equipOwner.schedule(action,role and role.group.source or nil)
                         end
-                    else contract=equipOwner.inspect(action)end
+                    else
+                        local verify
+                        contract, verify = equipOwner.inspect(action)
+                        local promotion = activeDecision and activeDecision.promotion
+                        if verify and promotion and activeDecision.context == context and promotion.action == action then
+                            promotion.contract, promotion.hands = contract, verify
+                        end
+                    end
                     if contract then return contract end
                 end
             end
@@ -2302,8 +2310,18 @@ local function transferCapacityConflict(queue, a, b, last, check, context, compa
             local capability, execution = returnCapacityCapability(transferAction, contract, context)
             -- Native live admission and exact outcome handling own this earned
             -- single return. No equipment-neutrality or future-space claim.
-            if not capability or not execution or not execution.capacityDeferred
-                or not execution.capacityDeferred(transferAction, capability) then return queue.character:getInventory() end
+            if not capability or not execution or not execution.capacityDeferred then return queue.character:getInventory() end
+            local promotion = activeDecision and activeDecision.promotion
+            if promotion and promotion.returned == transferAction and promotion.contract == equipment then
+                -- Consume the same seal after the last callback, including on
+                -- commit. Never renew a revoked loan from a later inspection.
+                local capacity = execution.capacityDeferred
+                if not Proof.closure(capacity, "ActionQueueExecution.lua") then return queue.character:getInventory() end
+                promotion.capacity = function()
+                    return Toolkit.ActionQueueExecution == execution and execution.capacityDeferred == capacity
+                        and capacity(transferAction, capability) == true
+                end
+            elseif not execution.capacityDeferred(transferAction, capability) then return queue.character:getInventory() end
         end
     end
     if not aTransfer or not bTransfer then return end
@@ -2675,6 +2693,36 @@ function Policy.isIndependentSkillReader(action)
     return stableWaitingCrossing(action, {contracts = {}, items = {}})
 end
 
+-- Only project the new first step. The reader has already started and must
+-- never be replayed in the model. The ordinary pair checks below still require
+-- live execution and capacity proofs for its exact earned return.
+function equipOwner.canPreempt(queue, first, last, context)
+    local scope, reader, action = activeDecision, queue.current, queue.queue[first]
+    local promotion = scope and scope.promotion
+    if not promotion or scope.context ~= context or not promotion.hands or promotion.action ~= action
+        or first ~= last or not promotion.unchanged or not promotion.unchanged()
+        or reader ~= queue.queue[1] or reader.character ~= queue.character or action.character ~= queue.character then return false end
+    local start, finish = Operations.bounds(queue, reader)
+    if start ~= 1 or first ~= finish + 1 or finish > 2 then return false end
+    local returned = finish == 2 and queue.queue[2]
+    if returned and (returned.Type ~= "ISInventoryTransferAction" or returned.item ~= reader.item
+        or returned.character ~= queue.character or returned.action) then return false end
+    local contract, source = inspect(action, context)
+    if source ~= "native.ISEquipWeaponAction" or contract ~= promotion.contract or contract.hands ~= queue.character
+        or not EditModel or Toolkit.ActionQueueEditModel ~= EditModel or EditModel.evaluate ~= equipOwner.project
+        or not Proof.closure(equipOwner.project, "ActionQueueEditModel.lua")
+        or equipOwner.project({{action = action, edit = contract.edit}}).status ~= "allowed" then return false end
+    promotion.returned = returned
+    scope.verifyPromotion = function()
+        local native = reader.action
+        return promotion.unchanged() and stableWaitingCrossing(reader, context) and promotion.hands()
+            and (not returned or promotion.capacity and promotion.capacity())
+            and native and native:isStarted() and not native:finished() and not native:isForceComplete()
+            and promotion.unchanged()
+    end
+    return true
+end
+
 spatialEdits.stationaryTVModes = {SetVolume = true, SetChannel = true, ToggleOnOff = true}
 
 function spatialEdits.validDeviceEdits(edits)
@@ -2921,6 +2969,10 @@ function Policy.moveReason(queue, action, target, after, context)
         return demoteReading(queue, first, last, targetFirst, targetLast, after, context)
     end
     local projectionRequired, waitingOrder, movedBatchAnchor = false, false, nil
+    if first == last and targetFirst == 1 and not after and size <= spatialEdits.maxMembers and activeDecision
+        and current and current.Type == "ISReadABook" and action.Type == "ISEquipWeaponAction" and not isClient() then
+        activeDecision.promotion = {action = action, unchanged = editSourceShape(queue.queue, queue)}
+    end
     for i = first, last do
         local member = queue.queue[i]
         if member.action or member == queue.current or i == 1 then return "move_active" end
@@ -2941,7 +2993,9 @@ function Policy.moveReason(queue, action, target, after, context)
         if not qualified then return reason or "move_active", nil, nil, nil, nil, queue.current, resource end
     end
     if preempt then
-        if projectionRequired then return deny(context, "move_dependent", "edit_in_flight", queue.current) end
+        if projectionRequired and not equipOwner.canPreempt(queue, first, last, context) then
+            return deny(context, "move_dependent", "edit_in_flight", queue.current)
+        end
         local supported, reason = resumableWorld(queue.current)
         if not queue.current or (queue.current.Type ~= "ISReadABook" and not supported)
             or Policy.cancelReason(queue, queue.current, context) then return reason or "move_active" end
@@ -3678,10 +3732,17 @@ local function inDecision(queue, context, output, callback, ...)
     -- A provisional no-movement contract is not a reusable public inspection
     -- fact. The decision alone survives; callers receive the ordinary cache.
     if scope.spatial then spatialEdits.rollback(scope,0)end
-    if ok and scope.nativeMode and result.reason==nil and result.allowed~=false then
+    if ok and (scope.nativeMode or scope.verifyPromotion) and result.reason==nil and result.allowed~=false then
         local watch,check=scope.nativeWatch,scope.nativeCheck
         local function fresh()
-            if scope.nativeChecking or watch==nil or check==nil or not watch()or not check()then return false end
+            if scope.nativeChecking then return false end
+            if scope.verifyPromotion then
+                scope.nativeChecking=true
+                local ok,current=nativePlan.call(scope.verifyPromotion)
+                scope.nativeChecking=nil
+                return ok and current==true and scope.lookup.watch()
+            end
+            if watch==nil or check==nil or not watch()or not check()then return false end
             scope.nativeChecking=true
             local ok,current=nativePlan.call(nativePlan.physical,scope)
             scope.nativeChecking=nil

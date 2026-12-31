@@ -924,7 +924,7 @@ local function hostWear(displaced,mode,beforeAdmission,menu)
   ISInventoryPaneContextMenu.onWearItems({incoming},s.f.player:getPlayerNum())
   wear=q.queue[2]
   assert(#q.queue==2 and getmetatable(wear)==ISWearClothing and wear.item==incoming)
-  assert(getFirstLineOfClosure(wear.isValid)==3338 and wear.isValid~=ISWearClothing.isValid)
+  assert(getFirstLineOfClosure(wear.isValid)==3369 and wear.isValid~=ISWearClothing.isValid)
   ISTimedActionQueue.add(s.action(s.clothing('Shirt')))
  else
   wear=ISWearClothing:new(s.f.player,incoming);wear.toolkitQueueOperation={}

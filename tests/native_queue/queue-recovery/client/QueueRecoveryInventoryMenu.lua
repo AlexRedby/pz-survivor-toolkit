@@ -38,9 +38,9 @@ function Menu.open(player,queue,sheet,active,restoreAvailable)
  local owner=ISInventoryPaneContextMenu
  local builder,complete=owner.addNewCraftingDynamicalContextMenu,owner.OnNewCraftComplete
  local menuSource='ISInventoryPaneContextMenu.lua'
- assert(Proof.matches('media/lua/client/ISUI/'..menuSource,3617806727)
-  and Proof.closure(builder,menuSource) and getFirstLineOfClosure(builder)==3830
-  and Proof.closure(complete,menuSource) and getFirstLineOfClosure(complete)==3946,
+ assert(Proof.matches('media/lua/client/ISUI/'..menuSource,4171685530)
+  and Proof.closure(builder,menuSource) and getFirstLineOfClosure(builder)==3861
+  and Proof.closure(complete,menuSource) and getFirstLineOfClosure(complete)==3977,
   'selected CleanUI 42.23 inventory recipe menu or completion changed')
  local recipe=assert(getScriptManager():getCraftRecipe('CraftSheetRope'))
  local number,root=player:getPlayerNum(),player:getInventory()
@@ -61,7 +61,7 @@ function Menu.open(player,queue,sheet,active,restoreAvailable)
   'inventory context dispatcher changed: '..tostring(getFilenameOfClosure(dispatch)))
  local producer=Proof.closure(option.onSelect,'TorchRefillReturn.lua') and 'TorchRefillReturn.lua' or menuSource
  assert(producer~='ISInventoryPaneContextMenu.lua' or Proof.closure(option.onSelect,menuSource)
-  and getFirstLineOfClosure(option.onSelect)==3896,'unexpected menu recipe producer')
+  and getFirstLineOfClosure(option.onSelect)==3927,'unexpected menu recipe producer')
  local ok,reason=pcall(function()
   menu:setVisible(true);menu:prerender()
   local rendered,selected,position=lookup(context,recipe,sheet)
@@ -104,7 +104,7 @@ function Menu.open(player,queue,sheet,active,restoreAvailable)
  end
  return action,binding,{
   method='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp',
-  cleanUI=true,builderLine=3830,completionLine=3946,producer=producer,
+  cleanUI=true,builderLine=3861,completionLine=3977,producer=producer,
   actualSlot=index,recipe=recipeType,sheetId=sheet:getID(),nativeTime=action.maxTime,
   exactOwner=true,waiting=true,rootSelection=true,recovery=recoverable and recoverable.kind or protection,
  }

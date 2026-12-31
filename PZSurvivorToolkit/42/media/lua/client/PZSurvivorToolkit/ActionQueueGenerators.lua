@@ -381,7 +381,7 @@ function Generators.install()
         helperOwners[name] = _G[name]
     end
     local nativeInventory = sourceMatches("client/ISUI/ISInventoryPaneContextMenu.lua", 2508918337)
-    local cleanUIInventory = not nativeInventory and sourceMatches("client/ISUI/ISInventoryPaneContextMenu.lua", 3617806727)
+    local cleanUIInventory = not nativeInventory and sourceMatches("client/ISUI/ISInventoryPaneContextMenu.lua", 4171685530)
     local trusted = type(ISInventoryTransferUtil) == "table" and sourceMatches("client/ISUI/ISWorldObjectContextMenu.lua", 3867507470)
         and (nativeInventory or cleanUIInventory)
         and sourceMatches("shared/luautils.lua", 2927260714)

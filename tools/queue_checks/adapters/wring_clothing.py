@@ -33,7 +33,7 @@ NATIVE_CRC = {
     'media/lua/client/TimedActions/ISInventoryTransferAction.lua': 4278128391,
 }
 PROFILE_CRC = {'media/scripts/generated/items/normal.txt': 1430747057, 'media/scripts/generated/items/container.txt': 2017404819}
-SELECTED_CRC = {'CleanUI': ('ISInventoryPaneContextMenu.lua', 1623304680),
+SELECTED_CRC = {'CleanUI': ('ISInventoryPaneContextMenu.lua', 1061336483),
                 'SaucedCarts': ('ContainerRestrictions.lua', 442705836)}
 
 

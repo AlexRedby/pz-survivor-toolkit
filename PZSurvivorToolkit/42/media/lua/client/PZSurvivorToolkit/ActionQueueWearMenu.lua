@@ -2,7 +2,7 @@
 -- reviewed CleanUI wearItem installs a validator on an individual action.
 local Proof = require 'PZSurvivorToolkit/SourceProof'
 local WearMenu = {}
-local checksums = {vanilla=2508918337, cleanUI=3617806727}
+local checksums = {vanilla=2508918337, cleanUI=4171685530}
 local function matches(checksum)
     return Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',checksum)
 end
@@ -54,13 +54,13 @@ function WearMenu.new()
             or not equal(action.character,selection.actor) or not equal(action.item,selection.item) then return end
         selection.claimed=true
         local validator=own(action,'isValid')
-        if not origin(validator,'ISInventoryPaneContextMenu.lua','transient') or firstLine(validator)~=3338
+        if not origin(validator,'ISInventoryPaneContextMenu.lua','transient') or firstLine(validator)~=3369
             or not Toolkit.ActionQueueClothing.matchesWearBinding(action,validator) or not current() then return end
         assign(action,marker,receiptFor(action,selection.actor,validator,selection.item:getID(),selection.item:getFullType()))
     end
 
     local function cleanHelpers(menu)
-        for name,line in pairs({transferIfNeeded=2268,cleanUIResetStaleTimedActionRetrigger=4059,cleanUILogTimedActionFix=4053}) do
+        for name,line in pairs({transferIfNeeded=2299,cleanUIResetStaleTimedActionRetrigger=4090,cleanUILogTimedActionFix=4084}) do
             local callback=own(menu,name)
             if not origin(callback,'ISInventoryPaneContextMenu.lua') or firstLine(callback)~=line then return false end
         end
@@ -75,7 +75,7 @@ function WearMenu.new()
         if not clothing or not origin(clothing.matchesWearBinding,'ActionQueueClothing.lua')
             or not origin(callback,'ISInventoryPaneContextMenu.lua') or type(firstLine)~='function' then return false end
         local line=firstLine(callback)
-        local cleanUI=line==3316 and matches(checksums.cleanUI)
+        local cleanUI=line==3347 and matches(checksums.cleanUI)
         local vanilla=not cleanOnly and line==2882 and matches(checksums.vanilla)
         if not (cleanUI or vanilla) or cleanUI and not cleanHelpers(menu) then return false end
         owner,clean=menu,cleanUI

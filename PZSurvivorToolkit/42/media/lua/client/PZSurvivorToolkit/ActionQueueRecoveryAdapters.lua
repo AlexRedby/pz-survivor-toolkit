@@ -310,8 +310,8 @@ local function menuBindings(wrapper)
         or not pinned("media/lua/client/Entity/ISEntityUI.lua",1804788353)
         or not Proof.closure(menuProducer,sourceMenu) or not Proof.closure(menuCompletion,sourceMenu) then return false end
     local line=lineOf(menuProducer)
-    if line==3896 then
-        return lineOf(menuCompletion)==3946 and pinned(menuPath,467570979)
+    if line==3927 then
+        return lineOf(menuCompletion)==3977 and pinned(menuPath,3915068916)
     end
     -- Keep stock and effective CleanUI bindings separate.
     return line==3421 and lineOf(menuCompletion)==3471 and pinned(menuPath,2963565921)

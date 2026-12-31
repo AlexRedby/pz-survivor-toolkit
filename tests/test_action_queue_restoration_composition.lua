@@ -193,6 +193,25 @@ local function controls(client)
         assert(not t.ActionQueueRestoration.observeNative(pickup),
             'post-dispatch call reconstructed an ordinary producer receipt')
     end
+    if CleanUIInventoryContextMenuSource then
+        -- Keep the same callback name, file and line. Only the reviewed menu
+        -- can enroll a borrowing, even if a changed producer queues the same steps.
+        local reviewed=CleanUIInventoryContextMenuSource
+        local changed=reviewed:gsub('ISReadABook:new%(playerObj, item, 150%)','ISReadABook:new(playerObj, item, 151)')
+        assert(changed~=reviewed,'missing CleanUI book producer for the source control')
+        for _,menu in ipairs({reviewed,changed})do
+            local f=create(client,{carried=true,cleanUISelectorSource=CleanUIInventoryPaneSource,cleanUIContextSource=menu})
+            local e,t=f.env,f.env.PZSurvivorToolkit
+            e.ISInventoryPaneContextMenu.readItem(f.book(608),0)
+            local _,pickup,reading,back=unpack(f.queue.queue)
+            assert(pickup.Type=='ISInventoryTransferAction' and reading.Type=='ISReadABook'
+                and back.destContainer==f.source and back.allowMissingItems==true,
+                'source qualification changed the CleanUI fetch, read or return')
+            local state=assert(t.ActionQueueSettlement.operationState(pickup))
+            assert(#state.borrowings==(menu==reviewed and 1 or 0),
+                'CleanUI book borrowing must match the reviewed producer source')
+        end
+    end
     do
         local f=create(client,{carried=true,readProducer='transferIfNeeded'})
         local e=f.env;local t=e.PZSurvivorToolkit

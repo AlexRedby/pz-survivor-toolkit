@@ -55,6 +55,12 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.254
+
+- Restore queue controls and automatic item returns for actions started from the CleanUI 2.11.2 inventory menu, including reading, equipping, repairs and crafting.
+- In single-player, you can again move a pending equip action for an ordinary item from your main inventory ahead of reading a skill book when both hands are free. Reading resumes from your saved page and a borrowed book still goes back to its source.
+- Keep the Better Containers highlight color when hovering over a container button after switching CleanUI inventory layouts.
+
 ### 0.2.253
 
 - In Host games, a full WashFix body wash now removes the washed-off makeup from the player's inventory on the client as well as the server. Partial washes keep it equipped.
@@ -2825,6 +2831,11 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.69
+
+- Keep food freshness up to date in collapsed stacks with CleanUI 2.11.2, including when switching between inventory layouts.
+- Keep the native queue checks enabled for the updated equipment order in Toolkit 0.2.254.
 
 ### 0.2.68
 

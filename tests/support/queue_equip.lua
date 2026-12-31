@@ -33,7 +33,7 @@ local function setup(changed,host)
  getModFileReader=function(mod,path)assert(mod=='PZSurvivorToolkit');return input(ProjectRoot..'/PZSurvivorToolkit/42/'..path)end
  local client,server=false,false
  isClient=function()return client end;isServer=function()return server end;isMultiplayer=function()return client or server end
- ItemTag={REPLACE_PRIMARY={},WEARABLE={},LIGHTER={}};ItemType={RADIO={}}
+ ItemTag={REPLACE_PRIMARY={},WEARABLE={},LIGHTER={},PEN={},WRITE={}};ItemType={RADIO={}}
  local actor=f.player;actor.class='IsoPlayer'
  local root={class='ItemContainer',items={},getParent=function()return actor end,getContainingItem=function()end}
  root.getItemWithID=function(self,id)return self.items[id]end

@@ -15,8 +15,8 @@ local menuFile = 'ISInventoryPaneContextMenu.lua'
 local menuPath = 'media/lua/client/ISUI/' .. menuFile
 local registrations = {}
 local profiles = {
-    {'onUpgradeWeapon', 'ISUpgradeWeapon', 37636863, 3791, 4331},
-    {'onRemoveUpgradeWeapon', 'ISRemoveWeaponUpgrade', 2368176394, 3782, 4322},
+    {'onUpgradeWeapon', 'ISUpgradeWeapon', 37636863, 3791, 4362},
+    {'onRemoveUpgradeWeapon', 'ISRemoveWeaponUpgrade', 2368176394, 3782, 4353},
 }
 
 local function selectTool(action, target)
@@ -252,7 +252,7 @@ function Upgrades.install()
     local menu=ISInventoryPaneContextMenu
     local role
     if Proof.matches(menuPath,2508918337) then role=4
-    elseif Proof.matches(menuPath,3617806727) then role=5 end
+    elseif Proof.matches(menuPath,4171685530) then role=5 end
     if not role or not Proof.closure(menu.equipWeapon,menuFile) or not Proof.closure(menu.transferIfNeeded,menuFile) then return end
     for _,profile in ipairs(profiles) do bind(menu,profile,role) end
 end

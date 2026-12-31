@@ -11,21 +11,8 @@ local Tags = {enabled=function() return enabled end,
         tagReads[#tagReads+1]={item=item,context=context};return item.tags
     end,
     label=function(id) return labels[id] end}
-local inventoryCategory, categoryStore
-if NativeBCInventoryCategorySource and NativeBCCategoryStoreSource then
-    local storeEnv=setmetatable({require=function(name)
-        assert(name=='BetterContainers/_IO/IniWriter')
-        return {makeFeature=function()return{}end}
-    end}, {__index=_G})
-    local storeChunk=assert(loadstring(NativeBCCategoryStoreSource));setfenv(storeChunk,storeEnv)
-    categoryStore=storeChunk();categoryStore.loaded=true
-    categoryStore.setDefaults({})
-    local categoryEnv=setmetatable({require=function(name)
-        assert(name=='BetterContainers/Categorize/CategoryStore');return categoryStore
-    end}, {__index=_G})
-    local categoryChunk=assert(loadstring(NativeBCInventoryCategorySource));setfenv(categoryChunk,categoryEnv)
-    inventoryCategory=categoryChunk();inventoryCategory.setEnabled(true)
-end
+local bc = dofile(ProjectRoot .. '/tests/support/bc_category.lua')
+local inventoryCategory, categoryStore = bc.category, bc.store
 local foodIcon, clockIcon = {}, {}
 local styles = {Food={r=0.4,g=0.8,b=0.3,texture=foodIcon}, Cooking={r=0.5,g=0.4,b=0.2},
     Perishable={r=0.4,g=0.8,b=0.3,texture=clockIcon}}
@@ -38,7 +25,8 @@ require = function(name)
     if name == 'PZSurvivorToolkit/ItemTags' then return Tags end
     if name == 'PZSurvivorToolkit/TagVisuals' then return {get=function(id) return styles[id] or neutral end} end
 end
-getActivatedMods=function()return{contains=function(_,id)return inventoryCategory~=nil and id=='EURY_CONTAINERS'end}end
+local activeMods = bc.activatedMods(inventoryCategory and {'EURY_CONTAINERS'} or {})
+getActivatedMods=function() return activeMods end
 Events = {OnGameStart={Add=function(callback) starts[#starts+1]=callback end}}
 CleanUI_RegisterInventoryUiToggleCallback = function(callback) toggles[#toggles+1]=callback end
 getText = function(key)
@@ -91,7 +79,9 @@ if cleanSource:find('local function CleanUI_getRowPresentationCategory',1,true) 
 end
 local cleanBlock = assert(cleanSource:match('(local categoryKey, categoryText = CleanUI_getRowPresentationCategory%(v%).-)\n%s*end')
     or cleanSource:match('(local categoryKey = item:getDisplayCategory%(%) or item:getCategory%(%).-)\n%s*end'))
-local cleanCategory = assert(loadstring(categoryHelpers .. 'return function(self,item,y) local v=self.items[y+1]; local xoff=0; local categoryAlign=self.align; local maxCategoryWidth=self.categoryRight-self.column3-self.padding; local categoryRightBoundary=self.categoryRight; local categoryTextY=y*self.itemHgt+self.headerHgt+(self.itemHgt-self.fontHgt)/2; local categoryColor={r=1,g=1,b=1,a=1}; '..cleanBlock..' end end'))()
+local cleanCategoryChunk = assert(loadstring(categoryHelpers .. 'return function(self,item,y) local v=self.items[y+1]; local xoff=0; local categoryAlign=self.align; local maxCategoryWidth=self.categoryRight-self.column3-self.padding; local categoryRightBoundary=self.categoryRight; local categoryTextY=y*self.itemHgt+self.headerHgt+(self.itemHgt-self.fontHgt)/2; local categoryColor={r=1,g=1,b=1,a=1}; '..cleanBlock..' end end'))
+setfenv(cleanCategoryChunk, setmetatable({CleanUI_isActiveID=bc.loadCleanUIActiveIDs(cleanSource, activeMods)}, {__index=_G}))
+local cleanCategory = cleanCategoryChunk()
 
 local function item(key, itemTags)
     return {key=key, tags=itemTags, job=0, getDisplayCategory=function(self) return self.key end,

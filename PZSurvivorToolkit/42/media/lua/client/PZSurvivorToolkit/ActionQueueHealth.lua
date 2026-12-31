@@ -810,7 +810,7 @@ end
 
 local function installInventoryProducer()
     local menu, utils, transfer = ISInventoryPaneContextMenu, luautils, ISInventoryTransferUtil
-    local cleanUI = nativeSource("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua", 3617806727)
+    local cleanUI = nativeSource("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua", 4171685530)
     if not (cleanUI or nativeSource("media/lua/client/ISUI/ISInventoryPaneContextMenu.lua", 2508918337))
         or not nativeSource("media/lua/shared/luautils.lua", 2927260714)
         or not nativeSource("media/lua/shared/TimedActions/ISInventoryTransferUtil.lua", 1281392797)

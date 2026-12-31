@@ -47,7 +47,7 @@ NATIVE_CRC = {
 }
 # CleanUI 42.23 adds a separate chamber-round action. The reviewed equip,
 # transfer and magazine unload helpers keep their 42.22 bodies.
-SELECTED_CRC = {'CleanUI': ('ISInventoryPaneContextMenu.lua', 1623304680),
+SELECTED_CRC = {'CleanUI': ('ISInventoryPaneContextMenu.lua', 1061336483),
                 'WildernessProgressionArcheryNexusCompanion': ('WPANC_BowReload.lua', 1505744173)}
 
 

@@ -69,7 +69,7 @@ def fixture(case, kind, mode, inventory_menu=False, loss=False):
         sheet_id, decoy_id = identities['craft']['id'], identities['decoy']['id']
         row['inventoryMenu'] = dict(pending=dict(
             method='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp', cleanUI=True,
-            builderLine=3830, completionLine=3946, producer='TorchRefillReturn.lua', actualSlot=2,
+            builderLine=3861, completionLine=3977, producer='TorchRefillReturn.lua', actualSlot=2,
             recipe='Base.CraftSheetRope', sheetId=identities['craft']['id'], nativeTime=250, exactOwner=True,
             waiting=True, rootSelection=True, recovery='inventory-handcraft' if enabled else 'unsupported',
             independentTail=True), cleanup=dict(oldOwnerInactive=True, oldOwnerSlotCleared=True,

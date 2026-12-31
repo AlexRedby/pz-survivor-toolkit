@@ -63,7 +63,7 @@ local function sourceMatches(path, expected, mod)
     return Proof.matches("media/lua/" .. path, expected, mod)
 end
 local nativeClosure = Proof.closure
-local cleanUI = sourceMatches("client/ISUI/ISInventoryPaneContextMenu.lua", 3617806727)
+local cleanUI = sourceMatches("client/ISUI/ISInventoryPaneContextMenu.lua", 4171685530)
 local trusted = sourceMatches("shared/Camping/ISCampingMenu.lua", 125174138)
     and sourceMatches("client/Map/CGlobalObject.lua", 1926494845)
     and sourceMatches("client/Camping/CCampfireGlobalObject.lua", 1516961117)

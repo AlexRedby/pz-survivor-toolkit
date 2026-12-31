@@ -40,10 +40,10 @@ class BookEquipmentProfileTests(unittest.TestCase):
             sourceEvidence=dict(cleanUI=True, betterContainers=True, carts=True, legacyFridge=False, nativeReturn=True,
                                 returnType='ISInventoryTransferAction'),
             trace=dict(restored=True, scope='disposable-native-lua-frame-entry', frameSource=profile.FRAME_SOURCE,
-                       roles=roles, producers=dict(equip=dict(source='ISInventoryPaneContextMenu.lua', mod=False),
+                       roles=roles, producers=dict(equip=dict(source='ISInventoryPaneContextMenu.lua', mod='CleanUI'),
                        read=dict(source='ActionQueueOperations.lua', mod='PZSurvivorToolkit'),
-                       transfer=dict(source='CartTransferInterceptor.lua', mod='SaucedCarts'),
-                       transferPerform=dict(source='Nested.lua', mod='EURY_CONTAINERS'),
+                       transfer=dict(source='TransferRestrictions.lua', mod='SaucedCarts'),
+                       transferPerform=dict(source='VisualUpdateQueue.lua', mod='SaucedCarts'),
                        cleanPane=dict(source='ISInventoryPane.lua', mod='CleanUI')),
                        counts={name: dict(roles=dict(counts), sources={'ActionQueuePolicy.lua': 3}) for name in profile.ENTRYPOINTS}),
             timing={name: dict(decision=dict(decision),
@@ -78,13 +78,39 @@ class BookEquipmentProfileTests(unittest.TestCase):
                 lambda receipt: receipt.update(observerRestoredBeforeTiming=False),
                 lambda receipt: receipt.update(returnSequence=3),
                 lambda receipt: receipt.update(loan=False),
+                lambda receipt: receipt['loan'].update(earnedPreparation=1),
                 lambda receipt: receipt['trace']['counts']['previewMove']['roles'].update(returnExecutionSupported=1),
                 lambda receipt: receipt['timing']['evaluateMove']['decision'].update(allowed=False),
-                lambda receipt: receipt['trace']['producers']['cleanPane'].update(mod=False),
+                lambda receipt: receipt['timing']['evaluateMove']['decision'].update(first=2, last=2),
+                lambda receipt: receipt['timing']['previewMove']['decision'].update(preempt=False, to=3),
                 lambda receipt: receipt['timing']['previewMove']['samples'].pop()):
             events, rows = self.evidence()
             mutate(events[0][1])
             self.assertTrue(self.analyze(events, rows)[0], mutate)
+
+    def test_return_and_equip_must_still_follow_the_reader_in_that_order(self):
+        events, rows = self.evidence()
+        queue = rows[0]['boundary']['queue']
+        queue[1], queue[2] = queue[2], queue[1]
+        self.assertTrue(self.analyze(events, rows)[0])
+
+    def test_rejects_foreign_callback_owners_and_mixed_transfer_layers(self):
+        for callback, replacement in (
+                ('equip', dict(mod=False)),
+                ('read', dict(mod='CleanUI')),
+                ('transfer', dict(mod='EURY_CONTAINERS')),
+                ('transferPerform', dict(mod='PZSurvivorToolkit')),
+                ('cleanPane', dict(mod=False)),
+                ('transfer', dict(source='VisualUpdateQueue.lua')),
+                ('transferPerform', dict(source='TransferRestrictions.lua')),
+                ('transfer', dict(source='CartTransferInterceptor.lua')),
+                ('transferPerform', dict(source='Proximity_ISInventoryTransferAction.lua', mod='EURY_CONTAINERS'))):
+            with self.subTest(callback=callback, replacement=replacement):
+                events, rows = self.evidence()
+                events[0][1]['trace']['producers'][callback].update(replacement)
+                errors, summary = self.analyze(events, rows)
+                self.assertEqual(errors, [f'{self.CASE}: Equipment profile active callback provenance differs'])
+                self.assertEqual(summary['cases'][0]['observations'], {})
 
     def test_cpu_availability_and_zero_are_distinct(self):
         for cpu, expected in ((False, None), (0, 0)):
@@ -122,11 +148,14 @@ class BookEquipmentProfileTests(unittest.TestCase):
         receipt = events[0][1]
         receipt.update(mode='native', loan=False)
         for name in profile.ENTRYPOINTS:
-            receipt['trace']['counts'][name]['roles']['returnExecutionSupported'] = 0
+            receipt['trace']['counts'][name]['roles'].update(executionInspect=0, capacityDeferred=0, returnExecutionSupported=0)
             receipt['timing'][name]['decision'].update(allowed=False, reason='unavailable', to=False, first=False, last=False, preempt=False)
         for metric in rows[0]['performance']['metrics']:
             metric['firstDecision'].update(allowed=False, reason='unavailable')
         self.assertEqual(self.analyze(events, rows)[0], [])
+        receipt['trace']['counts']['previewMove']['roles']['executionInspect'] = 1
+        self.assertTrue(self.analyze(events, rows)[0])
+        receipt['trace']['counts']['previewMove']['roles']['executionInspect'] = 0
         events.reverse()
         self.assertTrue(self.analyze(events, rows)[0])
 

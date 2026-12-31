@@ -154,7 +154,7 @@ local attachPanes = bridge(pane, function()return ISInventoryPane end, Classes.p
     {'update','clearWorldObjectHighlights','doWorldObjectHighlight'})
 local attachPages = bridge(page, function()return ISInventoryPage end, Classes.pages,
     {'addContainerButton','selectContainer','setNewContainer','selectButtonForContainer',
-        'setForceSelectedContainer','onMouseOutButton','update'})
+        'setForceSelectedContainer','onMouseOverButton','onMouseOutButton','update'})
 Classes.onToggle(function()
     attachPanes()
     attachPages()

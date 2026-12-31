@@ -36,7 +36,8 @@ local function run(compatible, initialVanilla, failureMode, initialDerived)
     local callbacks,stats={}, {installs=0,native={},late=0,auto=0}
     local held,hovered={},{}
     local eff={proximityActive=true,autoLock=true,hideIndividualCorpseContainers=true}
-    local options={enableProximityHighlight=true,getEffectivePermissions=function()return eff end}
+    local options={enableProximityHighlight=true,proximityItemHighlightColor={r=0.2,g=0.4,b=0.6},
+        getEffectivePermissions=function()return eff end}
     local function container(kind)return{getType=function()return kind end}end
     local aggregate,corpses=container('proximityInv'),container('twistInv_corpses')
     local prox={invName='proximityInv',invName_corpses='twistInv_corpses',_ForceSwitchIntent={},forceSelectedType={},isForceSelected={}}
@@ -52,6 +53,7 @@ local function run(compatible, initialVanilla, failureMode, initialDerived)
     function prox.DoAutoLock()stats.auto=stats.auto+1 end
     function prox.isHumanContainer(kind)return kind=='inventorymale' end
     local env=setmetatable({PZSurvivorToolkit={},ISMouseDrag={},
+        ColorInfo={new=function(r,g,b,a)return{r=r,g=g,b=b,a=a}end},
         getActivatedMods=function()return{contains=function(_,id)return id=='EURY_CONTAINERS'end}end,
         getSpecificPlayer=function()return{}end,getPlayerInventory=function()end,getPlayerLoot=function()end,
         instanceof=function(value,name)return type(value)=='table'and(value.class==name or value.classes and value.classes[name])end,
@@ -80,7 +82,14 @@ local function run(compatible, initialVanilla, failureMode, initialDerived)
         function class:addContainerButton(inv)
             return{inventory=inv,onclick=function()return tag,nil,23,nil end}
         end
-        for _,name in ipairs({'selectContainer','setNewContainer','selectButtonForContainer','setForceSelectedContainer','onMouseOutButton','update'})do
+        function class:onMouseOverButton(button,x,y)
+            self.mouseOverColoredContainer=self:getContainerParent(button.inventory)
+            self.lastMouseOver={tag,x,y}
+        end
+        function class:onMouseOutButton()
+            self.mouseOverColoredContainer=nil
+        end
+        for _,name in ipairs({'selectContainer','setNewContainer','selectButtonForContainer','setForceSelectedContainer','update'})do
             class[name]=function(self,value,...)
                 if self.fail then error('page '..tag)end
                 self.lastNative=tag;self.lastMethod=name;self.lastValue=value;self.args=pack(...)
@@ -90,6 +99,7 @@ local function run(compatible, initialVanilla, failureMode, initialDerived)
         return class
     end
     local enhancedPage,vanillaPage=pageClass('enhanced'),pageClass('vanilla')
+    if failureMode=='missing-page-hover' then vanillaPage.onMouseOverButton=nil end
     local sourcePane=initialVanilla and vanilla or enhanced
     local sourcePage=initialVanilla and vanillaPage or enhancedPage
     if initialDerived then
@@ -126,7 +136,7 @@ local function run(compatible, initialVanilla, failureMode, initialDerived)
         upstream.install=function(...)
             stats.installs=stats.installs+1
             assert(env.ISInventoryPane==sourcePane and env.ISInventoryPage==sourcePage,'installer global class changed')
-            if upstream==upstreamPane and failureMode and failureMode~='already-installed'then
+            if upstream==upstreamPane and (failureMode=='error' or failureMode=='contract') then
                 local dispatcher=sourcePane.clearWorldObjectHighlights
                 original(...)
                 if failureMode=='error'then error('upstream install failure')end
@@ -150,6 +160,15 @@ local function run(compatible, initialVanilla, failureMode, initialDerived)
         end
         local first=owner()
         assert(owner()==first,'duplicate module load replaced the compatibility owner')
+    end
+    if failureMode=='missing-page-hover' then
+        local original=enhancedPage.onMouseOverButton
+        local ok,problem=pcall(upstreamPage.install)
+        assert(not ok and tostring(problem):find('needs onMouseOverButton',1,true)
+            and not upstreamPage._installed and enhancedPage.onMouseOverButton==original,
+            'missing native hover predecessor allowed a partial page install')
+        print('PASS BC bridge rejects a page without the native hover predecessor before installation')
+        return
     end
     if failureMode then
         local ok,problem=pcall(upstreamPane.install)
@@ -206,7 +225,37 @@ local function run(compatible, initialVanilla, failureMode, initialDerived)
         assert(not world.highlighted,'unowned world highlight leaked in '..tag)
     end
     assertPane(enhanced,'enhanced');assertPane(vanilla,'vanilla')
-    if not compatible then print('PASS negative control: actual singleton BC installer leaves alternate vanilla physical selections unprotected');return end
+    local function highlightObject()
+        local object={classes={IsoObject=true}}
+        function object:setHighlighted(_,flag)self.highlighted=flag end
+        function object:setOutlineHighlight(_,flag)self.outlined=flag end
+        function object:setOutlineHlAttached()end
+        function object:setHighlightColor(_,color)self.tint=color end
+        function object:setOutlineHighlightCol(_,r,g,b)self.outline={r,g,b}end
+        return object
+    end
+    local function assertButtonHover(class,tag,hasBC)
+        local page=setmetatable({player=0,inventory=aggregate},class)
+        local inv=container('crate');local object=highlightObject();inv.parent=object
+        page:onMouseOverButton({inventory=inv},3,7)
+        assert(page.mouseOverColoredContainer==object and page.lastMouseOver[1]==tag
+            and page.lastMouseOver[2]==3 and page.lastMouseOver[3]==7,
+            'native button hover predecessor was lost in '..tag)
+        if hasBC then
+            assert(object.highlighted and object.tint and object.tint.r==0.2 and object.tint.g==0.4 and object.tint.b==0.6,
+                'configured BC button hover tint was lost in '..tag)
+            assert(object.outlined and object.outline[1]==1 and object.outline[2]==1 and object.outline[3]==1,
+                'BC button hover must retain the proximity outline in '..tag)
+        else
+            assert(not object.tint,'singleton BC installer unexpectedly decorated the alternate page')
+        end
+    end
+    assertButtonHover(enhancedPage,'enhanced',true)
+    assertButtonHover(vanillaPage,'vanilla',compatible)
+    if not compatible then
+        print('PASS negative control: singleton BC leaves alternate page hover tint and physical selections unprotected')
+        return
+    end
     for _,entry in ipairs({{enhancedPage,'enhanced'},{vanillaPage,'vanilla'}})do
         local class,tag=unpack(entry)
         local page=setmetatable({player=0,inventory=aggregate,inventoryPane={inventory=aggregate},backpacks={}},class)
@@ -217,20 +266,26 @@ local function run(compatible, initialVanilla, failureMode, initialDerived)
         local selected=pack(page:selectContainer(button,'trailing',nil))
         assert(page.lastNative==tag and selected.n==4 and selected[1]==tag and page.args.n==2,'page native predecessor/return arity lost')
         page:setNewContainer(corpse);assert(page.lastValue==corpses,'corpse world selection was not remapped in '..tag)
+        local function assertAutomaticSwitchBlocked(reason)
+            page.lastMethod=nil
+            page:selectButtonForContainer(corpse)
+            page:selectButtonForContainer(ordinary)
+            page:setForceSelectedContainer(ordinary)
+            assert(page.lastMethod==nil,reason..' in '..tag)
+        end
+        assertAutomaticSwitchBlocked('auto-lock guard for physical sources absent without a transfer')
+        eff.autoLock=false
         page:selectButtonForContainer(corpse);assert(page.lastValue==corpses,'corpse button selection was not remapped')
-        stats.transfer=true;page.lastMethod=nil
-        page:selectButtonForContainer(ordinary);page:setForceSelectedContainer(ordinary)
-        assert(page.lastMethod==nil,'transfer aggregate selection guard absent in '..tag)
+        stats.transfer=true
+        assertAutomaticSwitchBlocked('transfer guard for physical sources absent with auto-lock off')
+        page:setForceSelectedContainer(corpses)
+        assert(page.lastMethod==nil,'transfer replaced the selected aggregate in '..tag)
         stats.transfer=false;page:setForceSelectedContainer(ordinary);assert(page.lastValue==ordinary)
+        eff.autoLock=true
         prox._ForceSwitchIntent[0]=prox.invName;page:update()
         assert(page.lastNative==tag and page.lastMethod=='setForceSelectedContainer'and page.lastValue==aggregate
             and not prox._ForceSwitchIntent[0],'force intent was not consumed through the correct page class')
-        local object={classes={IsoObject=true},getR=function()return 1 end,getG=function()return 1 end,getB=function()return 1 end}
-        function object:setHighlighted(_,flag)self.highlighted=flag end
-        function object:setOutlineHighlight(_,flag)self.outlined=flag end
-        function object:setOutlineHlAttached()end
-        function object:setHighlightColor()end
-        function object:setOutlineHighlightCol()end
+        local object=highlightObject()
         ordinary.parent=object;page.backpacks={{inventory=ordinary}}
         page:update();assert(object.highlighted and object.outlined,'BC page highlight absent in '..tag)
         page.isCollapsed=true;page:update();assert(not object.highlighted and not object.outlined,'collapsed page failed to release BC highlight')
@@ -334,5 +389,6 @@ run(true,false,nil,true)
 run(true,false,'error')
 run(true,false,'contract')
 run(true,false,'already-installed')
+run(true,false,'missing-page-hover')
 
 if TestCoverage then TestCoverage('source-contract','passed')end

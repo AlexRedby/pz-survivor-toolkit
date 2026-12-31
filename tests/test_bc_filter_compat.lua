@@ -7,6 +7,10 @@ local function setup(active)
     getCore = function() return {getDebug = function() return false end} end
     getTextOrNull = function() return "BC tooltip" end
     getSpecificPlayer = function() return {isAsleep = function() return false end} end
+    getModStorage = function(id) assert(id == "EURY_CONTAINERS"); return {} end
+    getMyDocumentFolder = function() return "/fixture-profile" end
+    -- This fixture represents an empty profile whose startup migration already ran.
+    fileExists = function(path) return path == "/fixture-profile/mod_storage/eury_containers/migrationcomplete" end
     ISInventoryPane = {
         refreshContainer = function(self) self.itemslist = {{cat = "AdvancedFood"}, {cat = "AdvancedTool"}} end,
         onFilterMenu = function() return "base menu" end,
@@ -17,8 +21,11 @@ local function setup(active)
     local sources = {
         ["BetterContainers/Categorize/InventoryCategory"] = NativeBCInventoryCategorySource,
         ["BetterContainers/Categorize/CategoryStore"] = NativeBCCategoryStoreSource,
+        ["BetterContainers/Categorize/FluidCategories"] = NativeBCFluidCategoriesSource,
         ["BetterContainers/_IO/IniWriter"] = NativeBCIniWriterSource,
         ["BetterContainers/_IO/_IO"] = NativeBCIOSource,
+        ["BetterContainers/_IO/Storage"] = NativeBCStorageSource,
+        ["BetterContainers/_IO/Migration"] = NativeBCMigrationSource,
     }
     require = function(name)
         w.calls[#w.calls + 1] = name
@@ -43,7 +50,7 @@ local function setup(active)
                 error("fixture filters failed after installing patches")
             end
         elseif sources[name] then
-            value = assert(loadstring(sources[name]))()
+            value = assert(loadstring(sources[name], "@" .. name .. ".lua"))()
         else error("unexpected require: " .. name) end
         loaded[name] = value
         return value
@@ -75,8 +82,11 @@ assert(#controlPane.itemslist == 1 and #controlPane._bcItemslistUnfiltered == 2)
 for name in pairs({
     ["BetterContainers/Categorize/InventoryCategory"] = true,
     ["BetterContainers/Categorize/CategoryStore"] = true,
+    ["BetterContainers/Categorize/FluidCategories"] = true,
     ["BetterContainers/_IO/IniWriter"] = true,
     ["BetterContainers/_IO/_IO"] = true,
+    ["BetterContainers/_IO/Storage"] = true,
+    ["BetterContainers/_IO/Migration"] = true,
 }) do assert(w.loads[name] == 1, "actual BC dependency must load exactly once: " .. name) end
 print("PASS BC actual dependency chain filters the control input before Toolkit suppression")
 

@@ -276,6 +276,37 @@ do
 end
 -- Actual shared Policy routing uses the new source owner, while the effect
 -- provider remains the explicit double above. No native effect is executed.
+local function skillBook(s)
+ SkillBook={Woodwork={}}
+ local book=s.item()
+ book.getType=function()return'BookCarpentry1'end
+ book.getFullType=function()return'Base.BookCarpentry1'end
+ book.getSkillTrained=function()return'Woodwork'end
+ book.getLearnedRecipes=function()end
+ book.hasModData=function()return false end
+ return book
+end
+-- Build 42.23 puts even the ordinary writing pen in HandWeapon.
+local function writingPen(s)
+ local pen=s.item('HandWeapon')
+ pen.getFullType=function()return'Base.Pen'end
+ pen.getType=function()return'Pen'end
+ pen.swing='Stab'
+ pen.tags={[ItemTag.PEN]=true,[ItemTag.WRITE]=true}
+ return pen
+end
+local function promote(policy,q,equip,reader)
+ local contract=assert(policy.inspect(equip))
+ assert(contract.edit and contract.moveRequiresProjection,'fixture bypassed the complete Equip projection')
+ local preview=policy.previewMove(q,equip,reader,false)
+ local decision=policy.evaluateMove(q,equip,reader,false)
+ assert(not preview.reason and preview.preempt and preview.to==1 and decision.allowed and decision.preempt
+  and decision.mode=='audited-resume'and decision.to==1 and decision.first==decision.last,
+  'independent root Equip could not precede the skill reader: '..tostring(preview.reason)..'/'..tostring(decision.reason))
+ assert(q.current==reader and q.queue[1]==reader and not equip.action,'inspection changed the native order')
+ assert(policy.editUnchanged(q,decision.snapshot),'unmodified promotion lost its proof before commit')
+ return decision
+end
 -- A carried child's return and the ordinary Pen's Back location read commute.
 -- The loan itself is earned through the real Settlement native-effect model;
 -- moving the owner or using the same child still retains the dependency fence.
@@ -297,8 +328,7 @@ for _,conflict in ipairs({'none','owner','child'})do
  s.f.project('ActionQueueOperations');s.f.project('ActionQueueDefinitions')
  local policy=s.f.project('ActionQueuePolicy');local settlement=s.f.project('ActionQueueSettlement')
  local bulk=s.f.project('BulkActions');s.f.project('ActionQueueExecution')
- local book=s.item();book.getType=function()return'BookCarpentry1'end
- book.getFullType=function()return'Base.BookCarpentry1'end
+ local book=skillBook(s)
  s.root.items[book:getID()]=nil;book.container=bag;bag.items[book:getID()]=book
  local pickup=s.f.action(ISInventoryTransferAction,{item=book,srcContainer=bag,destContainer=s.root,
   queueList={{items={book}}},transactionId=0,action={}})
@@ -310,7 +340,7 @@ for _,conflict in ipairs({'none','owner','child'})do
   queueList={{items={book}}},transactionId=0})
  returned.toolkitQueueOperation=pickup.toolkitQueueOperation
  bulk.guardTransfer(returned)
- local equip=s.action(conflict=='child'and book or s.item(),true,false)
+ local equip=s.action(conflict=='child'and book or writingPen(s),true,false)
  local q=s.f.queue(pickup,reader,returned,equip)
  local scope=settlement.deferred(s.actor,pickup.toolkitQueueOperation)
  assert(settlement.remember(scope,pickup,{items={[book:getID()]=true}}))
@@ -329,6 +359,19 @@ for _,conflict in ipairs({'none','owner','child'})do
  assert(eligible==(conflict=='none'),'return failure isolation lost its typed owner dependency: '..conflict)
  local whole=policy.evaluateCancel(q,reader,true)
  assert(whole.allowed==(conflict=='none'),'whole book cancellation lost its typed owner dependency: '..tostring(whole.reason))
+ local promotion
+ if conflict=='none'then
+  promotion=promote(policy,q,equip,reader)
+  returned.destContainer=s.root
+  assert(not policy.editUnchanged(q,promotion.snapshot),'changed destination retained the original return proof')
+  returned.destContainer=bag
+  local other=s.item()
+  returned.item=other
+  assert(not policy.evaluateMove(q,equip,reader,false).allowed,'a different return acquired the book loan')
+  returned.item=book
+ elseif conflict=='child'then
+  assert(not policy.evaluateMove(q,equip,reader,false).allowed,'Equip could take the borrowed book')
+ end
  if conflict~='owner'then
   local available,detail=settlement.canWaivePendingReturn(returned,function()return true end)
   local view=settlement.operationState(reader)
@@ -339,9 +382,91 @@ for _,conflict in ipairs({'none','owner','child'})do
    assert(policy.commitReturnCancellation(returned,decision.returnWaiver),'earned Keep did not commit its private capability')
    assert(settlement.operationState(reader).borrowings[1].state=='waived'and q.current==reader
     and not reader.toolkitQueueOperation.toolkitCancelled,'Keep changed its reading body or retained unpaid debt')
+   assert(not policy.editUnchanged(q,promotion.snapshot),'old snapshot survived a private loan waiver')
+   assert(not policy.evaluateMove(q,equip,reader,false).allowed,'a waived loan still authorized a hand change')
   end
  end
  assert(s.actor.back==back and back:getContainer()==s.root and book:getContainer()==s.root and s.effects()==0)
+end
+do
+ local s=setup()
+ s.root.getItemById=s.root.getItemWithID
+ s.f.project('ActionQueueOperations');s.f.project('ActionQueueDefinitions')
+ local policy=s.f.project('ActionQueuePolicy')
+ local book=skillBook(s)
+ local reader=s.f.action(ISReadABook,{item=book,action={isStarted=function()return true end,
+  finished=function()return false end,isForceComplete=function()return false end}})
+ local pen=s.item()
+ local equip=s.action(pen,true)
+ local q=s.f.queue(reader,equip)
+ local decision=promote(policy,q,equip,reader)
+ reader.action.finished=function()return true end
+ assert(not policy.editUnchanged(q,decision.snapshot),'completed reading retained a pending interruption')
+ reader.action.finished=function()return false end
+ s.certificate.stale=true
+ assert(not policy.editUnchanged(q,decision.snapshot),'stale event proof passed the commit check')
+ s.certificate.stale=false
+ local evaluate=s.model.evaluate
+ s.model.evaluate=function()error('unreviewed projection executed')end
+ assert(not policy.evaluateMove(q,equip,reader,false).allowed,'an unrelated projector granted preemption')
+ s.model.evaluate=evaluate
+ local function denied(reason)
+  assert(policy.previewMove(q,equip,reader,false).reason and not policy.evaluateMove(q,equip,reader,false).allowed,reason)
+ end
+ s.actor.primary=s.item()
+ denied('a replaced grip gained the empty-hand promotion')
+ assert(not policy.editUnchanged(q,decision.snapshot),'stale empty-hand decision survived a new grip')
+ s.actor.primary=nil
+ equip.primary=false
+ denied('secondary grip inherited primary promotion')
+ equip.primary=true
+ equip.item=s.item('HandWeapon')
+ denied('weapon inherited a plain item promotion')
+ local writing=writingPen(s)
+ equip.item=writing
+ local allowed=promote(policy,q,equip,reader)
+ writing.twoHand=true
+ denied('optional two-handed weapon inherited pen promotion')
+ assert(not policy.editUnchanged(q,allowed.snapshot),'pen grip change survived a late check')
+ writing.twoHand=false
+ writing.swing='Handgun'
+ denied('handgun inherited pen promotion')
+ writing.swing='Stab'
+ writing.tags[ItemTag.PEN]=nil
+ denied('writing tool without a pen tag inherited pen promotion')
+ assert(not policy.editUnchanged(q,allowed.snapshot),'disappearing pen tag survived a late check')
+ writing.tags[ItemTag.PEN]=true
+ writing.tags[ItemTag.WRITE]=nil
+ denied('non-writing pen inherited pen promotion')
+ writing.tags[ItemTag.WRITE]=true
+ local penTag=ItemTag.PEN
+ ItemTag.PEN=ItemTag.WRITE
+ denied('changed tag binding inherited pen promotion')
+ ItemTag.PEN=penTag
+ equip.item=pen
+ equip.action={}
+ denied('native action already allocated')
+ equip.action=nil
+ equip.onCompleteFunc=function()error('unexpected foreign callback')end
+ denied('foreign completion inherited native promotion')
+ equip.onCompleteFunc=nil
+ book.getLearnedRecipes=function()return {isEmpty=function()return false end}end
+ denied('recipe reader gained the skill-only exception')
+ assert(not policy.editUnchanged(q,decision.snapshot),'reader changed after the authoritative decision')
+ book.getLearnedRecipes=function()reader.item=s.item()end
+ assert(not policy.evaluateMove(q,equip,reader,false).allowed,'reader replaced its book during inspection')
+ reader.item=book
+ book.getLearnedRecipes=function()equip.item=s.item()end
+ denied('the equipped item changed during reader inspection')
+ book.getLearnedRecipes=function()end
+ equip.item=pen
+ decision=promote(policy,q,equip,reader)
+ s.certificate.helpers=function()
+  q.queue[1],q.queue[2]=q.queue[2],q.queue[1]
+  return true
+ end
+ assert(not policy.editUnchanged(q,decision.snapshot),'changed order survived a late effect check')
+ assert(s.effects()==0)
 end
 do
  local s=setup()

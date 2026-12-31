@@ -413,7 +413,7 @@ def check_inventory_menu(menu, sheet_id, decoy_id, enabled, loss):
     if not isinstance(pending, dict):
         return False
     expected = dict(method='ISInventoryPaneContextMenu.createMenu+ISContextMenu.onMouseUp', cleanUI=True,
-                    builderLine=3830, completionLine=3946, recipe='Base.CraftSheetRope', sheetId=sheet_id,
+                    builderLine=3861, completionLine=3977, recipe='Base.CraftSheetRope', sheetId=sheet_id,
                     nativeTime=250, exactOwner=True, waiting=True, rootSelection=True,
                     recovery='inventory-handcraft' if enabled else 'unsupported', independentTail=True)
     if any(pending.get(key) != value or type(pending[key]) is not type(value) for key, value in expected.items()):

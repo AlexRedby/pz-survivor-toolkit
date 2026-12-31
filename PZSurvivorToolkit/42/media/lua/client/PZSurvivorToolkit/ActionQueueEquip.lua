@@ -10,6 +10,7 @@ Toolkit.ActionQueueEquip=Equip
 local kind,equal,each,array,call=type,rawequal,pairs,ipairs,pcall
 local meta=toolkitLuaMetatableMatches
 local class,base,object=ISEquipWeaponAction,ISBaseTimedAction,ISBaseObject
+local penTag,writeTag=ItemTag and ItemTag.PEN,ItemTag and ItemTag.WRITE
 local chain,closure,matches,own=Proof.nativeActionClassChain,Proof.closure,Proof.matches,Proof.own
 local handResource=Hands and Hands.equipResource
 local certify=Effects and Effects.certify
@@ -289,14 +290,28 @@ local function inspectPending(action)
  if not hand or not bindingsTrusted()or not stable()or check()~=true then return end
  resources[#resources+1]=hand
  local ids={};for id in each(seen)do if not locationReads[id]then ids[id]=true end end
- return {items=ids,locationReads=locationReads,itemTypes=types,targets={},hands=actor,equipment=actor,preparation=true,preparationFinish=true,
+ local contract={items=ids,locationReads=locationReads,itemTypes=types,targets={},hands=actor,equipment=actor,preparation=true,preparationFinish=true,
   cancelWaiting=true,cancelOperation=true,interrupt='finish-step',moveRequiresProjection=true,
   edit={version=1,complete=true,capacity='external',resources=resources}}
+ -- Only a plain primary-hand assignment into empty hands has a reviewed
+ -- interruption path. Keep its original proof separate from public edit data.
+ if mode=='primary'and not primaryItem and not secondaryItem and not incoming.handgun and not supportsTwo then
+  -- Build 42 represents writing pens as weapons. Retain the same native
+  -- effect proof and recheck both tags before changing the queue.
+  local function ordinary()
+   return not incoming.handWeapon or penTag and writeTag and ItemTag.PEN==penTag and ItemTag.WRITE==writeTag
+    and savedItem:hasTag(penTag)==true and savedItem:hasTag(writeTag)==true
+  end
+  if ordinary()then
+   return contract,function()return bindingsTrusted()and ordinary()and stable()and check()==true end
+  end
+ end
+ return contract
 end
 inspect=function(...)
  if select('#',...)~=1 then return end
- local ok,value=call(inspectPending,...)
- if ok then return value end
+ local ok,value,verify=call(inspectPending,...)
+ if ok then return value,verify end
 end
 -- An immediate source observation for an already-owned preparation group.
 -- Policy separately proves the complete carried route and private group; this

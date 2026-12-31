@@ -405,7 +405,7 @@ function FishingReturn.install()
             local methods={'new','isValid','update','start','stop','perform','complete','getDuration'}
             local valid=class~=nil and Proof.closure(callback,'ISInventoryPaneContextMenu.lua')
                 and (Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',2508918337)
-                    or Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3617806727))
+                    or Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',4171685530))
                 and Proof.matches('media/lua/shared/TimedActions/Fishing/TimedActions/'..spec.body..'.lua',spec.hash,nil,true)
                 and Proof.matches('media/lua/client/ServerCommands.lua',1785219821,nil,true)
             for _,key in ipairs(methods)do valid=valid and Proof.closure(class[key],spec.body..'.lua')end

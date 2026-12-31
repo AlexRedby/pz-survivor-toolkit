@@ -11,6 +11,14 @@ ROLES = dict(policyInspect='ActionQueuePolicy.lua', definitionsInspect='ActionQu
              matchesNative='ActionQueuePolicy.lua', executionInspect='ActionQueueExecution.lua',
              capacityDeferred='ActionQueueExecution.lua', returnExecutionSupported='ActionQueueSettlement.lua',
              cartInvolvement='ActionQueueCarts.lua', compatTransferPerform='ActionQueueCompat.lua')
+# The selected 42.23 pack exposes these outer callbacks after SaucedCarts' OnGameStart hooks.
+PRODUCERS = dict(
+    equip=dict(source='ISInventoryPaneContextMenu.lua', mod='CleanUI'),
+    read=dict(source='ActionQueueOperations.lua', mod='PZSurvivorToolkit'),
+    transfer=dict(source='TransferRestrictions.lua', mod='SaucedCarts'),
+    transferPerform=dict(source='VisualUpdateQueue.lua', mod='SaucedCarts'),
+    cleanPane=dict(source='ISInventoryPane.lua', mod='CleanUI'),
+)
 DECISION = {'allowed', 'reason', 'to', 'first', 'last', 'preempt', 'demote'}
 
 
@@ -63,7 +71,7 @@ def _timing(value):
 
 def _match_trajectory(receipt, row):
     boundary, ids, records = row.get('boundary', {}), row.get('ids', {}), row.get('records', [])
-    if not isinstance(boundary.get('queue'), list) or type(records) is not list:
+    if not isinstance(boundary.get('queue'), list) or len(boundary['queue']) < 3 or type(records) is not list:
         return False
     by_sequence = {entry.get('sequence'): entry for entry in records}
     pickup = by_sequence.get(receipt['pickupSequence'], {})
@@ -79,8 +87,8 @@ def _match_trajectory(receipt, row):
             and _reference(returned.get('actionRef')) == _reference(receipt['returned'])
             and equip.get('role') == 'equip' and equip.get('item') == ids.get('pen', {}).get('id')
             and _reference(equip.get('actionRef')) == _reference(receipt['equip'])
-            and any(entry.get('sequence') == receipt['returnSequence'] and entry.get('nativeRef') is False for entry in boundary['queue'])
-            and any(entry.get('sequence') == receipt['equipSequence'] and entry.get('nativeRef') is False for entry in boundary['queue']))
+            and all(entry.get('sequence') == sequence and entry.get('nativeRef') is False
+                    for entry, sequence in zip(boundary['queue'][1:3], (receipt['returnSequence'], receipt['equipSequence']))))
 
 
 def _validate(receipt, row, selection):
@@ -100,7 +108,8 @@ def _validate(receipt, row, selection):
                          destinationExact=True, earnedPreparation=True)
     loan = receipt['loan']
     if (enabled and (type(loan) is not dict or set(loan) != set(expected_loan) | {'plannedReturnExact'}
-            or type(loan['plannedReturnExact']) is not bool or any(loan[k] != value for k, value in expected_loan.items()))
+            or type(loan['plannedReturnExact']) is not bool
+            or any(type(loan[k]) is not type(value) or loan[k] != value for k, value in expected_loan.items()))
             or not enabled and loan is not False):
         return ['Equipment profile private earned borrowing evidence differs'], {}
     exact_sources = dict(cleanUI=True, betterContainers=True, carts=True, legacyFridge=False,
@@ -114,17 +123,8 @@ def _validate(receipt, row, selection):
             or trace['frameSource'] != FRAME_SOURCE
             or trace['roles'] != {name: dict(source=filename, mod='PZSurvivorToolkit') for name, filename in ROLES.items()}):
         return ['Equipment profile frame restoration or source-owned role bindings differ'], {}
-    producers = trace['producers']
-    sources = dict(equip={'ISInventoryPaneContextMenu.lua'}, read={'ActionQueueOperations.lua'},
-                   transfer={'ISInventoryTransferAction.lua', 'CartTransferInterceptor.lua'},
-                   transferPerform={'ISInventoryTransferAction.lua', 'ActionQueueCompat.lua', 'Nested.lua',
-                                    'Proximity_ISInventoryTransferAction.lua', 'TransferRestrictions.lua', 'VisualUpdateQueue.lua'},
-                   cleanPane={'ISInventoryPane.lua'})
-    if (type(producers) is not dict or set(producers) != set(sources)
-            or any(type(producers[key]) is not dict or set(producers[key]) != {'source', 'mod'}
-                   or not isinstance(producers[key]['source'], str) or producers[key]['source'] not in names
-                   for key, names in sources.items()) or producers['cleanPane']['mod'] != 'CleanUI'):
-        return ['Original equipment, Better Containers transfer, or CleanUI callback provenance differs'], {}
+    if trace['producers'] != PRODUCERS:
+        return ['Equipment profile active callback provenance differs'], {}
     scopes, timing = trace['counts'], receipt['timing']
     if (type(scopes) is not dict or set(scopes) != set(ENTRYPOINTS)
             or type(timing) is not dict or set(timing) != set(ENTRYPOINTS)):
@@ -147,11 +147,16 @@ def _validate(receipt, row, selection):
             issues.append(f'Clean equipment timing differs from the original natural bank ({name})')
             continue
         count = call['roles']
-        if enabled and (not measured['decision']['allowed'] or not count['executionInspect']
-                or not count['capacityDeferred'] or count['returnExecutionSupported'] < 2):
-            issues.append(f'Positive equipment decision did not establish both live private eligibility observations ({name})')
-        if not enabled and (measured['decision']['reason'] != 'unavailable' or count['returnExecutionSupported']):
+        # A permitted no-op or a move behind the reader measures a different path.
+        if enabled and (measured['decision'] != dict(allowed=True, reason=False, first=3, last=3, to=1, preempt=True, demote=False)
+                        or not count['executionInspect'] or not count['capacityDeferred'] or count['returnExecutionSupported'] < 2):
+            issues.append(f'Expected the pending equipment move before reading and both live private eligibility observations ({name})')
+            continue
+        if not enabled and (measured['decision'] != dict(allowed=False, reason='unavailable', first=False, last=False,
+                                                        to=False, preempt=False, demote=False)
+                            or count['executionInspect'] or count['capacityDeferred'] or count['returnExecutionSupported']):
             issues.append(f'Queue-off equipment decision exceeded its disabled scope ({name})')
+            continue
         results[name] = dict(measured, counts=call)
     if len({result['cpuMedianMs'] is None for result in results.values()}) > 1:
         return issues + ['Incomplete calling-thread CPU samples across equipment entry points'], {}

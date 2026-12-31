@@ -40,28 +40,16 @@ do
     labels.Tool, getText = 'Tools', originalGetText
 end
 
-local inventoryCategory, categoryStore
-if NativeBCInventoryCategorySource and NativeBCCategoryStoreSource then
-    local storeEnv=setmetatable({require=function(name)
-        assert(name=='BetterContainers/_IO/IniWriter')
-        return {makeFeature=function()return{}end}
-    end}, {__index=_G})
-    local storeChunk=assert(loadstring(NativeBCCategoryStoreSource));setfenv(storeChunk,storeEnv)
-    categoryStore=storeChunk();categoryStore.loaded=true
-    categoryStore.setDefaults({})
-    local categoryEnv=setmetatable({require=function(name)
-        assert(name=='BetterContainers/Categorize/CategoryStore');return categoryStore
-    end}, {__index=_G})
-    local categoryChunk=assert(loadstring(NativeBCInventoryCategorySource));setfenv(categoryChunk,categoryEnv)
-    inventoryCategory=categoryChunk();inventoryCategory.setEnabled(true)
-end
+local bc = dofile(ProjectRoot .. '/tests/support/bc_category.lua')
+local inventoryCategory, categoryStore = bc.category, bc.store
+local activeMods = bc.activatedMods(inventoryCategory and {'EURY_CONTAINERS'} or {})
 if inventoryCategory then
     local originalRequire=require
     require=function(name)
         if name=='BetterContainers/Categorize/InventoryCategory'then return inventoryCategory end
         return originalRequire(name)
     end
-    getActivatedMods=function()return{contains=function(_,id)return id=='EURY_CONTAINERS'end}end
+    getActivatedMods=function() return activeMods end
 end
 if CleanUIInventoryPaneSource then
     -- Compare the selected provider's actual search helpers, without loading its
@@ -76,10 +64,17 @@ if CleanUIInventoryPaneSource then
     end
     local source = helpers .. CleanUIInventoryPaneSource:sub(first, last-1) ..
         '\nreturn CleanUI_normalizeSearchText, CleanUI_itemMatchesNameSearch, CleanUI_itemMatchesCategorySearch'
-    local chunk = assert(loadstring(source))
-    setfenv(chunk, setmetatable({CleanUI_getCachedCategoryText=function(key) return getText('IGUI_ItemCat_'..key) end},
-        {__index=_G}))
-    local normalize, nameMatches, categoryMatches = chunk()
+    local function loadSearch(mods, activeID)
+        local chunk = assert(loadstring(source))
+        setfenv(chunk, setmetatable({
+            getActivatedMods=function() return mods end,
+            CleanUI_isActiveID=activeID,
+            CleanUI_getCachedCategoryText=function(key) return getText('IGUI_ItemCat_'..key) end,
+        }, {__index=_G}))
+        return chunk()
+    end
+    local activeID = bc.loadCleanUIActiveIDs(CleanUIInventoryPaneSource, activeMods)
+    local normalize, nameMatches, categoryMatches = loadSearch(activeMods, activeID)
     local group = {name=item:getName(player), cat=item:getDisplayCategory(), items={item,item}}
     for _, query in ipairs({'', 'HAMMER', '[special]', '.*', 'display', 'HammerType', 'missing'}) do
         assert(matches('name',query) == nameMatches(group,normalize(query)), 'Name search differs from CleanUI: '..query)
@@ -100,6 +95,16 @@ if CleanUIInventoryPaneSource then
         custom.getFullType=function()return 'Base.Hammer'end
         local row={cat='Tool',items={custom,custom}}
         assert(categoryMatches(row,'workshop implements'),'native BC presentation search control failed')
+        if activeID then
+            local inactiveMods = bc.activatedMods({'OtherMod'})
+            -- Simulate alias resolution finding an installed mod outside the active list.
+            inactiveMods.contains=function(_, id) return id=='EURY_CONTAINERS' end
+            local _, _, inactiveCategoryMatches = loadSearch(inactiveMods,
+                bc.loadCleanUIActiveIDs(CleanUIInventoryPaneSource, inactiveMods))
+            local inactiveRow={cat='Tool',items={custom,custom}}
+            assert(not inactiveCategoryMatches(inactiveRow,'workshop implements') and inactiveCategoryMatches(inactiveRow,'tools'),
+                'CleanUI search used an installed BC alias absent from the active mod IDs')
+        end
         local query=Search.forPane({player=0,searchMode='category',searchCategoryText='Workshop implements'})
         assert(Search.matches(query,custom),'physical search lost the displayed BC category label')
         categoryStore.definitions.CustomTools.displayName='Changed label'
@@ -118,6 +123,19 @@ if CleanUIInventoryPaneSource then
         inventoryCategory.setEnabled(true)
         assert(Search.matches(query,custom) and custom:getDisplayCategory()=='Tool',
             'BC presentation search mutated physical category or cached disabled state')
+        local fluidType = 'Water'
+        local fluid = {getFluidTypeString=function() return fluidType end}
+        local vessel = {getFullType=function() return 'Base.WaterBottle' end,
+            getDisplayCategory=function() return 'Container' end,
+            getCategory=function() return 'Item' end,
+            getFluidContainer=function() return {isEmpty=function() return false end,
+                isMixture=function() return false end, getPrimaryFluid=function() return fluid end} end}
+        local fluidQuery = Search.forPane({player=0,searchMode='category',searchCategoryText='BeverageWater'})
+        assert(inventoryCategory.get(vessel)=='BeverageWater' and Search.matches(fluidQuery,vessel),
+            'physical search lost the category from the actual BC fluid resolver')
+        fluidType = 'Bleach'
+        assert(inventoryCategory.get(vessel)=='Clean' and not Search.matches(fluidQuery,vessel),
+            'physical search retained a category for replaced fluid contents')
         if TestCoverage then TestCoverage('bc-presentation-category','passed')end
     end
     local food = {

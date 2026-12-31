@@ -16,12 +16,12 @@ import zombie.gameStates.ChooseGameInfo;
 
 /** Amend the reviewed compiler input, preserving Workshop files and the original renderer. */
 public final class CleanUIFoodAge {
-    public static final String INPUT_SHA256 = "7a6a92a82a82e12bd332c1a2152f9d9528ad0e8cb2895c372cec3243f3dae0f4";
-    public static final String OUTPUT_SHA256 = "ad883f5bd099013a62213c9b466303543f87646c65454a133879a8899cdc57ea";
+    public static final String INPUT_SHA256 = "989c52968cd57cc612af2a673b3c4cf8523d781267173177ef3791ef0f8b47ad";
+    public static final String OUTPUT_SHA256 = "02c124b2dc6b74a59617047487d8d177ea2ef4d13bbd25c41750df28090319b8";
     public static final String TARGET = "media/lua/client/ISUI/ISInventoryPane.lua";
     public static final String VANILLA_TARGET = "media/lua/client/CleanUI/Vanilla/CleanUI_Vanilla_ISInventoryPane.lua";
     public static final String VANILLA_INPUT_SHA256 = "b734229ab5a94dc32589cd7f8715fb675e5e63831596b835b0097c3d8d2d2501";
-    public static final String VANILLA_OUTPUT_SHA256 = "e954789d74ec9ac07d75758754a07a7a43ce5552825a13f995a2168fc318f5c8";
+    public static final String VANILLA_OUTPUT_SHA256 = "687db66d0c298aaf9326cdf03e8682e3a8bf39d8ee8573c791893fed0ba03c28";
     private record ReviewedPanes(String enhancedInput, String enhancedOutput, String vanillaInput, String vanillaOutput) { }
     private static final ReviewedPanes[] REVIEWED_PANES = {
         new ReviewedPanes(INPUT_SHA256, OUTPUT_SHA256, VANILLA_INPUT_SHA256, VANILLA_OUTPUT_SHA256),

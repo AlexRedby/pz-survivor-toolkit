@@ -103,10 +103,16 @@ public final class CleanUIFoodAgeChecks {
             require(Double.valueOf(3).equals(lua(setup + "CleanUI_ToolkitFoodAge=" + namespace + ";" + dispatch)),
                 "unknown/absent updater did not retain original vanilla duplicate-header loop: " + namespace);
         }
-        require(Double.valueOf(10).equals(lua(setup + "CleanUI_ToolkitFoodAge={protocol=1,enhancedSourceSha256='"
+        String render = "local function render() Calls=0; for pass=1,1 do " + after + " end; return Calls end; ";
+        String publish = "CleanUI_ToolkitFoodAge={protocol=1,enhancedSourceSha256='"
             + enhancedDigest + "',updateCollapsedStack=function(group,admitted) "
-            + "if group~=v or admitted~=true then error('vanilla admission changed') end; Calls=Calls+10 end};" + dispatch)),
-            "reviewed public updater did not receive exact group and conservative admission");
+            + "if group~=v or admitted~=true then error('vanilla admission changed') end; Calls=Calls+10 end};";
+        require(Double.valueOf(10).equals(lua(setup + "CleanUI_ToolkitFoodAge=nil; " + render
+            + "if render()~=3 then error('missing updater lost vanilla fallback') end; "
+            + publish + "local corrected=render(); "
+            + "CleanUI_ToolkitFoodAge=nil; if render()~=3 then error('removed updater lost vanilla fallback') end; "
+            + "return corrected")),
+            "vanilla renderer did not pick up the reviewed updater with the exact group and conservative admission");
         LuaManager.env.rawset("CleanUI_ToolkitFoodAge", null);
     }
 

@@ -37,11 +37,11 @@ end
 local function observeSwap(action)
  assert(action.character==getPlayer() and action.item==state.items.incoming,'foreign menu Wear')
  local validator=action.isValid
- assert(Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',3617806727)
+ assert(Proof.matches('media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',4171685530)
   and Proof.closure(ISInventoryPaneContextMenu.onWearItems,'ISInventoryPaneContextMenu.lua')
-  and getFirstLineOfClosure(ISInventoryPaneContextMenu.onWearItems)==3277
+  and getFirstLineOfClosure(ISInventoryPaneContextMenu.onWearItems)==3308
   and Proof.closure(validator,'ISInventoryPaneContextMenu.lua','transient')
-  and getFirstLineOfClosure(validator)==3338,'unexpected CleanUI menu Wear validator')
+  and getFirstLineOfClosure(validator)==3369,'unexpected CleanUI menu Wear validator')
  swapAction,profile.swapValidator=action,validator
  nativeWear(action)
 end
