@@ -359,6 +359,9 @@ def configure_test_sources(lua, name, args):
         ("wishlist_workshop_root", "NativeWishlistWorkshopRoot"),
         ("saucedcarts_source", "SaucedCartsSource"),
     ):
+        if name == "test_action_queue_carts.lua" and option == "wishlist_workshop_root" and args.pack_lock:
+            # Locked Cart checks may use only the selected Better Containers file.
+            continue
         value = getattr(args, option)
         if value is not None:
             lua.globals()[variable] = str(value)
@@ -606,7 +609,7 @@ def main() -> None:
     parser.add_argument("--project-cook-picker", type=Path, help="Project Cook ItemPicker.lua for queued stove controls")
     parser.add_argument("--project-cook-source", type=Path, help="Project Cook effective media/lua source root")
     parser.add_argument("--neat-crafting-source", type=Path, help="Neat Crafting effective media/lua source root")
-    parser.add_argument("--saucedcarts-source", type=Path, help="SaucedCarts shared module directory for server hook checks")
+    parser.add_argument("--saucedcarts-source", type=Path, help="SaucedCarts shared module directory for source checks")
     parser.add_argument("--wheelbarrow-source", type=Path, help="SaucedWheelbarrow registration init.lua for spawn checks")
     args = parser.parse_args()
     args.require_complete = bool(args.require_complete or args.integration or args.pack_lock)

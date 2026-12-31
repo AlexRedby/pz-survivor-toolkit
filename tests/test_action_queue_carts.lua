@@ -18,17 +18,44 @@ do
     require,getActivatedMods,PZSurvivorToolkit=previousRequire,previousMods,previousToolkit
     SaucedCarts,ISCartTransferAction,ISInventoryTransferAction,Events=previousCore,previousClass,previousTransfer,previousEvents
 end
-if not NativeActionRoot or not SaucedCartsSource then
-    if TestCoverage then TestCoverage('source-contract','skipped','Cart action queue contracts SKIP (pass native action and SaucedCarts source roots).')end; return
+if not NativeActionRoot or not (CartBindingActionSourcePath or SaucedCartsSource) then
+    if TestCoverage then TestCoverage('source-contract','skipped','Pass --game and --saucedcarts-source or a selected-pack lock.')end; return
 end
 local f=assert(loadfile(ProjectRoot..'/tests/support/action_queue_native.lua'))()
 getActivatedMods=function() return {contains=function(_,id) return id=='SaucedCarts' end} end
+-- Selected files can come from different layers. Use their actual paths as closure origins.
+local clientRoot=SaucedCartsSource and SaucedCartsSource:gsub('/shared/SaucedCarts/?$','/client/SaucedCarts')
+local corePath=CartBindingCoreSourcePath or SaucedCartsSource..'/Core.lua'
+local dataPath=CartBindingDataSourcePath or SaucedCartsSource..'/CartData.lua'
+local networkPath=CartBindingNetworkSourcePath or SaucedCartsSource..'/Network.lua'
+local cartPath=CartBindingActionSourcePath or SaucedCartsSource..'/TimedActions/ISCartTransferAction.lua'
+local interceptorPath=CartBindingInterceptorSourcePath or SaucedCartsSource..'/CartTransferInterceptor.lua'
+local restrictionPath=CartBindingRestrictionsSourcePath or clientRoot..'/Restrictions/TransferRestrictions.lua'
+local visualPath=CartBindingVisualSourcePath or clientRoot..'/CartState/VisualUpdateQueue.lua'
+local restrictionsPath=CartContainerRestrictionsSourcePath or SaucedCartsSource..'/ContainerRestrictions.lua'
+local capacityPath=CartCapacityOverrideSourcePath or SaucedCartsSource..'/CapacityOverride.lua'
+local boundSources={
+    [corePath]=CartBindingCoreSource,
+    [dataPath]=CartBindingDataSource,
+    [cartPath]=CartBindingActionSource,
+    [interceptorPath]=CartBindingInterceptorSource,
+    [restrictionPath]=CartBindingRestrictionsSource,
+    [visualPath]=CartBindingVisualSource,
+    [restrictionsPath]=CartContainerRestrictionsSource,
+    [capacityPath]=CartCapacityOverrideSource,
+}
+local bcTransferPath=NativeBCTransferSourcePath
+if bcTransferPath then
+    boundSources[bcTransferPath]=NativeBCTransferSource
+elseif NativeWishlistWorkshopRoot then
+    bcTransferPath=NativeWishlistWorkshopRoot..'/3586216562/mods/BetterContainers/42.20/media/lua/client/BetterContainers/Proximity/Proximity_ISInventoryTransferAction.lua'
+end
 local function read(path)
+    if boundSources[path] then return boundSources[path]:gsub('\r','') end
     if NativeReadText then return NativeReadText(path):gsub('\r','') end
     local file=assert(io.open(path));local value=file:read('*a');file:close();return value:gsub('\r','')
 end
 local function source(value,path) return assert(loadstring(value,'@'..path))() end
-local clientRoot=SaucedCartsSource:gsub('/shared/SaucedCarts/?$','/client/SaucedCarts')
 local p,inv=f.player,f.player.inventory
 p.class='IsoPlayer';p.isLocalPlayer=function() return true end;p.isDraggingCorpse=function() return false end
 local client,server=false,false
@@ -113,16 +140,14 @@ SaucedCarts={isCart=function(value) return value and value.cart==true end,
     Network={sendToServer=function(character,command,args)
         assert(character==p and command=='cartTransfer');packets[#packets+1]=args
     end}}
-fixtureOrigins[SaucedCarts.safeIsCart]=SaucedCartsSource..'/Core.lua';fixtureOrigins[SaucedCarts.isCart]=SaucedCartsSource..'/Core.lua'
-fixtureOrigins[SaucedCarts.debug]=SaucedCartsSource..'/Core.lua'
+fixtureOrigins[SaucedCarts.safeIsCart]=corePath;fixtureOrigins[SaucedCarts.isCart]=corePath
+fixtureOrigins[SaucedCarts.debug]=corePath
 for _,name in ipairs({'performCartTransfer','flushContainerResync','requestInventoryRefresh'}) do
-    fixtureOrigins[SaucedCarts[name]]=SaucedCartsSource..'/CartTransferInterceptor.lua'
+    fixtureOrigins[SaucedCarts[name]]=interceptorPath
 end
-fixtureOrigins[SaucedCarts.Network.sendToServer]=SaucedCartsSource..'/Network.lua'
-local cartPath=SaucedCartsSource..'/TimedActions/ISCartTransferAction.lua'
+fixtureOrigins[SaucedCarts.Network.sendToServer]=networkPath
 source(read(cartPath),cartPath)
 local nativeMerge=ISCartTransferAction.canMergeAction
-local interceptorPath=SaucedCartsSource..'/CartTransferInterceptor.lua'
 local interceptor=read(interceptorPath)
 local classify=assert(interceptor:match('(local function containerToCart%(container%).-\nend)'))..'\n'
     ..assert(interceptor:match('(local function classifyTransfer%(srcContainer, destContainer%).-\nend)'))
@@ -146,8 +171,6 @@ local baselineItems,baselineCount=ISCartTransferAction.collectBatch(pickup,{same
 assert(#baselineItems==3 and baselineCount==2,'upstream baseline did not consume the following operation')
 local starts={}
 Events.OnGameStart.Add=function(callback) starts[#starts+1]=callback end
-local restrictionPath=clientRoot..'/Restrictions/TransferRestrictions.lua'
-local visualPath=clientRoot..'/CartState/VisualUpdateQueue.lua'
 require=function(module)
     if module=='PZSurvivorToolkit/SourceProof' then return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/'..module..'.lua')
     elseif module=='PZSurvivorToolkit/InventoryClasses' then return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..module..'.lua')
@@ -390,7 +413,7 @@ end
 -- Shared interception may wait for OnGameStart; adopt it before the actual client hooks in SP and MP.
 local delayedHook=assert(interceptor:match('(local function installInterception%(%).-\nend)'))
 local scenarios={{client=false},{client=true}}
-if NativeWishlistWorkshopRoot then scenarios[#scenarios+1]={client=false,containers=true};scenarios[#scenarios+1]={client=true,containers=true} end
+if bcTransferPath then scenarios[#scenarios+1]={client=false,containers=true};scenarios[#scenarios+1]={client=true,containers=true} end
 for _,scenario in ipairs(scenarios) do
     local mpMode=scenario.client;client=mpMode
     for name,value in pairs(vanillaMethods) do ISInventoryTransferAction[name]=value end
@@ -407,8 +430,7 @@ for _,scenario in ipairs(scenarios) do
         local guard=function() for name,value in pairs(captured) do if proximity[name]~=value then return false end end return true end
         local savedRequire=require
         require=function(module) if module=='BetterContainers/Proximity' then return proximity end return savedRequire(module) end
-        local path=NativeWishlistWorkshopRoot..'/3586216562/mods/BetterContainers/42.20/media/lua/client/BetterContainers/Proximity/Proximity_ISInventoryTransferAction.lua'
-        local patch=source(read(path),path)
+        local patch=source(read(bcTransferPath),bcTransferPath)
         local previous={};for name in pairs(vanillaMethods) do previous[name]=ISInventoryTransferAction[name] end
         patch.install();require=savedRequire
         local replacement={};for name in pairs(vanillaMethods) do replacement[name]=ISInventoryTransferAction[name] end
@@ -551,9 +573,8 @@ assert(not unverified.install() and ISCartTransferAction.canMergeAction==mergeBe
     and not unverified.isTransferConstructor(ISInventoryTransferAction.new),
     'unverified constructor installed permissions or altered upstream batching')
 -- Actual globally wrapped unequip preparation shares one guarded native contract for ordinary items.
-local restrictionsPath=SaucedCartsSource..'/ContainerRestrictions.lua'
 local restrictionsSource=read(restrictionsPath)
-local coreSource=read(SaucedCartsSource..'/Core.lua')
+local coreSource=read(corePath)
 local compatPath=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueueCompat.lua'
 local compatSource=read(compatPath)
 local pinCode='local Proof=assert(loadfile(ProjectRoot..\'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua\'))();local sourceFiles={}\n'
@@ -723,9 +744,7 @@ for _,mode in ipairs({'valid','changed-source','foreign-helper','foreign-delegat
 end
 -- Capacity permissions require the actual early Java -> CapacityOverride transition, not filenames alone.
 do
- local capacityPath=SaucedCartsSource..'/CapacityOverride.lua'
  local capacitySource=read(capacityPath)
- local dataPath=SaucedCartsSource..'/CartData.lua'
  local dataSource=read(dataPath)
  local preloader=ProjectRoot..'/PZSurvivorToolkit/42/media/lua/shared/000ToolkitCartCapacity.lua'
  local capacityPins='local Proof=assert(loadfile(ProjectRoot..\'/PZSurvivorToolkit/42/media/lua/shared/PZSurvivorToolkit/SourceProof.lua\'))();local sourceFiles={}\n'
@@ -779,9 +798,9 @@ do
    safeIsCart=function(value) return SaucedCarts.isCart(value) end,debug=function() end,log=function() end,error=error,
    performCartTransfer=function() end,flushContainerResync=function() end,requestInventoryRefresh=function() end,
    Network={sendToServer=function() end}}
-  for name,path in pairs({isCart='Core.lua',safeIsCart='Core.lua',debug='Core.lua',performCartTransfer='CartTransferInterceptor.lua',
-   flushContainerResync='CartTransferInterceptor.lua',requestInventoryRefresh='CartTransferInterceptor.lua'}) do fixtureOrigins[SaucedCarts[name]]=SaucedCartsSource..'/'..path end
-  fixtureOrigins[SaucedCarts.Network.sendToServer]=SaucedCartsSource..'/Network.lua'
+  for name,path in pairs({isCart=corePath,safeIsCart=corePath,debug=corePath,performCartTransfer=interceptorPath,
+   flushContainerResync=interceptorPath,requestInventoryRefresh=interceptorPath}) do fixtureOrigins[SaucedCarts[name]]=path end
+  fixtureOrigins[SaucedCarts.Network.sendToServer]=networkPath
   local callbacks={};Events.OnGameStart.Add=function(callback) callbacks[#callbacks+1]=callback end
   Events.OnServerStarted={Add=function() end}
   SandboxVars={SaucedCarts={CapacityMultiplier=100}}

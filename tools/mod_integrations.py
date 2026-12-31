@@ -51,6 +51,7 @@ BC_CATEGORY_SOURCES = (
     Source('NativeBCCategoryStoreSource', 'Categorize/CategoryStore.lua'),
     Source('NativeBCFluidCategoriesSource', 'Categorize/FluidCategories.lua'),
 )
+BC_TRANSFER = Source('NativeBCTransferSource', 'Proximity/Proximity_ISInventoryTransferAction.lua')
 CART_BINDING_SOURCES = (
     Source('CartBindingCoreSource', 'shared/SaucedCarts/Core.lua'),
     Source('CartBindingDataSource', 'shared/SaucedCarts/CartData.lua'),
@@ -59,6 +60,10 @@ CART_BINDING_SOURCES = (
     Source('CartBindingInterceptorSource', 'shared/SaucedCarts/CartTransferInterceptor.lua'),
     Source('CartBindingRestrictionsSource', 'client/SaucedCarts/Restrictions/TransferRestrictions.lua'),
     Source('CartBindingVisualSource', 'client/SaucedCarts/CartState/VisualUpdateQueue.lua'),
+)
+CART_CONTRACT_SOURCES = CART_BINDING_SOURCES + (
+    Source('CartContainerRestrictionsSource', 'shared/SaucedCarts/ContainerRestrictions.lua'),
+    Source('CartCapacityOverrideSource', 'shared/SaucedCarts/CapacityOverride.lua'),
 )
 COOK_BALANCE_SOURCES = (
     Source('NativeCookCraftPanelSource', 'client/Project_Cook/HandCraftPanel/PJCK_CraftActionPanel.lua'),
@@ -313,11 +318,13 @@ INTEGRATIONS = {
                    'client/PZSurvivorToolkit/ContainerConfigurationMenus.lua'],
         'option': 'bc_filter_source', 'root': 'media/lua/client/BetterContainers',
         'argument': 'Categorize/CategoryFilters.lua',
+        'path_inputs': (BC_TRANSFER.variable,),
         'explicit_tests': ('test_action_queue_selected_transfer.lua',),
-        'tests': {'test_action_queue_selected_transfer.lua': (
+        'tests': {'test_action_queue_carts.lua': (BC_TRANSFER._replace(optional=True),),
+                  'test_action_queue_selected_transfer.lua': (
                       Source('NativeBCProximitySource', 'Proximity.lua'),
                       Source('NativeBCNestedSource', 'Nested.lua'),
-                      Source('NativeBCTransferSource', 'Proximity/Proximity_ISInventoryTransferAction.lua'),
+                      BC_TRANSFER,
                       Source('NativeBCHelpersSource', '../../shared/BetterContainers/Helpers.lua')),
                   'test_bc_filter_compat.lua': BC_CATEGORY_SOURCES + (
                       Source('NativeBCFilterSource', 'Categorize/CategoryFilters.lua'),
@@ -341,11 +348,14 @@ INTEGRATIONS = {
     'SaucedCarts': {
         'owners': ['client/PZSurvivorToolkit/ActionQueueCarts.lua'],
         'option': 'saucedcarts_source', 'root': 'media/lua', 'argument': 'shared/SaucedCarts',
-        'explicit_tests': ('test_action_queue_selected_transfer.lua',),
-        'tests': {'test_action_queue_cart_transfer_binding.lua': CART_BINDING_SOURCES,
+        'path_inputs': tuple(source.variable for source in CART_CONTRACT_SOURCES),
+        'explicit_tests': ('test_action_queue_carts.lua', 'test_action_queue_selected_transfer.lua'),
+        'tests': {'test_action_queue_carts.lua': CART_CONTRACT_SOURCES,
+                  'test_action_queue_cart_transfer_binding.lua': CART_BINDING_SOURCES,
                   'test_action_queue_selected_transfer.lua': CART_BINDING_SOURCES},
         'game_inputs': {test: ('native_action_root',) for test in (
-            'test_action_queue_cart_transfer_binding.lua', 'test_action_queue_selected_transfer.lua')},
+            'test_action_queue_carts.lua', 'test_action_queue_cart_transfer_binding.lua',
+            'test_action_queue_selected_transfer.lua')},
     },
 }
 

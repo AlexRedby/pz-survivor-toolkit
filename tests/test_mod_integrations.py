@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import mod_integrations
+from tools import mod_integrations, run_tests
 from tools.queue_checks import pack
 from tests.support.game_version import write_game_jar
 
@@ -538,13 +538,53 @@ class ModIntegrations(unittest.TestCase):
         self.assertEqual(self.game / 'media/lua', args.native_action_root)
         self.assertEqual(common, args.integration_sources[name]['CartBindingNetworkSource'])
         bound = self.bound(args, name)
-        self.assertEqual(7, len(bound))
+        self.assertEqual(str(common), bound['CartBindingNetworkSourcePath'])
         self.assertEqual('common network', bound['CartBindingNetworkSource'])
         self.assertEqual('shared/SaucedCarts/TimedActions/ISCartTransferAction.lua', bound['CartBindingActionSource'])
         self.assertEqual('client/SaucedCarts/Restrictions/TransferRestrictions.lua', bound['CartBindingRestrictionsSource'])
         self.assertTrue(mod_integrations.has_required_input(name, 'saucedcarts_source', args))
         del args.integration_sources[name]['CartBindingVisualSource']
         self.assertFalse(mod_integrations.has_required_input(name, 'saucedcarts_source', args))
+
+    def test_cart_contract_uses_effective_paths_for_capacity_hooks_and_better_containers(self):
+        self.select('SaucedCarts', 'SaucedCarts/42')
+        name = 'test_action_queue_carts.lua'
+        sources = mod_integrations.INTEGRATIONS['SaucedCarts']['tests'][name]
+        expected = {}
+        for source in sources:
+            layer = 'common' if source.variable == 'CartCapacityOverrideSource' else '42'
+            path = self.write(self.root / f'SaucedCarts/{layer}/media/lua' / source.path, source.variable)
+            expected[source.variable] = path
+        relative = 'media/lua/client/BetterContainers/Proximity/Proximity_ISInventoryTransferAction.lua'
+        workshop = self.root / 'workshop'
+        self.write(workshop / '3586216562/mods/BetterContainers/42.20' / relative, 'unselected Workshop wrapper')
+        self.lock_sources()
+        args, _ = self.configure(requested=[name], wishlist_workshop_root=workshop,
+                                 wishlist_game_root=None, saucedcarts_source=None)
+
+        class LuaGlobals(dict):
+            __setattr__ = dict.__setitem__
+
+        values = LuaGlobals()
+        run_tests.configure_test_sources(SimpleNamespace(globals=lambda: values), name, args)
+        self.assertNotIn('NativeBCTransferSource', values)
+        self.assertNotIn('NativeWishlistWorkshopRoot', values)
+
+        self.select('EURY_CONTAINERS', 'BetterContainers/42.20')
+        self.write(self.root / 'BetterContainers/common' / relative, 'common wrapper')
+        expected['NativeBCTransferSource'] = self.write(
+            self.root / 'BetterContainers/42.20' / relative, 'NativeBCTransferSource')
+        self.lock.unlink()
+        self.lock_sources()
+
+        args, requested = self.configure(requested=[name])
+        self.assertEqual({name}, requested)
+        self.assertEqual(self.game / 'media/lua', args.native_action_root)
+        self.assertEqual(expected, args.integration_sources[name])
+        bound = self.bound(args, name)
+        for variable, path in expected.items():
+            self.assertEqual(variable, bound[variable])
+            self.assertEqual(str(path), bound[variable + 'Path'])
 
     def test_cart_directory_argument_keeps_its_actual_basename_and_client_siblings(self):
         name = 'test_action_queue_cart_transfer_binding.lua'
@@ -556,7 +596,10 @@ class ModIntegrations(unittest.TestCase):
             self.write(path, source.path)
             self.assertEqual(path, mod_integrations.manual_source(spec, anchor, source))
         args = SimpleNamespace(saucedcarts_source=anchor)
-        self.assertEqual({source.variable: source.path for source in spec['tests'][name]}, self.bound(args, name))
+        bound = self.bound(args, name)
+        for source in spec['tests'][name]:
+            self.assertEqual(source.path, bound[source.variable])
+            self.assertEqual(str(mod_integrations.manual_source(spec, anchor, source)), bound[source.variable + 'Path'])
 
     def test_cart_client_hook_is_a_required_locked_input(self):
         self.select('SaucedCarts', 'SaucedCarts/42')
