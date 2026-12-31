@@ -322,6 +322,57 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(bare['sustained_producer']['up_to_33_ms'], group)
         self.assertEqual(group['steps'], 3)
 
+    def test_long_swaps_cover_unmatched_sectors_and_clip_to_the_submitted_step(self):
+        ms = 1_000_000
+
+        def step(start, end, game, wall, cpu, off):
+            bounds = dict(wall=wall, cpu=cpu, off_cpu=off)
+            return dict(start_ns=start, end_ns=end, game_start_ns=game,
+                        producer_before_publication_ns={k: [v * ms for v in pair] for k, pair in bounds.items()})
+
+        steps = [step(0, 50 * ms, 0, (25, 30), (10, 20), (10, 15)),
+                 step(50 * ms, 110 * ms, 40 * ms, (40, 42), (37, 42), (0, 3)),
+                 step(110 * ms, 170 * ms, 115 * ms, (40, 45), (5, 10), (30, 40))]
+        windows = [dict(start_ns=s['start_ns'], end_ns=s['end_ns'], from_tiles=n)
+                   for s, n in zip(steps, (50, 100, 150), strict=True)]
+        # First chunk predates the swap. One straddles the swap. The last call
+        # at 111 ms belongs to a different step than the one submitted at 170.
+        stages = dict(chunk=[(41 * ms, 45 * ms, 4 * ms), (48 * ms, 54 * ms, 5 * ms),
+                             (57 * ms, 62 * ms, 4 * ms), (111 * ms, 114 * ms, 3 * ms)],
+                      cell=[(70 * ms, 85 * ms, 14 * ms), (120 * ms, 140 * ms, -1)])
+        report = compare._sustained_producer(dict(intervals=steps), windows, stages)
+        self.assertIsNone(report['over_50_ms']['matched'])
+        busy, stalled = report['long_swaps']
+        self.assertEqual((busy['from_tiles'], busy['majority']), (100, 'cpu'))
+        # The two overlapping chunks share this step's three ms off CPU only once.
+        self.assertEqual(busy['chunk_cpu_ns'], [6 * ms, 8 * ms])
+        self.assertEqual(busy['cell_cpu_ns'], [12 * ms, 14 * ms])
+        self.assertEqual(stalled['majority'], 'off_cpu')
+        self.assertEqual(stalled['chunk_cpu_ns'], [0, 0])
+        self.assertIsNone(stalled['cell_cpu_ns'])
+
+        partial = compare._sustained_producer(dict(intervals=steps[2:]), windows, stages)
+        self.assertEqual(partial['reason'], 'incomplete_sustained_handoff')
+        missing, present = partial['long_swaps']
+        self.assertEqual(missing['majority'], 'missing_handoff')
+        self.assertIsNone(missing['chunk_cpu_ns'])
+        self.assertEqual(present, stalled)
+
+    def test_long_swap_requires_strict_majorities_and_observed_stages(self):
+        def replay(wall, cpu, off):
+            bounds = None if wall is None else dict(wall=wall, cpu=cpu, off_cpu=off)
+            step = dict(start_ns=0, end_ns=60_000_000, game_start_ns=0,
+                        producer_before_publication_ns=bounds)
+            return compare._sustained_producer(
+                dict(intervals=[step]), [dict(start_ns=0, end_ns=60_000_000, from_tiles=100)])['long_swaps'][0]
+
+        uncertain = replay([30_000_000, 32_000_000], [28_000_000, 32_000_000], [0, 2_000_000])
+        self.assertEqual(uncertain['majority'], 'uncertain')
+        self.assertIsNone(uncertain['chunk_cpu_ns'])
+        self.assertEqual(replay([40, 42], [35, 40], [0, 5])['majority'], 'short_overlap')
+        self.assertEqual(replay([40_000_000] * 2, [20_000_000] * 2, [20_000_000] * 2)['majority'], 'uncertain')
+        self.assertEqual(replay(None, None, None)['majority'], 'missing_clocks')
+
     def test_producer_caps_cpu_and_idle_time_independently(self):
         # At most eight units of CPU since the previous exit, even with
         # skew. The clipped interval cannot be charged to another frame.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inspect one menu Host drive or align two drives without launching the game or modifying reports."""
 import argparse
+from bisect import bisect_left
 import csv
 import json
 from dataclasses import dataclass
@@ -252,15 +253,78 @@ def _producer_means(samples):
     return dict(steps=len(samples), timing_ms=timing)
 
 
-def _sustained_producer(handoff, windows):
+def _long_swap(step, window, stages):
+    """Retain the whole tail, including delays outside matched sectors or the peak list."""
+    start, end = window['start_ns'], window['end_ns']
+    bounds = step['producer_before_publication_ns'] if step is not None else None
+    if step is None:
+        majority = 'missing_handoff'
+    elif bounds is None:
+        majority = 'missing_clocks'
+    elif 2 * bounds['wall'][1] <= end - start:
+        majority = 'short_overlap'
+    elif 2 * bounds['wall'][0] <= end - start:
+        majority = 'uncertain'
+    elif bounds['cpu'][0] > bounds['off_cpu'][1]:
+        majority = 'cpu'
+    elif bounds['off_cpu'][0] > bounds['cpu'][1]:
+        majority = 'off_cpu'
+    else:
+        majority = 'uncertain'
+
+    def stage_cpu(name):
+        spans = stages.get(name)
+        if bounds is None or not spans:
+            return None
+        left = max(start, step['game_start_ns'])
+        early, late = (left + duration for duration in bounds['wall'])
+        # Same-kind calls are ordered and disjoint, so only one can straddle left.
+        first = max(0, bisect_left(spans, (left,)) - 1)
+        covered = possible = 0
+        for i in range(first, len(spans)):
+            a, b, cpu = spans[i]
+            if a >= late:
+                break
+            overlap = min(b, late) - max(a, left)
+            if overlap <= 0:
+                continue
+            if cpu < 0:
+                return None
+            covered += max(0, min(b, early) - max(a, left))
+            possible += min(cpu, overlap)
+        # Counters surround the stage. Deduct the producer's off-CPU allowance
+        # only once across all guaranteed spans, including partially visible calls.
+        low = max(0, covered - bounds['off_cpu'][1])
+        high = min(possible, bounds['cpu'][1])
+        return [low, high] if low <= high else None
+
+    return dict(start_ns=start, end_ns=end, from_tiles=window['from_tiles'], majority=majority,
+                producer_ns=bounds, chunk_cpu_ns=stage_cpu('chunk'), cell_cpu_ns=stage_cpu('cell'))
+
+
+def _sustained_producer(handoff, windows, stages=None):
     intervals = handoff['intervals']
+    # FIFO can leave a phase-edge swap unpaired. Keep its place in the tail
+    # without using a partial sample for the matched band averages.
+    paired = {(s['start_ns'], s['end_ns']): s for s in intervals}
+    long_swaps = []
+    for window in windows:
+        start, end = window['start_ns'], window['end_ns']
+        if end - start > motion.LONG_NS:
+            long_swaps.append(_long_swap(paired.get((start, end)), window, stages or {}))
     if len(intervals) != len(windows):
-        return dict(status='unavailable', reason='incomplete_sustained_handoff')
+        return dict(status='unavailable', reason='incomplete_sustained_handoff', long_swaps=long_swaps)
     samples = [step['producer_before_publication_ns'] for step in intervals]
     result = _matched_bands(intervals, windows, samples, _producer_means)
+    result['long_swaps'] = long_swaps
     result['note'] += ('timing_ms averages [min, max] for the part of this swap inside the submitted '
                        'step before publication. Missing clocks on any step give null. Game CPU '
-                       'and time off CPU have independent bounds. Neither measures renderer idle time.')
+                       'and time off CPU have independent bounds. Neither measures renderer idle time. '
+                       'long_swaps covers every sustained swap over 50 ms. CPU or off-CPU majority '
+                       'requires this part to span over half the swap and the indicated time to '
+                       'dominate that part for all allowed clock values. Stage CPU ranges in ns '
+                       'cover only this part and depend on clock resolution. Null means missing or '
+                       'conflicting evidence.')
     return result
 
 
@@ -300,11 +364,11 @@ def _sustained_levels(handoff, windows, rows=()):
     return result
 
 
-def _replay_handoff(log, rows, spans, peaks, sustained, bakes, cells):
+def _replay_handoff(log, rows, spans, peaks, sustained, bakes, cells, *, producer_stages=None):
     handoff = host_handoff.estimate(log, rows, spans, sustained, bakes=bakes, cell_cpu=cells)
     levels = _sustained_levels(handoff, sustained, rows)
     if handoff['status'] == 'inferred':
-        handoff['sustained_producer'] = _sustained_producer(handoff, sustained)
+        handoff['sustained_producer'] = _sustained_producer(handoff, sustained, producer_stages)
         # No dirty levels can be real. Require evidence that the level hook still ran.
         if bakes == [] and not re.search(r'\[HOST_DRIVE\] STAGES .*?\bcleanVisits=[1-9]\d*\b', log):
             levels = dict(status='unavailable', reason='missing_level_observations')
@@ -359,7 +423,17 @@ def diagnose(root):
     original = client['swap_pacing']
     if 'slowest_sustained' in original and windows != original['slowest_sustained']:
         raise ValueError('Sustained peaks differ from the original capture')
-    handoff, levels = _replay_handoff(log, rows, spans, windows, pacing['sustained_windows'], bakes, cells)
+    # Only use hooks observed in the original drive. replay_stage_costs checked
+    # their counts and rejected overlapping or unordered same-kind calls.
+    counts = client.get('driving_stages') or {}
+    producer_stages = {}
+    if counts.get('cell'):
+        producer_stages['cell'] = [(*span, cpu) for span, cpu in cells.items()]
+    if counts.get('chunk'):
+        producer_stages['chunk'] = [(int(r['start_ns']), int(r['end_ns']), int(r.get('cpu_ns') or -1))
+                                    for r in bursts if r['stage'] == 'chunk']
+    handoff, levels = _replay_handoff(log, rows, spans, windows, pacing['sustained_windows'], bakes, cells,
+                                      producer_stages=producer_stages)
     _submitted_work(handoff, log, rows, bursts, client)
     return dict(source='exploratory reconstruction' if saved is None else 'replayed from recorded sectors',
                 sustained_kmh=motion.FAST_KMH, threshold_ms=motion.LONG_NS / 1e6, slowdown=dip,
