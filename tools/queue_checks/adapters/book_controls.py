@@ -45,8 +45,19 @@ GAME_INPUTS = (
 
 
 def definitions():
-    checks = {name: {case: dict(effectsVerified=True, serverAuthorityVerified=True) for case in DECLARED_CASES}
-              for name in ('success-queued', 'server-authority')}
+    def effects(cases):
+        return {case: dict(effectsVerified=True, serverAuthorityVerified=True) for case in cases}
+
+    # A paid pickup followed by an independent equip verifies both the move
+    # and the subsequent return. Whole-group cancellation keeps the book.
+    checks = {
+        'success-queued': effects(DECLARED_CASES),
+        'server-authority': effects(DECLARED_CASES),
+        'move-independent': effects(EQUIPMENT_PROFILE_CASES),
+        'return-items': effects(EQUIPMENT_PROFILE_CASES),
+        'cancel-active': effects((*ACTIVE_EDIT_CASES, 'worn-bag.reader-child-cancel', 'world.reader-child-cancel')),
+        'cancel-after-effect': effects(('worn-bag.return-child-cancel', 'world.return-child-cancel')),
+    }
     return {'book-controls': dict(status='ready', clients=1, default_mods=list(MODS), game_inputs=list(GAME_INPUTS),
         scenario_actions={'source-bound-book-controls': dict(checks=checks,
             scope='Opt-in ordered source/control bank. Carpentry skillbook from root, worn military bag or direct world shelf, with explicit mode-specific favorite-world probes; native onLiteratureItems/readItem owns pickup/read/return. Real Panel hit-tested singleton/header/reader-child cross: without P4, whole-group cancellation keeps the borrowed book and retires its pending return, while reader-child cancellation preserves the original visible native return; exact optional-return child cancellation that keeps reading and the book carried, or pending native Pen equip/TV RWM SetVolume drag before the progressed active reader. Empty authority hands and exact root Pen expose unrelated equipment/borrowed-return interactions. Queue-off controls run unchanged native producers naturally. Fresh reader and saved page, old Java drain, exact returned item/container, final explicit Pen hand intent, native durations/callback identity, Host equipment/radio outcomes, full inventory/worn/hands/appearance snapshots and independent native reader tail. All functional control denials are collected through normal native clear/drain, then the aggregate fails. One EN actor, full selected pack, disposable macOS SP/menu Host. Programmatic widget gestures, no physical pointer/rendering claim.')},

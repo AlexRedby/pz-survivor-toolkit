@@ -41,7 +41,8 @@ SCOPES = {
         ('native equipment', 'native equipment events', 'ActionQueueSettlement and provider'),
         'Keep unverified hotbar, activation, drop, proxy and heavy-item effects protected.',
         'test_action_queue_equip test_action_queue_prepared_equip',
-        'equipment/equip-hands magazine-unload/native-equip-edit vehicle-part-restoration/equip-repeated-wrench',
+        'equipment/equip-hands magazine-unload/native-equip-edit vehicle-part-restoration/equip-repeated-wrench '
+        'book-controls/source-bound-book-controls',
         'book-controls'),
     'world-setter': _scope(
         'ISRadioAction', 'v1, adjacent device setter', 'unchanged',

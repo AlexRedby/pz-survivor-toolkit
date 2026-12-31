@@ -178,6 +178,45 @@ Widget = ISPanel:derive("Widget")
             value = ledger.build(ROOT, {'actions': []}, {}, set(), ['first', 'second', 'first'])
         self.assertEqual(value['groups'], {'one': [1], 'two': [2]})
 
+    def test_earned_book_and_peer_effects_do_not_fill_the_whole_bank(self):
+        from tools.queue_checks.adapters import book_controls, queue_transfer_peers
+        catalog = {'suites': {**book_controls.definitions(), **queue_transfer_peers.definitions()}}
+
+        def capture(suite, cases, clients, **options):
+            selection = dict(kind='mp', mode='toolkit', suite=suite, mods=book_controls.MODS,
+                             cases=cases, options=dict(mp_host=True, **options))
+            coverage = [dict(kind='mp', mode='toolkit', actor='client' + str(actor), suite=suite,
+                             case=case, status='passed', outcome=dict(effectsVerified=True, serverAuthorityVerified=True))
+                        for case in cases for actor in range(1, clients + 1)]
+            return dict(status='passed', selection=selection, functional=dict(status='passed'), coverage=coverage,
+                        provenance=dict(verified=True), runtime=dict(status='clean'), execution_issues=[], execution={}, run='/')
+
+        def scenarios(run, action):
+            key = run['selection']['suite'] + '/' + action
+            return ledger._evidence(catalog, [run])[key]['scenarios']
+
+        with patch.object(ledger.report, 'execution_issues', return_value=[]):
+            books = capture('book-controls', ['worn-bag.move-equip', 'world.move-equip'], 1,
+                            book_controls=True, precise_timing=True, equipment_loan_profile=True)
+            rows = scenarios(books, 'source-bound-book-controls')
+            self.assertEqual(rows['move-independent']['mp/toolkit'], 'passed')
+            self.assertEqual(rows['move-independent']['mp/native'], 'not-applicable')
+            self.assertEqual(rows['return-items']['mp/toolkit'], 'passed')
+            self.assertEqual(rows['cancel-active']['mp/toolkit'], 'not-run')
+            self.assertEqual(rows['success-queued']['mp/toolkit'], 'not-run')
+            books['coverage'].pop()
+            self.assertEqual(scenarios(books, 'source-bound-book-controls')['move-independent']['mp/toolkit'], 'not-run')
+
+            peers = capture('queue-transfer-peers', ['disjoint-returns', 'shared-capacity', 'contested-pickup'], 2,
+                            peer_contention_cost=True)
+            rows = scenarios(peers, 'peer-transfers')
+            self.assertEqual(rows['multiplayer-contention']['mp/toolkit'], 'passed')
+            self.assertEqual(rows['capacity']['mp/toolkit'], 'passed')
+            self.assertEqual(rows['success-queued']['mp/toolkit'], 'not-run')
+            self.assertEqual(scenarios(peers, 'independent-pickup')['multiplayer-contention']['mp/toolkit'], 'not-run')
+            peers['coverage'].pop()
+            self.assertEqual(scenarios(peers, 'peer-transfers')['multiplayer-contention']['mp/toolkit'], 'partial')
+
     def test_pass_requires_menu_host_clean_runtime_and_exact_verified_outcomes(self):
         from tools.queue_checks.adapters import food_cooling as cooling
         catalog = {'suites': cooling.definitions()}

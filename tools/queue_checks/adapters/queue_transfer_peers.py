@@ -25,8 +25,16 @@ LIMITS = [
 
 
 def definitions():
-    checks = {name: {case: dict(effectsVerified=True, serverAuthorityVerified=True) for case in CASES}
-              for name in ('success-queued', 'server-authority')}
+    def effects(*cases):
+        return {case: dict(effectsVerified=True, serverAuthorityVerified=True) for case in cases}
+
+    checks = {
+        'success-queued': effects(*CASES),
+        'server-authority': effects(*CASES),
+        'multiplayer-contention': effects('shared-capacity', 'contested-pickup'),
+        'capacity': effects('shared-capacity'),
+        'return-items': effects('disjoint-returns'),
+    }
     return {'queue-transfer-peers': dict(status='ready', clients=2, default_mods=list(MODS), game_inputs=[
         'media/lua/client/ISUI/ISInventoryPaneContextMenu.lua',
         'media/lua/client/TimedActions/ISInventoryTransferAction.lua',
