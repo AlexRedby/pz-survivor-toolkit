@@ -660,43 +660,55 @@ def _enough_color_events(signatures):
 
 
 def _compare_lighting(bakes, probes, intervals):
-    """Compare complete redraws. Even a match covers only the observed inputs, not the output."""
+    """Compare consecutive draws of the same buffer, separately counting back-to-back game steps.
+
+    Matching observed inputs cannot establish identical pixels or removable CPU time.
+    """
+    starts = [int(r['start_ns']) for r in intervals]
     ends = [int(r['end_ns']) for r in intervals]
-    if ends != sorted(ends) or any(int(r['start_ns']) >= int(r['end_ns']) for r in intervals):
+    if any(start >= end or (i and start < ends[i - 1]) for i, (start, end) in enumerate(zip(starts, ends))):
         raise ValueError('Invalid game intervals')
     fast = {i for i, r in enumerate(intervals) if r['phase'] == '2' and float(r['speed_kmh']) >= 60}
     groups = {}
     for token, stage in bakes.items():
-        key = tuple(int(stage[k]) for k in ('chunk_x', 'chunk_y', 'fbo_bottom', 'fbo_top'))
+        x, y, z, lo, hi = (int(stage[k]) for k in ('chunk_x', 'chunk_y', 'level', 'fbo_bottom', 'fbo_top'))
+        if not -32 <= lo <= z <= hi <= 31 or lo // 2 != hi // 2:
+            raise ValueError('Invalid lighting level range')
         start, end = int(stage['start_ns']), int(stage['end_ns'])
         i = bisect_right(ends, start)
-        group = groups.setdefault((i, key), {})
-        z = int(stage['level'])
-        if (i not in fast or start < int(intervals[i]['start_ns']) or end > ends[i] or end < start
-                or z in group or token not in probes):
+        # One B42.23 FBO per pair of floors. Chunk bounds can clip either
+        # end. A clipped or unobserved draw still replaces the same buffer.
+        slot = (x, y, z // 2)
+        bounds, group = groups.setdefault((i, slot), ((lo, hi), {}))
+        if (i not in fast or start < starts[i] or end > ends[i] or end <= start
+                or bounds != (lo, hi) or z in group or token not in probes):
             group[None] = None  # Invalidate this entire group and break its history.
         else:
             group[z] = (probes[token], int(stage['cpu_ns']))
 
     history = {}
-    result = dict(fast_intervals=len(fast), pairs=0, visibility_changes=0, structure_matches=0,
-                  color_event_changes_on_same_structure=0, insufficient_color_events=0, matched=0,
+    adjacent = dict(pairs=0, matched=0, matched_bake_cpu_ns=0)
+    result = dict(fast_intervals=len(fast), adjacent_steps=adjacent, pairs=0, visibility_changes=0,
+                  structure_matches=0, color_event_changes_on_same_structure=0, insufficient_color_events=0, matched=0,
                   classification_changes_on_same_inputs=0, matched_bake_cpu_ns=0)
     streams = LIGHTING_STRUCTURE + LIGHTING_COLORS
-    for (_, key), group in groups.items():
-        previous = history.pop(key, None)
-        lo, hi = key[-2:]
-        if None in group or hi - lo not in (0, 1) or set(group) != set(range(lo, hi + 1)):
+    for (i, slot), ((lo, hi), group) in sorted(groups.items()):
+        previous = history.pop(slot, None)
+        if tuple(group) != tuple(range(lo, hi + 1)):
             continue
-        levels = [group[z][0] for z in sorted(group)]
+        levels = [row for row, _ in group.values()]
         identity = {tuple(r[k] for k in ('player', 'zoom_bits', 'chunk_identity', 'loaded_frame')) for r in levels}
         if len(identity) != 1 or len({r['frame'] for r in levels}) != 1:
             raise ValueError('Inconsistent levels of lighting group')
         signatures = {s: tuple((r[s + '_count'], r[s + '_a'], r[s + '_b']) for r in levels) for s in streams}
-        history[key] = (identity, signatures)
-        if previous is None or previous[0] != identity:
+        context = (lo, hi, identity)
+        history[slot] = (context, signatures, i)
+        if previous is None or previous[0] != context:
             continue
         before = previous[1]
+        consecutive = previous[2] == i - 1 and starts[i] == ends[i - 1]
+        if consecutive:
+            adjacent['pairs'] += 1
         result['pairs'] += 1
         if before['visible'] != signatures['visible']:
             result['visibility_changes'] += 1
@@ -718,7 +730,11 @@ def _compare_lighting(bakes, probes, intervals):
         result['matched'] += 1
         if any(cpu < 0 for _, cpu in group.values()):
             raise ValueError('Missing matched bake CPU time')
-        result['matched_bake_cpu_ns'] += sum(cpu for _, cpu in group.values())
+        cpu_ns = sum(cpu for _, cpu in group.values())
+        result['matched_bake_cpu_ns'] += cpu_ns
+        if consecutive:
+            adjacent['matched'] += 1
+            adjacent['matched_bake_cpu_ns'] += cpu_ns
     if not result['pairs']:
         raise ValueError('No comparable high-speed lighting groups')
     return result

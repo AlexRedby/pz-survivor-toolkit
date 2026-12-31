@@ -956,6 +956,52 @@ class HostDrivingTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises((ValueError, KeyError)):
                 observe(**change)
 
+    @staticmethod
+    def _lighting_probe(frame):
+        probe = dict(player=0, zoom_bits=1, chunk_identity=1, loaded_frame=0, frame=frame)
+        for k in adapter.LIGHTING_STRUCTURE + adapter.LIGHTING_COLORS:
+            probe.update({k + suffix: 1 for suffix in ('_count', '_a', '_b')})
+        probe['floor_vertices_count'] = 2
+        return probe
+
+    def test_lighting_history_follows_buffer_even_when_levels_are_clipped(self):
+        intervals = [dict(phase='2', speed_kmh=60, start_ns=t, end_ns=t+100) for t in range(0, 400, 100)]
+
+        def compare(sequence):
+            bakes, probes = {}, {}
+            for i, levels in enumerate(sequence):
+                for j, (z, lo, hi, observed) in enumerate(levels):
+                    start = i*100 + j*30 + 5
+                    token = len(bakes)
+                    bakes[token] = dict(start_ns=start, end_ns=start+20, cpu_ns=i+1,
+                                        chunk_x=1, chunk_y=2, level=z, fbo_bottom=lo, fbo_top=hi)
+                    if observed:
+                        probes[token] = self._lighting_probe(i)
+            return adapter._compare_lighting(bakes, probes, intervals)
+
+        for base in (0, -2):
+            low = [(base, base, base, True)]
+            high = [(base+1, base+1, base+1, True)]
+            full = [(z, base, base+1, True) for z in (base, base+1)]
+            for middle in (high, low, full[:1], [(base, base, base, False)], low+high):
+                with self.subTest(base=base, middle=middle):
+                    result = compare([full, middle, full, full])
+                    self.assertEqual((result['pairs'], result['matched'], result['matched_bake_cpu_ns']), (1, 1, 8))
+            with self.assertRaisesRegex(ValueError, 'No comparable'):
+                compare([low, high, low])
+
+        # Another slot preserves history but disqualifies adjacency.
+        basement = [(-1, -1, -1, True)]
+        result = compare([basement, [(0, 0, 0, True)], basement, basement])
+        self.assertEqual((result['matched'], result['matched_bake_cpu_ns']), (2, 7))
+        self.assertEqual(result['adjacent_steps'], dict(pairs=1, matched=1, matched_bake_cpu_ns=4))
+        with self.assertRaisesRegex(ValueError, 'Invalid lighting level range'):
+            compare([[(-1, -1, 0, True)]])
+
+        # A missing game interval must not make two observed steps adjacent.
+        intervals[1]['start_ns'] += 1
+        self.assertEqual(compare([basement, basement])['adjacent_steps']['pairs'], 0)
+
     def test_lighting_requires_color_coverage_across_shared_levels(self):
         intervals = [dict(phase='2', speed_kmh=60, start_ns=t, end_ns=t+100) for t in (0, 100)]
         bakes, probes = {}, {}
@@ -963,17 +1009,16 @@ class HostDrivingTests(unittest.TestCase):
             frame, z = divmod(token, 2)
             bakes[token] = dict(start_ns=token*50, end_ns=token*50+20, cpu_ns=10,
                                 chunk_x=1, chunk_y=2, level=z, fbo_bottom=0, fbo_top=1)
-            probes[token] = dict(player=0, zoom_bits=1, chunk_identity=1, loaded_frame=0, frame=frame)
-            for k in adapter.LIGHTING_STRUCTURE + adapter.LIGHTING_COLORS:
-                probes[token].update({k + suffix: 1 for suffix in ('_count', '_a', '_b')})
-            probes[token]['floor_vertices_count'] = 2
+            probes[token] = self._lighting_probe(frame)
 
         def compare():
             return adapter._compare_lighting(bakes, probes, intervals)
 
         self.assertEqual(compare()['matched_bake_cpu_ns'], 20)
         probes[3]['seam_vertices_a'] = 2
-        self.assertEqual(compare()['color_event_changes_on_same_structure'], 1)
+        changed = compare()
+        self.assertEqual(changed['color_event_changes_on_same_structure'], 1)
+        self.assertEqual(changed['adjacent_steps'], dict(pairs=1, matched=0, matched_bake_cpu_ns=0))
         probes[3]['seam_vertices_a'] = 1
         for token, key in ((1, 'seam_vertices_count'), (3, 'floor_vertices_count')):
             probes[token][key] -= 1
