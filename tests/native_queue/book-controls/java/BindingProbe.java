@@ -335,12 +335,16 @@ public final class BindingProbe {
         for (int index = 1; index <= 64; index++) {
             if (!(raw(fields, (double) index) instanceof String name)) return false;
             Object actual = lookup(action, name), expected = lookup(methods, name);
-            if (actual == FOREIGN || expected == FOREIGN || actual instanceof Double number && number.isNaN()) return false;
+            if (unsupportedLifecycleValue(actual) || unsupportedLifecycleValue(expected)) return false;
             if (actual != expected)
                 return name.equals("stop") && actual instanceof LuaClosure && expected instanceof LuaClosure
                         && own(guard, "stop") == actual && own(guard, "original") == expected;
         }
         return false;
+    }
+
+    private static boolean unsupportedLifecycleValue(Object value) {
+        return value == FOREIGN || value instanceof Double number && number.isNaN();
     }
 
     private static boolean inputs(Site site, LuaCallFrame frame, int arguments, Object token) {
@@ -359,7 +363,8 @@ public final class BindingProbe {
             for (int index = 1; index <= 64; index++) {
                 Object field = raw(fields, (double) index);
                 if (field == null) return true;
-                if (!(field instanceof String name) || lookup(owner, name) == FOREIGN || lookup(methods, name) == FOREIGN) return false;
+                if (!(field instanceof String name) || unsupportedLifecycleValue(lookup(owner, name))
+                        || unsupportedLifecycleValue(lookup(methods, name))) return false;
             }
             return false;
         }

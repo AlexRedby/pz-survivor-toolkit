@@ -113,6 +113,9 @@ public final class BindingProbeChecks {
                 assert(check(foreignClass,{})) -- Strict eligibility fails; original Lua succeeds.
             end
             local original=pairs
+            callbacks.evaluateCancel=function()
+                assert(not check({Type=current.Type, perform=0/0},matching))
+            end
             callbacks.previewMove=function()
                 pairs=function(value)return original(value)end
                 local ok=check(current,matching)
@@ -123,8 +126,11 @@ public final class BindingProbeChecks {
             local a=result.entrypoints.evaluateMove
             assert(a.Class.factoryCalls==0 and a.Class.hits==1 and a.Class.fallbacks==2 and a.Class.inputRejected==1)
             assert(a.ClassLifecycle.hits==1 and a.ClassLifecycle.inputRejected==1)
+            local invalid=result.entrypoints.evaluateCancel
+            assert(invalid.Class.hits==1 and invalid.ClassLifecycle.inputRejected==1 and invalid.ClassLifecycle.eligible==0)
             assert(result.entrypoints.previewMove.Class.environmentRejected==1)
             assert(result.restored and check(current,matching))
+            callbacks.evaluateCancel=function()end
             callbacks.evaluateMove=function()error('expected failed probe callback')end
             assert(not pcall(bookControlsBindingProbe,callbacks))
             assert(pairs==original and check(current,matching)) -- Error restored original upvalues and constants.
