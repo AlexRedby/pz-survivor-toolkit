@@ -18,7 +18,8 @@ class HandoffTests(unittest.TestCase):
               ('render', 27, 39), ('cell', 28, 29),
               ('render', 65, 81), ('cell', 66, 70), ('ui_render', 71, 75)]
 
-    def estimate(self, swaps, stages=None, log=None, *, omit_cycle=None, bakes=(), cell_cpu=None):
+    def estimate(self, swaps, stages=None, log=None, *, omit_cycle=None, bakes=(), cell_cpu=None,
+                 peak_order=None):
         rows = [dict(channel='game', phase='2', start_ns=a, end_ns=b) for a, b in self.steps]
         rows.extend(dict(channel='game_interval', phase='2', start_ns=self.steps[i-1][1] if i else -2,
                          end_ns=b) for i, (a, b) in enumerate(self.steps) if i != omit_cycle)
@@ -28,7 +29,12 @@ class HandoffTests(unittest.TestCase):
                   for name, a, b in (self.stages if stages is None else stages))
         spans, levels = [], [] if bakes is not None else None
         host_pacing.replay_stage_costs([*events, *(bakes or ())], [], rows, render_spans=spans, bakes=levels)
-        return host_handoff.estimate(self.log if log is None else log, rows, spans, peaks, bakes=levels, cell_cpu=cell_cpu)
+        log = self.log if log is None else log
+        if peak_order is not None:
+            selected = [peaks[i] for i in peak_order]
+            windows = [dict(p, from_tiles=50) for p in peaks]
+            return compare._replay_handoff(log, rows, spans, selected, windows, levels, cell_cpu)
+        return host_handoff.estimate(log, rows, spans, peaks, bakes=levels, cell_cpu=cell_cpu)
 
     def test_bursts_belong_to_the_submitted_step_even_before_the_swap(self):
         rows = [dict(channel='game', phase='2', start_ns=a, end_ns=b, cpu_start_ns=a, cpu_end_ns=b)
@@ -119,6 +125,68 @@ class HandoffTests(unittest.TestCase):
             self.assertIsNone(group['cpu_ns'])
             self.assertIsNone(group['cpu_by_flag_ns'][label])
             self.assertEqual(group['cpu_by_flag_ns']['lighting_only'], 1)
+
+    def test_sustained_levels_match_route_mix_and_pool_all_level_calls(self):
+        # The first sector has two reference steps per delayed step, the second one per two.
+        # The third has no reference. Its extra levels must not bias either matched band.
+        windows, steps = [], []
+
+        def add(sector, ms, count, cpu_us):
+            end = (windows[-1]['end_ns'] if windows else 0) + ms * 1_000_000
+            window = dict(start_ns=end - ms * 1_000_000, end_ns=end, from_tiles=sector)
+            windows.append(window)
+            cpu = cpu_us * 1000
+            levels = dict(status='complete', levels=count, cpu_ns=cpu, cpu_by_flag_ns={'create': cpu})
+            steps.append(dict(window, frame_cell_cpu_ns=cpu, frame_bakes=levels))
+
+        add(50, 33, 0, 0)
+        add(50, 15, 2, 200)
+        add(50, 50, 4, 800)
+        add(100, 25, 4, 400)
+        add(100, 34, 1, 100)
+        add(100, 44, 1, 100)
+        add(150, 37, 80, 8000)
+        add(150, 51, 60, 6000)
+        report = compare._sustained_levels(dict(status='inferred', intervals=steps), windows)
+        self.assertEqual(report['up_to_33_ms']['levels_per_step'], 2)
+        medium = report['over_33_to_50_ms']
+        self.assertEqual((medium['steps'], medium['matched']['steps']), (4, 3))
+        self.assertEqual(medium['matched']['levels_per_step'], 2)
+        self.assertAlmostEqual(medium['matched']['cpu_us_per_level'], 1000 / 6)
+        reference = medium['matched_reference']
+        self.assertEqual(reference['levels_per_step'], 3)
+        self.assertAlmostEqual(reference['cpu_ms_per_step_by_flag']['create'], .3)
+        self.assertEqual(reference['cpu_us_per_level'], 100)
+        self.assertEqual(report['over_50_ms'], dict(steps=1, matched=None, matched_reference=None))
+
+    def test_sustained_replay_preserves_peak_order_and_requires_a_working_probe(self):
+        swaps = [30, 60, 63, 140]
+        cells = {(15, 19): 3, (28, 29): 1, (66, 70): 1}
+        intervals = self.estimate(swaps, cell_cpu=cells)['intervals']
+        peaks, summary = self.estimate(swaps, cell_cpu=cells, peak_order=[2, 0])
+        self.assertEqual(peaks['intervals'], [intervals[2], intervals[0]])
+        self.assertEqual(summary['up_to_33_ms']['steps'], 3)
+        unobserved = self.log.replace('cleanVisits=5', 'cleanVisits=0')
+        replay, missing = self.estimate(swaps, cell_cpu=cells, peak_order=[2, 0], log=unobserved)
+        self.assertEqual(replay, peaks)
+        self.assertEqual(missing['reason'], 'missing_level_observations')
+
+    def test_sustained_level_summary_never_drops_missing_or_invalid_steps(self):
+        windows = [dict(from_tiles=50)] * 3
+
+        def summary(**kwargs):
+            result = self.estimate([30, 60, 63, 140], **kwargs)
+            return compare._sustained_levels(result, windows)
+
+        cells = {(15, 19): 3, (28, 29): 1, (66, 70): 1}
+        base = summary(cell_cpu=cells)['up_to_33_ms']
+        self.assertEqual(base['levels_per_step'], 0)
+        self.assertIsNone(base['cpu_us_per_level'])
+        self.assertEqual(summary(bakes=None)['reason'], 'missing_level_columns')
+        self.assertEqual(summary()['reason'], 'inconsistent_or_missing_level_cpu')
+        incomplete = self.estimate([30, 60, 63], cell_cpu=cells)
+        self.assertEqual(compare._sustained_levels(incomplete, windows)['reason'],
+                         'incomplete_sustained_handoff')
 
     def test_fifo_edges_and_signed_change(self):
         # The second render finishes before the first swap. The third cannot

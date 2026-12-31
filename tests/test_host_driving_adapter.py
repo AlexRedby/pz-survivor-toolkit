@@ -431,6 +431,10 @@ class HostDrivingTests(unittest.TestCase):
                     for a, b in zip(times, times[1:]))
         sectors = host_motion.windows(rows, '', '7', '0', 1000)['sectors']
         result = host_pacing.summarize(rows, sectors)
+        replay = host_pacing.summarize(rows, sectors, include_sustained_windows=True)
+        self.assertEqual(replay.pop('sustained_windows'),
+                         [dict(start_ns=25*ms, end_ns=90*ms, from_tiles=50)])
+        self.assertEqual(result, replay)
         self.assertEqual(result['fast']['max_ms'], 85)
         self.assertEqual([w['interval_ms'] for w in result['slowest_sustained']], [65])
         self.assertEqual(result['sustained']['intervals'], 1)
@@ -500,6 +504,7 @@ class HostDrivingTests(unittest.TestCase):
         pacing = data['evidence']['timing']['client']['swap_pacing']
         replay = matching.diagnose(self.root)
         self.assertEqual(replay['render_handoff']['status'], 'unavailable')
+        self.assertEqual(replay['sustained_levels']['status'], 'unavailable')
         self.assertEqual(replay['slowdown'], data['evidence']['motion']['slowdown'])
         self.assertEqual([s['from_tiles'] for s in replay['game_step_medians']['sectors']],
                          [s['from_tiles'] for s in data['evidence']['motion']['sectors']])

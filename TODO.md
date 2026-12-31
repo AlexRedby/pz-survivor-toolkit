@@ -20,7 +20,7 @@
 
 ## Driving performance on 42.23.0
 
-- [ ] For the next matched fast straight and urban drive, align `pz.trial.Frame` intervals with CapFrameX within clock uncertainty. Compare calls and cost per `IsoChunk.doLoadGridsquare` and dirty level during render waits. Separate `pz.trial.Asset` loads and inclusive loot, and check SP and menu Host authority separately.
+- [ ] On matched fast straight and urban drives, separate 33–50 ms intervals from those over 50 ms. Align `pz.trial.Frame` with CapFrameX within clock uncertainty. Compare calls and CPU per `IsoChunk.doLoadGridsquare` and dirty level during render waits. Cross-check level volume and flag groups against `sustained_levels` in [Host replay](tools/compare_host_drives.py). Separate `pz.trial.Asset` loads and inclusive loot, and check SP and menu Host authority separately.
 - [ ] For a migration or trailer peak, compare matched first uses by group, species and child type with the missing-root filter active. Separate directory resolution within `AnimationSet.Load` from parsing and `ActionGroup.load`. Preserve native spawn order and callbacks.
 - [ ] Requalify the legacy IsoLot, translucent-square, pending world-item texture and outline-shader experiments separately on current native inputs before adding them to the current Windows optimizer profile. Keep the pinned 42.21 overlay and its previous measurements as historical controls.
 

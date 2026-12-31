@@ -165,6 +165,73 @@ def _submitted_work(handoff, log, rows, stages, client):
         item['frame_bursts'] = submitted[item['game_start_ns']]
 
 
+def _level_means(samples):
+    """Weights standardize the reference steps, including steps with no level calls."""
+    weight = sum(w for _, w in samples)
+    levels = sum(r['levels'] * w for r, w in samples)
+    cpu = sum(r['cpu_ns'] * w for r, w in samples)
+    by_flag = {flag: sum(r['cpu_by_flag_ns'][flag] * w for r, w in samples) / weight / 1e6
+               for flag in samples[0][0]['cpu_by_flag_ns']}
+    return dict(steps=len(samples), levels_per_step=levels / weight, cpu_ms_per_step=cpu / weight / 1e6,
+                cpu_us_per_level=cpu / levels / 1e3 if levels else None, cpu_ms_per_step_by_flag=by_flag)
+
+
+def _sustained_levels(handoff, windows):
+    """Compare whole submitted steps at the same route mix. Never select by peak rank."""
+    if handoff['status'] != 'inferred':
+        return dict(status='unavailable', reason=handoff['reason'])
+    intervals = handoff['intervals']
+    if len(intervals) != len(windows):
+        return dict(status='unavailable', reason='incomplete_sustained_handoff')
+
+    sectors = {}
+    for step, window in zip(intervals, windows):
+        levels = step['frame_bakes']
+        if levels['status'] != 'complete':
+            return dict(status='unavailable', reason=levels['reason'])
+        cell_cpu = step.get('frame_cell_cpu_ns')
+        if levels['cpu_ns'] is None or cell_cpu is None or levels['cpu_ns'] > cell_cpu:
+            return dict(status='unavailable', reason='inconsistent_or_missing_level_cpu')
+        duration = step['end_ns'] - step['start_ns']
+        band = 2 if duration > motion.LONG_NS else 1 if duration > 33_000_000 else 0
+        sectors.setdefault(window['from_tiles'], ([], [], []))[band].append(levels)
+
+    def compare_band(index):
+        slow, reference = [], []
+        total = sum(len(groups[index]) for groups in sectors.values())
+        for groups in sectors.values():
+            base, delayed = groups[0], groups[index]
+            if base and delayed:
+                slow.extend((item, 1) for item in delayed)
+                reference.extend((item, len(delayed) / len(base)) for item in base)
+        return dict(steps=total, matched=_level_means(slow) if slow else None,
+                    matched_reference=_level_means(reference) if slow else None)
+
+    base = [(item, 1) for groups in sectors.values() for item in groups[0]]
+    return dict(status='inferred', up_to_33_ms=_level_means(base) if base else None,
+                over_33_to_50_ms=compare_band(1), over_50_ms=compare_band(2),
+                note='Complete sustained swaps. Each whole submitted step belongs to the sector '
+                     'at the swap midpoint. Matched comparisons use only sectors containing both '
+                     'bands and weight steps up to 33 ms to the delayed sector mix. Step counts '
+                     'are unweighted. CPU per level pools all calls. Flags apply to complete '
+                     'level groups. CPU time does not measure removable swap delay.')
+
+
+def _replay_handoff(log, rows, spans, peaks, sustained, bakes, cells):
+    handoff = host_handoff.estimate(log, rows, spans, sustained, bakes=bakes, cell_cpu=cells)
+    levels = _sustained_levels(handoff, sustained)
+    if handoff['status'] == 'inferred':
+        # No dirty levels can be real. Require evidence that the level hook still ran.
+        if bakes == [] and not re.search(r'\[HOST_DRIVE\] STAGES .*?\bcleanVisits=[1-9]\d*\b', log):
+            levels = dict(status='unavailable', reason='missing_level_observations')
+        # Keep the peak-only API, including its original ordering and completeness rules.
+        by_end = {item['end_ns']: item for item in handoff['intervals']}
+        handoff['intervals'] = [by_end[p['end_ns']] for p in peaks if p['end_ns'] in by_end]
+        if not handoff['intervals']:
+            handoff = dict(status='unavailable', reason='no_complete_pair', intervals=[])
+    return handoff, levels
+
+
 def diagnose(root):
     """Replay the actual intervals. A legacy top ten alone cannot recover the sustained peaks."""
     _, evidence = _verified(root)
@@ -185,7 +252,7 @@ def diagnose(root):
         if prior != expected:
             raise ValueError('Speed drop differs from the original capture')
     client = evidence['timing']['client']
-    pacing = host_pacing.summarize(rows, sectors)
+    pacing = host_pacing.summarize(rows, sectors, include_sustained_windows=True)
     windows = pacing['slowest_sustained']
     spans, bursts, cells = [], [], {}
 
@@ -208,13 +275,13 @@ def diagnose(root):
     original = client['swap_pacing']
     if 'slowest_sustained' in original and windows != original['slowest_sustained']:
         raise ValueError('Sustained peaks differ from the original capture')
-    handoff = host_handoff.estimate(log, rows, spans, windows, bakes=bakes, cell_cpu=cells)
+    handoff, levels = _replay_handoff(log, rows, spans, windows, pacing['sustained_windows'], bakes, cells)
     _submitted_work(handoff, log, rows, bursts, client)
     return dict(source='exploratory reconstruction' if saved is None else 'replayed from recorded sectors',
                 sustained_kmh=motion.FAST_KMH, threshold_ms=motion.LONG_NS / 1e6, slowdown=dip,
                 sustained=pacing['sustained'], sustained_coverage=pacing['sustained_coverage'],
                 slowest_sustained=windows, stage_costs=costs,
-                render_handoff=handoff,
+                render_handoff=handoff, sustained_levels=levels,
                 game_step_medians=_step_medians(rows, sectors),
                 note='Swap completion intervals only. Non-CPU minima use measured game-step overlaps. '
                      'Stage costs estimate game-thread CPU from the current CSV and adjacent frame '

@@ -40,7 +40,7 @@ def peaks(pacing):
     return pacing['slowest_fast'] + pacing.get('slowest_sustained', [])
 
 
-def summarize(rows, sectors=None):
+def summarize(rows, sectors=None, *, include_sustained_windows=False):
     """Client swapBuffers completion intervals, not monitor presentation times."""
     fast_kmh = host_motion.FAST_KMH
     previous = None
@@ -72,6 +72,15 @@ def summarize(rows, sectors=None):
         sustained, coverage = _sustained(samples, sectors)
         result.update(sustained=host_motion.describe_swaps([s[0] for s in sustained]),
                       sustained_coverage=coverage, slowest_sustained=_slowest(sustained))
+        if include_sustained_windows:
+            # Offline replay only. Keep the saved pacing report small and unchanged.
+            result['sustained_windows'] = []
+            for duration, _, end in sustained:
+                start = end - duration
+                midpoint = (start + end) // 2
+                sector = next(s for s in sectors if s['start_ns'] <= midpoint < s['end_ns'])
+                result['sustained_windows'].append(dict(start_ns=start, end_ns=end,
+                                                        from_tiles=sector['from_tiles']))
 
     windows = peaks(result)
     last_frame = None
