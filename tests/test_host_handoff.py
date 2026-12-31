@@ -130,6 +130,7 @@ class HandoffTests(unittest.TestCase):
         # The first sector has two reference steps per delayed step, the second one per two.
         # The third has no reference. Its extra levels must not bias either matched band.
         windows, steps = [], []
+        games = [dict(phase='2', channel='game', start_ns=-1, end_ns=0)]
 
         def add(sector, ms, count, cpu_us):
             end = (windows[-1]['end_ns'] if windows else 0) + ms * 1_000_000
@@ -137,7 +138,11 @@ class HandoffTests(unittest.TestCase):
             windows.append(window)
             cpu = cpu_us * 1000
             levels = dict(status='complete', levels=count, cpu_ns=cpu, cpu_by_flag_ns={'create': cpu})
-            steps.append(dict(window, frame_cell_cpu_ns=cpu, frame_bakes=levels))
+            start = window['start_ns']
+            steps.append(dict(window, frame_cell_cpu_ns=cpu, frame_bakes=levels, game_start_ns=start,
+                              previous_game_start_ns=games[-1]['start_ns'], delay_change_ns=[0, 0]))
+            games.append(dict(phase='2', channel='game', start_ns=start, end_ns=end,
+                              cpu_start_ns=start, cpu_end_ns=start + cpu))
 
         add(50, 33, 0, 0)
         add(50, 15, 2, 200)
@@ -147,7 +152,7 @@ class HandoffTests(unittest.TestCase):
         add(100, 44, 1, 100)
         add(150, 37, 80, 8000)
         add(150, 51, 60, 6000)
-        report = compare._sustained_levels(dict(status='inferred', intervals=steps), windows)
+        report = compare._sustained_levels(dict(status='inferred', intervals=steps), windows, games)
         self.assertEqual(report['up_to_33_ms']['levels_per_step'], 2)
         medium = report['over_33_to_50_ms']
         self.assertEqual((medium['steps'], medium['matched']['steps']), (4, 3))
@@ -157,7 +162,59 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(reference['levels_per_step'], 3)
         self.assertAlmostEqual(reference['cpu_ms_per_step_by_flag']['create'], .3)
         self.assertEqual(reference['cpu_us_per_level'], 100)
+        self.assertAlmostEqual(reference['timing_ms']['swap'], (24 + 2 * 25) / 3)
+        self.assertAlmostEqual(reference['timing_ms']['game_cpu'], .3)
+        self.assertAlmostEqual(reference['timing_ms']['cell_cpu_excluding_levels'], 0)
         self.assertEqual(report['over_50_ms'], dict(steps=1, matched=None, matched_reference=None))
+
+    def test_matched_timing_keeps_signed_changes_and_the_immediate_predecessor(self):
+        # The middle swap finishes just three units after the previous swap despite a
+        # 16-unit game step. Its predecessor lies outside the selected road.
+        cells = {(15, 19): 3, (28, 29): 3, (66, 70): 2}
+        report = self.estimate([30, 60, 63, 140], cell_cpu=cells)
+        steps = report['intervals'][1:]
+        games = [dict(channel='game', phase='2', start_ns=a, end_ns=b, cpu_start_ns=a, cpu_end_ns=a + 10)
+                 for a, b in self.steps]
+
+        def summary(selected):
+            handoff = dict(status='inferred', intervals=selected)
+            return compare._sustained_levels(handoff, [dict(from_tiles=50)] * len(selected),
+                                             games)['up_to_33_ms']
+
+        timing = summary(steps[:1])['timing_ms']
+        self.assertAlmostEqual(timing['swap_offset_change'] * 1e6, -13)
+        self.assertAlmostEqual(timing['publication_to_swap_change_min'] * 1e6, -17)
+        self.assertAlmostEqual(timing['publication_to_swap_change_max'] * 1e6, -2)
+        timing = summary(steps)['timing_ms']
+        self.assertAlmostEqual(timing['between_steps'] * 1e6, 11)
+        self.assertAlmostEqual(timing['game_cpu_outside_cell'] * 1e6, 7.5)
+        self.assertAlmostEqual(timing['swap'], sum(timing[k] for k in (
+            'game_cpu', 'game_wall_minus_cpu', 'between_steps', 'swap_offset_change')))
+
+        # A CPU read slightly after frameStep exit can exceed the wall delta.
+        # Its signed residual must survive weighting. A read past the next step cannot.
+        games[2]['cpu_end_ns'] = 43
+        timing = summary(steps[:1])['timing_ms']
+        self.assertAlmostEqual(timing['game_wall_minus_cpu'] * 1e6, -1)
+        self.assertAlmostEqual(timing['max_cpu_overrun'] * 1e6, 1)
+        games[2]['cpu_end_ns'] = 65
+        self.assertIsNone(summary(steps[:1])['timing_ms'])
+        games[2]['cpu_end_ns'] = 36
+
+        # Invalid clocks on just one step must not silently change the comparison mix.
+        for invalid in (-1, 65, 92):
+            games[-1]['cpu_end_ns'] = invalid
+            group = summary(steps)
+            self.assertIsNone(group['timing_ms'])
+            self.assertEqual((group['steps'], group['levels_per_step']), (2, 0))
+
+        # A later phase supplies a clock boundary, never a step in the selected band.
+        games[-1]['cpu_end_ns'] = 84
+        self.assertIsNone(summary(steps)['timing_ms'])
+        games.append(dict(phase='3', channel='game', start_ns=86, end_ns=90))
+        bounded = summary(steps)
+        self.assertEqual(bounded['steps'], 2)
+        self.assertAlmostEqual(bounded['timing_ms']['max_cpu_overrun'] * 1e6, 1)
 
     def test_sustained_replay_preserves_peak_order_and_requires_a_working_probe(self):
         swaps = [30, 60, 63, 140]

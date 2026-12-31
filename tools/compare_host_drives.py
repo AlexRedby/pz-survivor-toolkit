@@ -165,6 +165,32 @@ def _submitted_work(handoff, log, rows, stages, client):
         item['frame_bursts'] = submitted[item['game_start_ns']]
 
 
+def _step_timing(step, games, next_start):
+    """Use the immediate predecessor, even if it was outside the selected road or band."""
+    start = step.get('game_start_ns')
+    game = games.get(start)
+    previous = games.get(step.get('previous_game_start_ns'))
+    if game is None or previous is None:
+        return None
+    end, prior_end = int(game['end_ns']), int(previous['end_ns'])
+    before, after = int(game.get('cpu_start_ns', -1)), int(game.get('cpu_end_ns', -1))
+    cpu = after - before
+    cell = step['frame_cell_cpu_ns']
+    # The thread CPU read follows its wall timestamp. Even a valid delta can exceed
+    # elapsed by a few microseconds. The next frameStep bounds the final read.
+    if (prior_end > start or before < 0 or int(previous.get('cpu_end_ns', -1)) > before
+            or not cell <= cpu <= next_start.get(start, end) - start):
+        return None
+    swap = step['end_ns'] - step['start_ns']
+    # S[i] - S[i-1] = E[i] - E[i-1] + change in (S - E). E is frameStep exit,
+    # not publication. The separately inferred publication bounds can differ.
+    low, high = step['delay_change_ns']
+    return dict(swap=swap, game_cpu=cpu, cell_cpu_excluding_levels=cell - step['frame_bakes']['cpu_ns'],
+                game_cpu_outside_cell=cpu - cell, game_wall_minus_cpu=end - start - cpu,
+                between_steps=start - prior_end, swap_offset_change=swap - (end - prior_end),
+                publication_to_swap_change_min=low, publication_to_swap_change_max=high)
+
+
 def _level_means(samples):
     """Weights standardize the reference steps, including steps with no level calls."""
     weight = sum(w for _, w in samples)
@@ -172,11 +198,19 @@ def _level_means(samples):
     cpu = sum(r['cpu_ns'] * w for r, w in samples)
     by_flag = {flag: sum(r['cpu_by_flag_ns'][flag] * w for r, w in samples) / weight / 1e6
                for flag in samples[0][0]['cpu_by_flag_ns']}
-    return dict(steps=len(samples), levels_per_step=levels / weight, cpu_ms_per_step=cpu / weight / 1e6,
+    # Never average a smaller cohort just because a game clock was unavailable.
+    timing = None
+    if all(r['timing_ns'] is not None for r, _ in samples):
+        timing = {k: sum(r['timing_ns'][k] * w for r, w in samples) / weight / 1e6
+                  for k in samples[0][0]['timing_ns']}
+        timing['max_cpu_overrun'] = max(0, -min(r['timing_ns']['game_wall_minus_cpu']
+                                               for r, _ in samples)) / 1e6
+    return dict(steps=len(samples), timing_ms=timing, levels_per_step=levels / weight,
+                cpu_ms_per_step=cpu / weight / 1e6,
                 cpu_us_per_level=cpu / levels / 1e3 if levels else None, cpu_ms_per_step_by_flag=by_flag)
 
 
-def _sustained_levels(handoff, windows):
+def _sustained_levels(handoff, windows, rows=()):
     """Compare whole submitted steps at the same route mix. Never select by peak rank."""
     if handoff['status'] != 'inferred':
         return dict(status='unavailable', reason=handoff['reason'])
@@ -184,6 +218,9 @@ def _sustained_levels(handoff, windows):
     if len(intervals) != len(windows):
         return dict(status='unavailable', reason='incomplete_sustained_handoff')
 
+    # The handoff selects phase 2. A later phase may still bound its final CPU read.
+    games = {int(r['start_ns']): r for r in rows if r['channel'] == 'game'}
+    next_start = dict(zip(games, list(games)[1:]))
     sectors = {}
     for step, window in zip(intervals, windows):
         levels = step['frame_bakes']
@@ -194,7 +231,8 @@ def _sustained_levels(handoff, windows):
             return dict(status='unavailable', reason='inconsistent_or_missing_level_cpu')
         duration = step['end_ns'] - step['start_ns']
         band = 2 if duration > motion.LONG_NS else 1 if duration > 33_000_000 else 0
-        sectors.setdefault(window['from_tiles'], ([], [], []))[band].append(levels)
+        sample = dict(levels, timing_ns=_step_timing(step, games, next_start))
+        sectors.setdefault(window['from_tiles'], ([], [], []))[band].append(sample)
 
     def compare_band(index):
         slow, reference = [], []
@@ -214,12 +252,19 @@ def _sustained_levels(handoff, windows):
                      'at the swap midpoint. Matched comparisons use only sectors containing both '
                      'bands and weight steps up to 33 ms to the delayed sector mix. Step counts '
                      'are unweighted. CPU per level pools all calls. Flags apply to complete '
-                     'level groups. CPU time does not measure removable swap delay.')
+                     'level groups. CPU time does not measure removable swap delay. '
+                     'timing_ms reports means for the same steps, or null for unusable clocks. '
+                     'CPU reads follow wall timestamps. Keep the signed residual and report '
+                     'the largest clock excess separately as max_cpu_overrun. '
+                     'swap = game_cpu + game_wall_minus_cpu + between_steps + swap_offset_change. '
+                     'swap_offset_change compares swap completion minus frameStep exit on '
+                     'successive steps. Publication bounds use the earlier scene handoff. '
+                     'Cell and level CPU are already included in game CPU.')
 
 
 def _replay_handoff(log, rows, spans, peaks, sustained, bakes, cells):
     handoff = host_handoff.estimate(log, rows, spans, sustained, bakes=bakes, cell_cpu=cells)
-    levels = _sustained_levels(handoff, sustained)
+    levels = _sustained_levels(handoff, sustained, rows)
     if handoff['status'] == 'inferred':
         # No dirty levels can be real. Require evidence that the level hook still ran.
         if bakes == [] and not re.search(r'\[HOST_DRIVE\] STAGES .*?\bcleanVisits=[1-9]\d*\b', log):
