@@ -1154,6 +1154,310 @@
       }
     },
     {
+      "id": "queue-observer-sp-control",
+      "suite": "book-controls",
+      "case": "worn-bag.header-cancel,world.header-cancel,world.move-volume-device-only",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Compare the observation and cancellation of the same active readers separately from binding and equipment diagnostics.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "active_edit_observation": true
+      }
+    },
+    {
+      "id": "queue-observer-sp",
+      "suite": "book-controls",
+      "case": "worn-bag.header-cancel,world.header-cancel,world.move-volume-device-only",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-observer-sp-control",
+      "boundary": "Compare the observation and cancellation of the same active readers separately from binding and equipment diagnostics.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "active_edit_observation": true
+      }
+    },
+    {
+      "id": "queue-observer-host-control",
+      "suite": "book-controls",
+      "case": "worn-bag.header-cancel,world.header-cancel,world.move-volume-device-only",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Compare the observation and cancellation of the same active readers separately from binding and equipment diagnostics.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "active_edit_observation": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-observer-host",
+      "suite": "book-controls",
+      "case": "worn-bag.header-cancel,world.header-cancel,world.move-volume-device-only",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-observer-host-control",
+      "boundary": "Compare the observation and cancellation of the same active readers separately from binding and equipment diagnostics.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "active_edit_observation": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-proof-sp-control",
+      "suite": "book-controls",
+      "case": "worn-bag.header-cancel,world.move-volume,world.move-volume-device-only",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Trace transfer and device checks separately. Restore the original functions before timing queue decisions.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "active_edit_observation": true,
+        "native_binding_probe": true,
+        "require_native_bindings": true,
+        "require_extended_native_bindings": true
+      }
+    },
+    {
+      "id": "queue-proof-sp",
+      "suite": "book-controls",
+      "case": "worn-bag.header-cancel,world.move-volume,world.move-volume-device-only",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-proof-sp-control",
+      "boundary": "Trace transfer and device checks separately. Restore the original functions before timing queue decisions.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "active_edit_observation": true,
+        "native_binding_probe": true,
+        "require_native_bindings": true,
+        "require_extended_native_bindings": true
+      }
+    },
+    {
+      "id": "queue-proof-host-control",
+      "suite": "book-controls",
+      "case": "worn-bag.header-cancel,world.move-volume,world.move-volume-device-only",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Trace transfer and device checks separately. Restore the original functions before timing queue decisions.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "active_edit_observation": true,
+        "native_binding_probe": true,
+        "require_native_bindings": true,
+        "require_extended_native_bindings": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-proof-host",
+      "suite": "book-controls",
+      "case": "worn-bag.header-cancel,world.move-volume,world.move-volume-device-only",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-proof-host-control",
+      "boundary": "Trace transfer and device checks separately. Restore the original functions before timing queue decisions.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "active_edit_observation": true,
+        "native_binding_probe": true,
+        "require_native_bindings": true,
+        "require_extended_native_bindings": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-loan-sp-control",
+      "suite": "book-controls",
+      "case": "worn-bag.move-equip,world.move-equip",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use fresh equipment and separately earned book returns for the measured moves.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "equipment_loan_profile": true
+      }
+    },
+    {
+      "id": "queue-loan-sp",
+      "suite": "book-controls",
+      "case": "worn-bag.move-equip,world.move-equip",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-loan-sp-control",
+      "boundary": "Use fresh equipment and separately earned book returns for the measured moves.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "equipment_loan_profile": true
+      }
+    },
+    {
+      "id": "queue-loan-host-control",
+      "suite": "book-controls",
+      "case": "worn-bag.move-equip,world.move-equip",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Use fresh equipment and separately earned book returns for the measured moves.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "equipment_loan_profile": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-loan-host",
+      "suite": "book-controls",
+      "case": "worn-bag.move-equip,world.move-equip",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-loan-host-control",
+      "boundary": "Use fresh equipment and separately earned book returns for the measured moves.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "precise_timing": true,
+        "equipment_loan_profile": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-book-sp-control",
+      "suite": "book-controls",
+      "case": "root.header-cancel,root.move-equip,root.move-volume,worn-bag.reader-child-cancel,world.reader-child-cancel,worn-bag.return-child-cancel,world.return-child-cancel",
+      "kind": "sp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Cancel reading and the pending return separately. Check the saved page, the final book location and the equipped item.",
+      "options": {
+        "book_controls": true
+      }
+    },
+    {
+      "id": "queue-book-sp",
+      "suite": "book-controls",
+      "case": "root.header-cancel,root.move-equip,root.move-volume,worn-bag.reader-child-cancel,world.reader-child-cancel,worn-bag.return-child-cancel,world.return-child-cancel",
+      "kind": "sp",
+      "language": "EN",
+      "control_job": "queue-book-sp-control",
+      "boundary": "Cancel reading and the pending return separately. Check the saved page, the final book location and the equipped item.",
+      "options": {
+        "book_controls": true
+      }
+    },
+    {
+      "id": "queue-book-host-control",
+      "suite": "book-controls",
+      "case": "root.header-cancel,root.move-equip,root.move-volume,worn-bag.reader-child-cancel,world.reader-child-cancel,worn-bag.return-child-cancel,world.return-child-cancel",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Cancel reading and the pending return separately. Check the saved page, the final book location and the equipped item.",
+      "options": {
+        "book_controls": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-book-host",
+      "suite": "book-controls",
+      "case": "root.header-cancel,root.move-equip,root.move-volume,worn-bag.reader-child-cancel,world.reader-child-cancel,worn-bag.return-child-cancel,world.return-child-cancel",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-book-host-control",
+      "boundary": "Cancel reading and the pending return separately. Check the saved page, the final book location and the equipped item.",
+      "options": {
+        "book_controls": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-contention-host-control",
+      "suite": "queue-transfer-peers",
+      "case": "disjoint-returns,shared-capacity,contested-pickup",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Two real players compete for a shared container or item after an independent baseline.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "peer_contention_cost": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-contention-host",
+      "suite": "queue-transfer-peers",
+      "case": "disjoint-returns,shared-capacity,contested-pickup",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-contention-host-control",
+      "boundary": "Two real players compete for a shared container or item after an independent baseline.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "peer_contention_cost": true,
+        "mp_host": true
+      }
+    },
+    {
       "id": "queue-magazine-sp-control",
       "suite": "magazine-unload",
       "case": "bulk",
@@ -2357,6 +2661,14 @@
       "queue-cold-move-sp",
       "queue-panel-sp",
       "queue-cold-return-sp",
+      "queue-observer-sp-control",
+      "queue-observer-sp",
+      "queue-proof-sp-control",
+      "queue-proof-sp",
+      "queue-loan-sp-control",
+      "queue-loan-sp",
+      "queue-book-sp-control",
+      "queue-book-sp",
       "queue-magazine-sp-control",
       "queue-magazine-sp",
       "queue-consumption-sp-control",
@@ -2424,6 +2736,16 @@
       "queue-cold-move-host",
       "queue-panel-host",
       "queue-cold-return-host",
+      "queue-observer-host-control",
+      "queue-observer-host",
+      "queue-proof-host-control",
+      "queue-proof-host",
+      "queue-loan-host-control",
+      "queue-loan-host",
+      "queue-book-host-control",
+      "queue-book-host",
+      "queue-contention-host-control",
+      "queue-contention-host",
       "queue-magazine-host-control",
       "queue-magazine-host",
       "queue-pickup-host-control",
@@ -2534,6 +2856,24 @@
       "queue-panel-host",
       "queue-cold-return-sp",
       "queue-cold-return-host",
+      "queue-observer-sp-control",
+      "queue-observer-sp",
+      "queue-observer-host-control",
+      "queue-observer-host",
+      "queue-proof-sp-control",
+      "queue-proof-sp",
+      "queue-proof-host-control",
+      "queue-proof-host",
+      "queue-loan-sp-control",
+      "queue-loan-sp",
+      "queue-loan-host-control",
+      "queue-loan-host",
+      "queue-book-sp-control",
+      "queue-book-sp",
+      "queue-book-host-control",
+      "queue-book-host",
+      "queue-contention-host-control",
+      "queue-contention-host",
       "queue-magazine-sp-control",
       "queue-magazine-sp",
       "queue-magazine-host-control",
@@ -2613,6 +2953,24 @@
       "queue-panel-host",
       "queue-cold-return-sp",
       "queue-cold-return-host",
+      "queue-observer-sp-control",
+      "queue-observer-sp",
+      "queue-observer-host-control",
+      "queue-observer-host",
+      "queue-proof-sp-control",
+      "queue-proof-sp",
+      "queue-proof-host-control",
+      "queue-proof-host",
+      "queue-loan-sp-control",
+      "queue-loan-sp",
+      "queue-loan-host-control",
+      "queue-loan-host",
+      "queue-book-sp-control",
+      "queue-book-sp",
+      "queue-book-host-control",
+      "queue-book-host",
+      "queue-contention-host-control",
+      "queue-contention-host",
       "queue-magazine-sp-control",
       "queue-magazine-sp",
       "queue-magazine-host-control",
@@ -2874,6 +3232,64 @@
       "jobs": [
         "queue-cold-return-sp",
         "queue-cold-return-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-observer",
+      "title": "Active book and device edits",
+      "todo": "TODO.md#queue-edit-and-performance-qualification",
+      "jobs": [
+        "queue-observer-sp-control",
+        "queue-observer-sp",
+        "queue-observer-host-control",
+        "queue-observer-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-proof",
+      "title": "Native edit bindings",
+      "todo": "TODO.md#queue-edit-and-performance-qualification",
+      "jobs": [
+        "queue-proof-sp-control",
+        "queue-proof-sp",
+        "queue-proof-host-control",
+        "queue-proof-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-loan",
+      "title": "Equipment and book returns",
+      "todo": "TODO.md#queue-edit-and-performance-qualification",
+      "jobs": [
+        "queue-loan-sp-control",
+        "queue-loan-sp",
+        "queue-loan-host-control",
+        "queue-loan-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-book",
+      "title": "Reading, independent actions and optional returns",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-book-sp-control",
+        "queue-book-sp",
+        "queue-book-host-control",
+        "queue-book-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-contention",
+      "title": "Competing Host transfers",
+      "todo": "TODO.md#shared-queue-resources-and-container-capacity",
+      "jobs": [
+        "queue-contention-host-control",
+        "queue-contention-host"
       ],
       "gates": []
     },
@@ -3140,6 +3556,24 @@
         "queue-panel-host",
         "queue-cold-return-sp",
         "queue-cold-return-host",
+        "queue-observer-sp-control",
+        "queue-observer-sp",
+        "queue-observer-host-control",
+        "queue-observer-host",
+        "queue-proof-sp-control",
+        "queue-proof-sp",
+        "queue-proof-host-control",
+        "queue-proof-host",
+        "queue-loan-sp-control",
+        "queue-loan-sp",
+        "queue-loan-host-control",
+        "queue-loan-host",
+        "queue-book-sp-control",
+        "queue-book-sp",
+        "queue-book-host-control",
+        "queue-book-host",
+        "queue-contention-host-control",
+        "queue-contention-host",
         "queue-magazine-sp-control",
         "queue-magazine-sp",
         "queue-magazine-host-control",
