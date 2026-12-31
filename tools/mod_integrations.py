@@ -51,6 +51,15 @@ BC_CATEGORY_SOURCES = (
     Source('NativeBCCategoryStoreSource', 'Categorize/CategoryStore.lua'),
     Source('NativeBCFluidCategoriesSource', 'Categorize/FluidCategories.lua'),
 )
+CART_BINDING_SOURCES = (
+    Source('CartBindingCoreSource', 'shared/SaucedCarts/Core.lua'),
+    Source('CartBindingDataSource', 'shared/SaucedCarts/CartData.lua'),
+    Source('CartBindingNetworkSource', 'shared/SaucedCarts/Network.lua'),
+    Source('CartBindingActionSource', 'shared/SaucedCarts/TimedActions/ISCartTransferAction.lua'),
+    Source('CartBindingInterceptorSource', 'shared/SaucedCarts/CartTransferInterceptor.lua'),
+    Source('CartBindingRestrictionsSource', 'client/SaucedCarts/Restrictions/TransferRestrictions.lua'),
+    Source('CartBindingVisualSource', 'client/SaucedCarts/CartState/VisualUpdateQueue.lua'),
+)
 COOK_BALANCE_SOURCES = (
     Source('NativeCookCraftPanelSource', 'client/Project_Cook/HandCraftPanel/PJCK_CraftActionPanel.lua'),
     Source('NativeCookUIScaleSource', 'client/Project_Cook/PJCK_UIScale.lua'),
@@ -190,8 +199,10 @@ INTEGRATIONS = {
                            'test_action_queue_vehicle_fuel_restoration.lua', 'test_action_queue_wring.lua',
                            'test_action_queue_vro_special.lua', 'test_action_queue_vro_materials.lua', 'test_action_queue_vso_paid.lua',
                            'test_action_queue_world_scrap_restoration.lua', 'test_action_queue_clean_restoration.lua', 'test_action_queue_ground_restoration.lua',
-                           'test_action_queue_inventory_repair_pending.lua', 'test_action_queue_vehicle_repair.lua'),
+                           'test_action_queue_inventory_repair_pending.lua', 'test_action_queue_vehicle_repair.lua',
+                           'test_action_queue_selected_transfer.lua'),
         'tests': {
+            'test_action_queue_selected_transfer.lua': (CLEAN_PANE, CLEAN_CONTEXT),
             'test_action_queue_inventory_repair_pending.lua': (
                 Source('CleanUIRepairContextSource', 'ISUI/ISInventoryPaneContextMenu.lua'),
                 Source('CleanUIRepairActionSource', '../shared/TimedActions/ISFixAction.lua'),
@@ -302,7 +313,13 @@ INTEGRATIONS = {
                    'client/PZSurvivorToolkit/ContainerConfigurationMenus.lua'],
         'option': 'bc_filter_source', 'root': 'media/lua/client/BetterContainers',
         'argument': 'Categorize/CategoryFilters.lua',
-        'tests': {'test_bc_filter_compat.lua': BC_CATEGORY_SOURCES + (
+        'explicit_tests': ('test_action_queue_selected_transfer.lua',),
+        'tests': {'test_action_queue_selected_transfer.lua': (
+                      Source('NativeBCProximitySource', 'Proximity.lua'),
+                      Source('NativeBCNestedSource', 'Nested.lua'),
+                      Source('NativeBCTransferSource', 'Proximity/Proximity_ISInventoryTransferAction.lua'),
+                      Source('NativeBCHelpersSource', '../../shared/BetterContainers/Helpers.lua')),
+                  'test_bc_filter_compat.lua': BC_CATEGORY_SOURCES + (
                       Source('NativeBCFilterSource', 'Categorize/CategoryFilters.lua'),
                       Source('NativeBCIniWriterSource', '_IO/IniWriter.lua'),
                       Source('NativeBCIOSource', '_IO/_IO.lua'),
@@ -324,16 +341,11 @@ INTEGRATIONS = {
     'SaucedCarts': {
         'owners': ['client/PZSurvivorToolkit/ActionQueueCarts.lua'],
         'option': 'saucedcarts_source', 'root': 'media/lua', 'argument': 'shared/SaucedCarts',
-        'tests': {'test_action_queue_cart_transfer_binding.lua': (
-            Source('CartBindingCoreSource', 'shared/SaucedCarts/Core.lua'),
-            Source('CartBindingDataSource', 'shared/SaucedCarts/CartData.lua'),
-            Source('CartBindingNetworkSource', 'shared/SaucedCarts/Network.lua'),
-            Source('CartBindingActionSource', 'shared/SaucedCarts/TimedActions/ISCartTransferAction.lua'),
-            Source('CartBindingInterceptorSource', 'shared/SaucedCarts/CartTransferInterceptor.lua'),
-            Source('CartBindingRestrictionsSource', 'client/SaucedCarts/Restrictions/TransferRestrictions.lua'),
-            Source('CartBindingVisualSource', 'client/SaucedCarts/CartState/VisualUpdateQueue.lua'),
-        )},
-        'game_inputs': {'test_action_queue_cart_transfer_binding.lua': ('native_action_root',)},
+        'explicit_tests': ('test_action_queue_selected_transfer.lua',),
+        'tests': {'test_action_queue_cart_transfer_binding.lua': CART_BINDING_SOURCES,
+                  'test_action_queue_selected_transfer.lua': CART_BINDING_SOURCES},
+        'game_inputs': {test: ('native_action_root',) for test in (
+            'test_action_queue_cart_transfer_binding.lua', 'test_action_queue_selected_transfer.lua')},
     },
 }
 

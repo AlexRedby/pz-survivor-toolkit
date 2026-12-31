@@ -350,6 +350,7 @@ return function(client,options)
     env.luautils={}
     native('shared/ISBaseObject.lua')
     native('shared/TimedActions/ISBaseTimedAction.lua')
+    if options.beforeTransferLoad then options.beforeTransferLoad(env,loaded)end
     native('client/TimedActions/ISTimedActionQueue.lua')
     native('client/TimedActions/ISQueueActionsAction.lua')
     native('shared/TimedActions/ISReadABook.lua')
