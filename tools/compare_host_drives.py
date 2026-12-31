@@ -185,10 +185,14 @@ def _step_timing(step, games, next_start):
     # S[i] - S[i-1] = E[i] - E[i-1] + change in (S - E). E is frameStep exit,
     # not publication. The separately inferred publication bounds can differ.
     low, high = step['delay_change_ns']
+    pre_min, pre_max = step['swap_before_publication_ns']
+    post_min, post_max = step['swap_after_publication_ns']
     return dict(swap=swap, game_cpu=cpu, cell_cpu_excluding_levels=cell - step['frame_bakes']['cpu_ns'],
                 game_cpu_outside_cell=cpu - cell, game_wall_minus_cpu=end - start - cpu,
                 between_steps=start - prior_end, swap_offset_change=swap - (end - prior_end),
-                publication_to_swap_change_min=low, publication_to_swap_change_max=high)
+                publication_to_swap_change_min=low, publication_to_swap_change_max=high,
+                swap_before_publication_min=pre_min, swap_before_publication_max=pre_max,
+                swap_after_publication_min=post_min, swap_after_publication_max=post_max)
 
 
 def _level_means(samples):
@@ -259,6 +263,9 @@ def _sustained_levels(handoff, windows, rows=()):
                      'swap = game_cpu + game_wall_minus_cpu + between_steps + swap_offset_change. '
                      'swap_offset_change compares swap completion minus frameStep exit on '
                      'successive steps. Publication bounds use the earlier scene handoff. '
+                     'swap_before_publication_min + swap_after_publication_max = swap, and '
+                     'vice versa. The split locates the handoff within this interval. It does '
+                     'not measure renderer idle time or the cost of drawing the scene. '
                      'Cell and level CPU are already included in game CPU.')
 
 

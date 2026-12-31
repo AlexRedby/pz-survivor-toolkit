@@ -174,10 +174,15 @@ def estimate(log, timings, spans, peaks, *, bakes=None, cell_cpu=None):
         lo, hi = publication(j)
         gap_min, gap_max = lo - prev_hi, hi - prev_lo
         elapsed = end - start
+        # A queued scene can already be ready at the previous swap. Split just
+        # this interval, pairing the earliest publication with the longest tail.
+        before = [max(0, lo - start), max(0, hi - start)]
+        after = [elapsed - before[1], elapsed - before[0]]
         intervals.append(dict(start_ns=start, end_ns=end, game_start_ns=games[i][0],
                               previous_game_start_ns=games[i - 1][0],
                               publication_ns=[lo, hi], publication_gap_ns=[gap_min, gap_max],
                               publication_to_swap_ns=[end - hi, end - lo],
+                              swap_before_publication_ns=before, swap_after_publication_ns=after,
                               delay_change_ns=[elapsed - gap_max, elapsed - gap_min]))
         intervals[-1]['frame_bakes'] = _frame_bakes(games[i], cells[i], bakes)
         # Inclusive of the level calls above, even if they precede the swap interval.
@@ -190,6 +195,9 @@ def estimate(log, timings, spans, peaks, *, bakes=None, cell_cpu=None):
                 note='Assumes uninterrupted FIFO, one swap per game render, one ready slot. '
                      'Only complete pairs are listed. Ranges are [min, max]. Swap interval equals '
                      'publication gap plus the signed change in publication-to-swap delay. '
-                     'Both terms can include waits. Neither measures CPU or GPU cost alone. '
+                     'swap_before_publication_ns and swap_after_publication_ns split only this '
+                     'interval at the inferred scene handoff. Pair the minimum of one with the '
+                     'maximum of the other. Both can include waits and other work. Neither '
+                     'measures CPU or GPU cost alone. '
                      'Frame bakes cover the submitted game render. Groups count complete sets '
                      'of levels sharing chunk bounds. CPU time covers the level calls only.')

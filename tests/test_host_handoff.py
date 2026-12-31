@@ -140,7 +140,9 @@ class HandoffTests(unittest.TestCase):
             levels = dict(status='complete', levels=count, cpu_ns=cpu, cpu_by_flag_ns={'create': cpu})
             start = window['start_ns']
             steps.append(dict(window, frame_cell_cpu_ns=cpu, frame_bakes=levels, game_start_ns=start,
-                              previous_game_start_ns=games[-1]['start_ns'], delay_change_ns=[0, 0]))
+                              previous_game_start_ns=games[-1]['start_ns'], delay_change_ns=[0, 0],
+                              swap_before_publication_ns=[cpu, 2 * cpu],
+                              swap_after_publication_ns=[end - start - 2 * cpu, end - start - cpu]))
             games.append(dict(phase='2', channel='game', start_ns=start, end_ns=end,
                               cpu_start_ns=start, cpu_end_ns=start + cpu))
 
@@ -165,6 +167,9 @@ class HandoffTests(unittest.TestCase):
         self.assertAlmostEqual(reference['timing_ms']['swap'], (24 + 2 * 25) / 3)
         self.assertAlmostEqual(reference['timing_ms']['game_cpu'], .3)
         self.assertAlmostEqual(reference['timing_ms']['cell_cpu_excluding_levels'], 0)
+        self.assertAlmostEqual(reference['timing_ms']['swap_before_publication_min'], .3)
+        self.assertAlmostEqual(reference['timing_ms']['swap_after_publication_min'], (24 + 2 * 25) / 3 - .6)
+        self.assertAlmostEqual(medium['matched']['timing_ms']['swap_before_publication_max'], 2 / 3)
         self.assertEqual(report['over_50_ms'], dict(steps=1, matched=None, matched_reference=None))
 
     def test_matched_timing_keeps_signed_changes_and_the_immediate_predecessor(self):
@@ -261,6 +266,21 @@ class HandoffTests(unittest.TestCase):
             self.assertEqual(last['publication_gap_ns'], [36, 51])
             self.assertEqual(last['delay_change_ns'], [26, 41])
             self.assertEqual(last['game_start_ns'], 64)
+
+    def test_split_only_the_current_swap_at_the_scene_handoff(self):
+        # The second scene was ready before the interval, the third straddles
+        # its start, and the last was submitted wholly inside its interval.
+        early, uncertain, inside = self.estimate([30, 35, 63, 140])['intervals']
+        self.assertEqual(early['publication_to_swap_ns'], [10, 16])
+        self.assertEqual(early['swap_before_publication_ns'], [0, 0])
+        self.assertEqual(early['swap_after_publication_ns'], [5, 5])
+        self.assertEqual(uncertain['swap_before_publication_ns'], [0, 4])
+        self.assertEqual(uncertain['swap_after_publication_ns'], [24, 28])
+        self.assertEqual(inside['swap_before_publication_ns'], [12, 18])
+        self.assertEqual(inside['swap_after_publication_ns'], [59, 65])
+        at_end = self.estimate([30, 60, 63, 75])['intervals'][-1]
+        self.assertEqual(at_end['swap_before_publication_ns'], [12, 12])
+        self.assertEqual(at_end['swap_after_publication_ns'], [0, 0])
 
     def test_bound_publication_by_observed_swap_and_skip_partial_edges(self):
         result = self.estimate([2, 3, 30, 60, 63, 77])
