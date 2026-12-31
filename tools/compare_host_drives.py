@@ -214,6 +214,56 @@ def _level_means(samples):
                 cpu_us_per_level=cpu / levels / 1e3 if levels else None, cpu_ms_per_step_by_flag=by_flag)
 
 
+def _matched_bands(intervals, windows, samples, means):
+    """Use all sustained steps and the same sector weights for each independent measurement."""
+    sectors = {}
+    for step, window, sample in zip(intervals, windows, samples, strict=True):
+        duration = step['end_ns'] - step['start_ns']
+        band = 2 if duration > motion.LONG_NS else 1 if duration > 33_000_000 else 0
+        sectors.setdefault(window['from_tiles'], ([], [], []))[band].append(sample)
+
+    def compare_band(index):
+        slow, reference = [], []
+        total = sum(len(groups[index]) for groups in sectors.values())
+        for groups in sectors.values():
+            base, delayed = groups[0], groups[index]
+            if base and delayed:
+                slow.extend((item, 1) for item in delayed)
+                reference.extend((item, len(delayed) / len(base)) for item in base)
+        return dict(steps=total, matched=means(slow) if slow else None,
+                    matched_reference=means(reference) if slow else None)
+
+    base = [(item, 1) for groups in sectors.values() for item in groups[0]]
+    return dict(status='inferred', up_to_33_ms=means(base) if base else None,
+                over_33_to_50_ms=compare_band(1), over_50_ms=compare_band(2),
+                note='Complete sustained swaps. Each whole submitted step belongs to the sector '
+                     'at the swap midpoint. Matched comparisons use only sectors containing both '
+                     'bands and weight steps up to 33 ms to the delayed sector mix. Step counts '
+                     'are unweighted. ')
+
+
+def _producer_means(samples):
+    # Missing clocks must not silently change the matched reference mix.
+    timing = None
+    if all(r is not None for r, _ in samples):
+        weight = sum(w for _, w in samples)
+        timing = {k: [sum(r[k][i] * w for r, w in samples) / weight / 1e6 for i in (0, 1)]
+                  for k in ('wall', 'cpu', 'off_cpu')}
+    return dict(steps=len(samples), timing_ms=timing)
+
+
+def _sustained_producer(handoff, windows):
+    intervals = handoff['intervals']
+    if len(intervals) != len(windows):
+        return dict(status='unavailable', reason='incomplete_sustained_handoff')
+    samples = [step['producer_before_publication_ns'] for step in intervals]
+    result = _matched_bands(intervals, windows, samples, _producer_means)
+    result['note'] += ('timing_ms averages [min, max] for the part of this swap inside the submitted '
+                       'step before publication. Missing clocks on any step give null. Game CPU '
+                       'and time off CPU have independent bounds. Neither measures renderer idle time.')
+    return result
+
+
 def _sustained_levels(handoff, windows, rows=()):
     """Compare whole submitted steps at the same route mix. Never select by peak rank."""
     if handoff['status'] != 'inferred':
@@ -225,54 +275,36 @@ def _sustained_levels(handoff, windows, rows=()):
     # The handoff selects phase 2. A later phase may still bound its final CPU read.
     games = {int(r['start_ns']): r for r in rows if r['channel'] == 'game'}
     next_start = dict(zip(games, list(games)[1:]))
-    sectors = {}
-    for step, window in zip(intervals, windows):
+    samples = []
+    for step in intervals:
         levels = step['frame_bakes']
         if levels['status'] != 'complete':
             return dict(status='unavailable', reason=levels['reason'])
         cell_cpu = step.get('frame_cell_cpu_ns')
         if levels['cpu_ns'] is None or cell_cpu is None or levels['cpu_ns'] > cell_cpu:
             return dict(status='unavailable', reason='inconsistent_or_missing_level_cpu')
-        duration = step['end_ns'] - step['start_ns']
-        band = 2 if duration > motion.LONG_NS else 1 if duration > 33_000_000 else 0
-        sample = dict(levels, timing_ns=_step_timing(step, games, next_start))
-        sectors.setdefault(window['from_tiles'], ([], [], []))[band].append(sample)
-
-    def compare_band(index):
-        slow, reference = [], []
-        total = sum(len(groups[index]) for groups in sectors.values())
-        for groups in sectors.values():
-            base, delayed = groups[0], groups[index]
-            if base and delayed:
-                slow.extend((item, 1) for item in delayed)
-                reference.extend((item, len(delayed) / len(base)) for item in base)
-        return dict(steps=total, matched=_level_means(slow) if slow else None,
-                    matched_reference=_level_means(reference) if slow else None)
-
-    base = [(item, 1) for groups in sectors.values() for item in groups[0]]
-    return dict(status='inferred', up_to_33_ms=_level_means(base) if base else None,
-                over_33_to_50_ms=compare_band(1), over_50_ms=compare_band(2),
-                note='Complete sustained swaps. Each whole submitted step belongs to the sector '
-                     'at the swap midpoint. Matched comparisons use only sectors containing both '
-                     'bands and weight steps up to 33 ms to the delayed sector mix. Step counts '
-                     'are unweighted. CPU per level pools all calls. Flags apply to complete '
-                     'level groups. CPU time does not measure removable swap delay. '
-                     'timing_ms reports means for the same steps, or null for unusable clocks. '
-                     'CPU reads follow wall timestamps. Keep the signed residual and report '
-                     'the largest clock excess separately as max_cpu_overrun. '
-                     'swap = game_cpu + game_wall_minus_cpu + between_steps + swap_offset_change. '
-                     'swap_offset_change compares swap completion minus frameStep exit on '
-                     'successive steps. Publication bounds use the earlier scene handoff. '
-                     'swap_before_publication_min + swap_after_publication_max = swap, and '
-                     'vice versa. The split locates the handoff within this interval. It does '
-                     'not measure renderer idle time or the cost of drawing the scene. '
-                     'Cell and level CPU are already included in game CPU.')
+        samples.append(dict(levels, timing_ns=_step_timing(step, games, next_start)))
+    result = _matched_bands(intervals, windows, samples, _level_means)
+    result['note'] += ('CPU per level pools all calls. Flags apply to complete '
+                       'level groups. CPU time does not measure removable swap delay. '
+                       'timing_ms reports means for the same steps, or null for unusable clocks. '
+                       'CPU reads follow wall timestamps. Keep the signed residual and report '
+                       'the largest clock excess separately as max_cpu_overrun. '
+                       'swap = game_cpu + game_wall_minus_cpu + between_steps + swap_offset_change. '
+                       'swap_offset_change compares swap completion minus frameStep exit on '
+                       'successive steps. Publication bounds use the earlier scene handoff. '
+                       'swap_before_publication_min + swap_after_publication_max = swap, and '
+                       'vice versa. The split locates the handoff within this interval. It does '
+                       'not measure renderer idle time or the cost of drawing the scene. '
+                       'Cell and level CPU are already included in game CPU.')
+    return result
 
 
 def _replay_handoff(log, rows, spans, peaks, sustained, bakes, cells):
     handoff = host_handoff.estimate(log, rows, spans, sustained, bakes=bakes, cell_cpu=cells)
     levels = _sustained_levels(handoff, sustained, rows)
     if handoff['status'] == 'inferred':
+        handoff['sustained_producer'] = _sustained_producer(handoff, sustained)
         # No dirty levels can be real. Require evidence that the level hook still ran.
         if bakes == [] and not re.search(r'\[HOST_DRIVE\] STAGES .*?\bcleanVisits=[1-9]\d*\b', log):
             levels = dict(status='unavailable', reason='missing_level_observations')
@@ -335,7 +367,9 @@ def diagnose(root):
                 slowest_sustained=windows, stage_costs=costs,
                 render_handoff=handoff, sustained_levels=levels,
                 game_step_medians=_step_medians(rows, sectors),
-                note='Swap completion intervals only. Non-CPU minima use measured game-step overlaps. '
+                note='Swap completion intervals only. The original frame_non_cpu_min_ns '
+                     'uses whole step CPU over all overlaps and ignores CPU read skew. '
+                     'Use the handoff bounds for the submitted step before publication. '
                      'Stage costs estimate game-thread CPU from the current CSV and adjacent frame '
                      'clocks. Gaps and missing counters widen the ranges. Clock resolution limits '
                      'short-call estimates. Nested costs overlap. Bake flags count level draws '

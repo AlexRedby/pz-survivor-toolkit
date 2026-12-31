@@ -102,8 +102,8 @@ def summarize(rows, sectors=None, *, include_sustained_windows=False):
             if cpu is None:
                 window['frame_unknown_cpu_ns'] += overlap
             else:
-                # The full step's CPU time is an upper bound on CPU inside its
-                # intersection. Never prorate, charge gaps or infer a wait cause.
+                # Legacy estimate ignores CPU read skew at step entry. Preserve it for
+                # archive checks. Offline handoff replay bounds the submitted step separately.
                 window['frame_non_cpu_min_ns'] += max(0, overlap - cpu)
     return result
 

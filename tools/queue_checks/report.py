@@ -786,7 +786,8 @@ def summary(report):
                 slowest = pacing['slowest_sustained'][0]
                 lines.append(f"Whole sustained swaps {whole['intervals']}, longest {whole['max_ms']:.2f} ms, "
                              f"game steps cover {slowest['frame_covered_ns']/1e6:.2f} ms of that interval, "
-                             f"at least {slowest['frame_non_cpu_min_ns']/1e6:.2f} ms outside step CPU")
+                             f"estimated minimum {slowest['frame_non_cpu_min_ns']/1e6:.2f} ms outside step CPU "
+                             "(ignores CPU read skew)")
             else:
                 lines.append("No complete swaps at sustained speed")
             if coverage['duration_ns']:

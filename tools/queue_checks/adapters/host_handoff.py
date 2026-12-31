@@ -120,6 +120,34 @@ def _frame_bakes(game, cell, bakes):
                 cpu_ns=_sum_cpu(*cpu_by_flag.values()), cpu_by_flag_ns=cpu_by_flag)
 
 
+def _producer_bounds(previous, game, next_start, swap_start, publication):
+    """Bound CPU only where the submitted step overlaps this swap before publication."""
+    if next_start is None:
+        return None
+    start, end = int(game['start_ns']), int(game['end_ns'])
+    prior_end = int(previous['end_ns'])
+    prior = int(previous.get('cpu_end_ns', -1))
+    before, after = int(game.get('cpu_start_ns', -1)), int(game.get('cpu_end_ns', -1))
+    if not (prior_end <= start < end <= next_start and 0 <= prior <= before <= after):
+        return None
+
+    # Both CPU reads follow their wall stamps. The previous exit read precedes
+    # this step and the current exit read follows it, enclosing all CPU inside.
+    # Conversely both current reads lie between this start and the next start.
+    # The unspent portion of that larger interval bounds time off CPU here.
+    cpu_cap = after - prior
+    off_cap = next_start - start - (after - before)
+    # Entry CPU is read before the cell pass, hence before even the earliest handoff.
+    if (before - prior > publication[0] - prior_end
+            or cpu_cap > next_start - prior_end or off_cap < 0):
+        return None
+
+    left = max(swap_start, start)
+    low, high = (max(0, t - left) for t in publication)
+    return dict(wall=[low, high], cpu=[max(0, low - off_cap), min(high, cpu_cap)],
+                off_cpu=[max(0, low - cpu_cap), min(high, off_cap)])
+
+
 def estimate(log, timings, spans, peaks, *, bakes=None, cell_cpu=None):
     """Use only the validated timing stream. Leave measured peaks and costs untouched."""
     def unavailable(reason):
@@ -134,14 +162,19 @@ def estimate(log, timings, spans, peaks, *, bakes=None, cell_cpu=None):
             or re.findall(r'\[HOST_DRIVE\] STAGES rows=\d+ .*?dropped=(\d+)', log) != ['0']):
         return unavailable('incomplete_recording')
     games, cycles, swaps = [], [], []
+    frame_rows, after_drive = [], None
     for row in timings:
         if row['phase'] == '2':
             if row['channel'] == 'game':
                 games.append((int(row['start_ns']), int(row['end_ns'])))
+                frame_rows.append(row)
             elif row['channel'] == 'game_interval':
                 cycles.append((int(row['start_ns']), int(row['end_ns'])))
             elif row['channel'] == 'swap':
                 swaps.append(int(row['end_ns']))
+        elif games and after_drive is None and row['channel'] == 'game':
+            # The first braking step can bound the final driving CPU read.
+            after_drive = int(row['start_ns'])
     # summarize() has verified consecutive swaps and non-overlapping games.
     # A missing game between two intact swaps would still corrupt the offset.
     if not games or len(swaps) < 2 or len(games) != len(cycles) or any(
@@ -184,6 +217,9 @@ def estimate(log, timings, spans, peaks, *, bakes=None, cell_cpu=None):
                               publication_to_swap_ns=[end - hi, end - lo],
                               swap_before_publication_ns=before, swap_after_publication_ns=after,
                               delay_change_ns=[elapsed - gap_max, elapsed - gap_min]))
+        next_start = games[i + 1][0] if i + 1 < len(games) else after_drive
+        intervals[-1]['producer_before_publication_ns'] = _producer_bounds(
+            frame_rows[i - 1], frame_rows[i], next_start, start, (lo, hi))
         intervals[-1]['frame_bakes'] = _frame_bakes(games[i], cells[i], bakes)
         # Inclusive of the level calls above, even if they precede the swap interval.
         if cell_cpu is not None:
@@ -199,5 +235,9 @@ def estimate(log, timings, spans, peaks, *, bakes=None, cell_cpu=None):
                      'interval at the inferred scene handoff. Pair the minimum of one with the '
                      'maximum of the other. Both can include waits and other work. Neither '
                      'measures CPU or GPU cost alone. '
+                     'producer_before_publication_ns intersects the first part with the submitted '
+                     'game step. Wall, game-thread CPU and time off CPU have separate bounds '
+                     'at clock resolution. Do not add their extrema or infer a wait cause. '
+                     'Missing or inconsistent neighboring clocks give null. '
                      'Frame bakes cover the submitted game render. Groups count complete sets '
                      'of levels sharing chunk bounds. CPU time covers the level calls only.')

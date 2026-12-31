@@ -19,8 +19,13 @@ class HandoffTests(unittest.TestCase):
               ('render', 65, 81), ('cell', 66, 70), ('ui_render', 71, 75)]
 
     def estimate(self, swaps, stages=None, log=None, *, omit_cycle=None, bakes=(), cell_cpu=None,
-                 peak_order=None):
+                 peak_order=None, clocks=None, braking=None):
         rows = [dict(channel='game', phase='2', start_ns=a, end_ns=b) for a, b in self.steps]
+        if clocks is not None:
+            for row, (before, after) in zip(rows, clocks, strict=True):
+                row.update(cpu_start_ns=before, cpu_end_ns=after)
+        if braking is not None:
+            rows.append(dict(channel='game', phase='3', start_ns=braking, end_ns=braking + 1))
         rows.extend(dict(channel='game_interval', phase='2', start_ns=self.steps[i-1][1] if i else -2,
                          end_ns=b) for i, (a, b) in enumerate(self.steps) if i != omit_cycle)
         rows.extend(dict(channel='swap', phase='2', end_ns=end) for end in swaps)
@@ -141,6 +146,8 @@ class HandoffTests(unittest.TestCase):
             start = window['start_ns']
             steps.append(dict(window, frame_cell_cpu_ns=cpu, frame_bakes=levels, game_start_ns=start,
                               previous_game_start_ns=games[-1]['start_ns'], delay_change_ns=[0, 0],
+                              producer_before_publication_ns=dict(
+                                  wall=[cpu, 2 * cpu], cpu=[cpu, cpu], off_cpu=[0, cpu]),
                               swap_before_publication_ns=[cpu, 2 * cpu],
                               swap_after_publication_ns=[end - start - 2 * cpu, end - start - cpu]))
             games.append(dict(phase='2', channel='game', start_ns=start, end_ns=end,
@@ -166,6 +173,10 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(reference['cpu_us_per_level'], 100)
         self.assertAlmostEqual(reference['timing_ms']['swap'], (24 + 2 * 25) / 3)
         self.assertAlmostEqual(reference['timing_ms']['game_cpu'], .3)
+        producer = compare._sustained_producer(dict(intervals=steps), windows)
+        band = producer['over_33_to_50_ms']
+        self.assertAlmostEqual(band['matched_reference']['timing_ms']['off_cpu'][1], .3)
+        self.assertAlmostEqual(band['matched']['timing_ms']['wall'][1], 2 / 3)
         self.assertAlmostEqual(reference['timing_ms']['cell_cpu_excluding_levels'], 0)
         self.assertAlmostEqual(reference['timing_ms']['swap_before_publication_min'], .3)
         self.assertAlmostEqual(reference['timing_ms']['swap_after_publication_min'], (24 + 2 * 25) / 3 - .6)
@@ -281,6 +292,51 @@ class HandoffTests(unittest.TestCase):
         at_end = self.estimate([30, 60, 63, 75])['intervals'][-1]
         self.assertEqual(at_end['swap_before_publication_ns'], [12, 12])
         self.assertEqual(at_end['swap_after_publication_ns'], [0, 0])
+
+    def test_producer_excludes_other_steps_and_allows_late_cpu_reads(self):
+        # The last step starts one unit after the swap begins. Its CPU reads
+        # can miss work at entry and include work after the wall exit.
+        clocks = [(0, 10), (10, 20), (21, 31), (32, 46)]
+        cells = {(15, 19): 3, (28, 29): 1, (66, 70): 1}
+
+        def replay(braking=None):
+            return self.estimate([30, 35, 63, 140], clocks=clocks, braking=braking,
+                                 cell_cpu=cells, peak_order=[2, 0, 1])
+
+        peaks, summary = replay(84)
+        inside, early, uncertain = [i['producer_before_publication_ns'] for i in peaks['intervals']]
+        self.assertEqual(inside, dict(wall=[11, 17], cpu=[5, 15], off_cpu=[0, 6]))
+        self.assertEqual(early, dict(wall=[0, 0], cpu=[0, 0], off_cpu=[0, 0]))
+        self.assertEqual(uncertain, dict(wall=[0, 4], cpu=[0, 4], off_cpu=[0, 4]))
+        group = peaks['sustained_producer']['up_to_33_ms']
+        self.assertAlmostEqual(group['timing_ms']['cpu'][0] * 1e6, 5 / 3)
+
+        partial, levels = replay()
+        self.assertIsNone(partial['intervals'][0]['producer_before_publication_ns'])
+        self.assertIsNone(partial['sustained_producer']['up_to_33_ms']['timing_ms'])
+        self.assertEqual(levels, summary)
+        # A capture without level counters can still establish producer CPU.
+        bare, missing = self.estimate([30, 35, 63, 140], clocks=clocks, braking=84,
+                                      peak_order=[2], bakes=None)
+        self.assertEqual(missing['reason'], 'missing_level_columns')
+        self.assertEqual(bare['sustained_producer']['up_to_33_ms'], group)
+        self.assertEqual(group['steps'], 3)
+
+    def test_producer_caps_cpu_and_idle_time_independently(self):
+        # At most eight units of CPU since the previous exit, even with
+        # skew. The clipped interval cannot be charged to another frame.
+        previous = dict(end_ns=9, cpu_end_ns=20)
+        game = dict(start_ns=10, end_ns=31, cpu_start_ns=21, cpu_end_ns=28)
+        bounds = host_handoff._producer_bounds
+        self.assertEqual(bounds(previous, game, 32, 13, (29, 30)),
+                         dict(wall=[16, 17], cpu=[1, 8], off_cpu=[8, 15]))
+        for prev in (-1, 3, 22):
+            self.assertIsNone(bounds(dict(previous, cpu_end_ns=prev), game, 32, 13, (29, 30)))
+        # A long gap after this step cannot cover an impossible entry jump.
+        self.assertIsNone(bounds(previous, dict(game, cpu_start_ns=52, cpu_end_ns=58), 72, 13, (29, 30)))
+        # A read at the next step boundary is still possible.
+        self.assertEqual(bounds(previous, dict(game, cpu_end_ns=43), 32, 13, (29, 30))['off_cpu'], [0, 0])
+        self.assertIsNone(bounds(dict(previous, end_ns=8), dict(game, cpu_end_ns=44), 32, 13, (29, 30)))
 
     def test_bound_publication_by_observed_swap_and_skip_partial_edges(self):
         result = self.estimate([2, 3, 30, 60, 63, 77])
