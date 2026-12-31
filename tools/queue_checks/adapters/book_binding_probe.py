@@ -24,7 +24,7 @@ def _check_receipt(value, case, selection, boundary, performance):
     if not isinstance(value, dict) or set(value) != set(BOUNDARY_KEYS) | {
             'schema', 'scope', 'restored', 'environmentBefore', 'environmentAfter', 'factorySites', 'entrypoints'}:
         return ['Malformed disposable native binding probe receipt']
-    if (type(value['schema']) is not int or value['schema'] != 1
+    if (type(value['schema']) is not int or value['schema'] != 2
             or value['scope'] != 'disposable-same-frame-native-checkers'
             or any(value[field] is not True for field in ('restored', 'readOnly', 'beforeTiming'))
             or value['case'] != case or value['kind'] != selection['kind'] or value['mode'] != selection['mode']):
@@ -55,11 +55,18 @@ def _check_receipt(value, case, selection, boundary, performance):
             continue
         for site in SITES:
             count = group[site]
-            if (not isinstance(count, dict) or set(count) != set(COUNTS)
+            keys = set(COUNTS)
+            if site == 'NativeLifecycle':
+                keys.add('transferStopFallbacks')
+            if (not isinstance(count, dict) or set(count) != keys
                     or any(type(v) is not int or not 0 <= v <= 1_000_000 for v in count.values())
                     or count['hits'] + count['fallbacks'] != count['eligible'] + count['environmentRejected'] + count['inputRejected']
                     or count['hits'] > count['eligible'] or count['factoryCalls'] > count['hits'] + count['fallbacks']):
                 errors.append(f'Inconsistent native checker counts ({name}/{site})')
+            elif site == 'NativeLifecycle' and count['transferStopFallbacks'] > count['eligible'] - count['hits']:
+                errors.append(f'Transfer stop difference lacks an eligible lifecycle fallback ({name})')
+            elif site == 'Fridge' and any(count.values()):
+                errors.append(f'Inactive fridge binding ran in the selected pack ({name})')
     return errors
 
 

@@ -25,9 +25,12 @@ class BookBindingProbeTests(unittest.TestCase):
         sites = dict.fromkeys(probe.SITES, True)
         counts = {name: {site: dict.fromkeys(probe.COUNTS, 0) for site in probe.SITES}
                   for name in probe.WORK + probe.SOURCES}
+        for group in counts.values():
+            group['NativeLifecycle']['transferStopFallbacks'] = 0
+        counts['evaluateCancel']['NativeLifecycle'].update(eligible=1, fallbacks=1, transferStopFallbacks=1)
         counts['evaluateMove']['NativeHelpers'].update(factoryCalls=1, hits=1, fallbacks=1, eligible=1, inputRejected=1)
         counts['cartStatus']['Carts'].update(hits=1, eligible=1)
-        receipt = dict(case=self.CASE, kind='sp', mode='toolkit', schema=1, scope='disposable-same-frame-native-checkers',
+        receipt = dict(case=self.CASE, kind='sp', mode='toolkit', schema=2, scope='disposable-same-frame-native-checkers',
             queueCount=2, current='ISReadABook 0x1234 {fields}', currentNative='native-identity', beforeTiming=True,
             readOnly=True, restored=True, environmentBefore=environment, environmentAfter=dict(environment), factorySites=sites,
             entrypoints=counts)
@@ -55,6 +58,11 @@ class BookBindingProbeTests(unittest.TestCase):
                 lambda rows: rows[0][1].update(currentNative='different-native-action'),
                 lambda rows: rows[0][1]['environmentBefore'].update(linkedHashMap=False),
                 lambda rows: rows[0][1]['factorySites'].update(Radio=False),
+                lambda rows: rows[0][1]['entrypoints']['transferSource']['Fridge'].update(eligible=1, hits=1),
+                lambda rows: rows[0][1]['entrypoints']['evaluateCancel']['NativeLifecycle'].update(eligible=0, inputRejected=1),
+                lambda rows: rows[0][1]['entrypoints']['evaluateCancel']['NativeLifecycle'].update(transferStopFallbacks=2),
+                lambda rows: rows[0][1]['entrypoints']['evaluateCancel']['NativeHelpers'].update(transferStopFallbacks=1),
+                lambda rows: rows[0][1]['entrypoints']['evaluateCancel']['NativeLifecycle'].pop('transferStopFallbacks'),
                 lambda rows: rows[0][1]['entrypoints']['evaluateMove']['NativeHelpers'].update(eligible=0),
                 lambda rows: rows[0][1]['entrypoints']['evaluateMove']['NativeHelpers'].update(hits=True),
                 lambda rows: rows[0][1]['entrypoints'].pop('previewMove'),

@@ -94,8 +94,8 @@ local function observedSummary(result,spatial)
   assert(plain(obligation),'native phase obligation malformed')
   local count=0
   for key in pairsOf(obligation)do count=count+1;assert(key=='action'or key=='index'or key=='descriptor','native phase obligation extra field')end
-  assert(count==3 and equal(obligation.action,spatial.action)and obligation.index==2
-   and equal(projection.blocker,spatial.action)and projection.evaluatedPrefix==1,'native phase action/order changed')
+  assert(count==3 and equal(obligation.action,spatial.action)and obligation.index==spatial.index
+   and equal(projection.blocker,spatial.action)and projection.evaluatedPrefix==spatial.index-1,'native phase action/order changed')
   value.projection.blocker=ref(projection.blocker);value.projection.evaluatedPrefix=projection.evaluatedPrefix
   value.projection.deferred={{action=ref(obligation.action),index=obligation.index,descriptor=spatialDescriptor(obligation.descriptor,spatial)}}
  end
@@ -235,7 +235,8 @@ function O.run(context)
     stopSource=source(prototype.stop),performSource=source(prototype.perform),constructorSource=source(ISInventoryTransferAction.new),
     allowMissingItems=prototype.allowMissingItems==true,pending=prototype.action==nil and not prototype.started}
   end
-  if deviceOnly and not context.native then
+  if (deviceOnly or context.kind=='sp')and not context.native then
+   assert(context.volume and context.volume.toolkitQueueOperation,'missing queued volume operation')
    for index,action in each(queue.queue)do
     if action.Type=='ISQueueActionsAction'and action.toolkitQueueOperation==context.volume.toolkitQueueOperation then
      assert(not approach,'duplicate deferred approach in native volume operation');approach,approachIndex=action,index
@@ -249,7 +250,9 @@ function O.run(context)
   if approach then
    local identity=context.spatialIdentity
    assert(plain(identity)and equal(identity.actor,state.player)and identity.targetSquare,'independent current native approach identity missing')
-   spatial={action=approach,actor=identity.actor,targetSquare=identity.targetSquare}
+   -- Preemption moves the approach directly behind the checkpoint. Whole
+   -- cancellation preserves its position, replacing any debt with one return.
+   spatial={action=approach,actor=identity.actor,targetSquare=identity.targetSquare,index=deviceOnly and 2 or approachIndex}
   end
   receipt.sources={observer=source(observe),cleanup=source(settlement.observeEditCleanup),
    bulk=T.BulkActions and source(T.BulkActions.transferBinding)or false,
@@ -308,6 +311,11 @@ function O.run(context)
    receipt.existingDecision.spatialValidated=baseline.spatialValidated==true
   end
   receipt.observer=observedSummary(result,spatial)
+  if spatial and not deviceOnly then
+   assert(result.kind=='cancel-operation'and result.projection.status=='deferred'
+    and result.projection.reason=='edit_native_resolution'and #result.unresolved==0,
+    'single-player cancel must stop at the pending native approach')
+  end
   if deviceOnly then receipt.diagnostics=failureDiagnostics(result,spatial)end
   if deviceOnly then
    receipt.plan=false

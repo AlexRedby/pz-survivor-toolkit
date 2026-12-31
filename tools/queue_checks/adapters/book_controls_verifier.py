@@ -1003,7 +1003,8 @@ def performance_observations(rows):
 def native_binding_errors(value, extended=False):
     if not isinstance(value, dict):
         return ['Missing native binding-loop source/environment evidence']
-    expected = dict(compatFactories=2, cartFactories=1, canonicalPairs=True, plainEnvironment=True,
+    expected = dict(compatFactories=1, cartFactories=1, betterContainers=True, cartTransfers=True, legacyFridge=False,
+                    canonicalPairs=True, plainEnvironment=True,
                     debugDisabled=True, readOnly=True, scope='source-owned-upvalues-no-guard-calls')
     if extended:
         expected.update(policyFactories=2, radioFactories=1, canonicalIpairs=True, canonicalGetmetatable=True)
@@ -1158,6 +1159,50 @@ def _same_work_decision_errors(bank, row, enabled):
     return errors
 
 
+def _check_volume_phase(observer, boundary, records, before, volume, tail, errors, *, preempt):
+    """Match the pending native operation before and after the requested edit."""
+    queue = boundary.get('queue', [])
+    if not isinstance(queue, list) or not all(isinstance(r, dict) for r in queue):
+        errors.append('Missing the original pending volume queue')
+        queue = []
+    def is_approach(record):
+        return (record.get('role') == 'preparation' and record.get('type') == 'ISQueueActionsAction'
+                and _exact(record.get('token'), volume.get('token')))
+    pending = [r for r in queue if is_approach(r)]
+    queued = pending[0] if len(pending) == 1 else {}
+    preparations = [r for r in records if is_approach(r) and _same_action(r.get('actionRef'), queued.get('actionRef'))]
+    approach = preparations[0] if len(preparations) == 1 else {}
+    endpoints = queued.get('approach')
+    if not isinstance(endpoints, dict):
+        endpoints = {}
+    actor, target = endpoints.get('actor'), endpoints.get('targetSquare')
+    ownership = dict(declared=True, owned=True, nativeConstructor=True, nativeResolver=True, ownedStart=True,
+                     actor=actor, targetSquare=target)
+    if (type(approach.get('token')) is not int or not _exact(approach.get('approach'), ownership)
+            or not isinstance(actor, str) or not actor or not isinstance(target, str) or not target or actor == target
+            or queued.get('nativeRef') is not False or queued.get('current') is not False or not _exact(endpoints, ownership)):
+        errors.append('Native phase lacks the exact pending source-owned volume approach')
+    members = [*before, approach, volume, tail]
+    if (len(queue) != len(members)
+            or any(not _same_action(actual.get('actionRef'), expected.get('actionRef'))
+                   or actual.get('role') != expected.get('role') or actual.get('type') != expected.get('type')
+                   or not _exact(actual.get('token'), expected.get('token')) for actual, expected in zip(queue, members))):
+        errors.append('Observed plan omitted or changed a real pending queue member')
+    # A preemption keeps only the checkpoint ahead of the approach. Cancel
+    # substitutes one return for each earned loan, then keeps the pending equip.
+    prefix = 1 if preempt else len(before)
+    returns = 0 if preempt else sum(r.get('role') == 'return' for r in before)
+    descriptor = dict(version=1, kind='deferred-spatial', actor=actor, targetSquare=target,
+                      invalidates='all-resources', routing='native', expansion='native', outcome='native')
+    projection = dict(status='deferred', reason='edit_native_resolution', externalCapacity=True, allowedAbsent=True,
+                      blocker=approach.get('actionRef'), evaluatedPrefix=prefix,
+                      deferred=[dict(action=approach.get('actionRef'), index=prefix+1, descriptor=descriptor)])
+    wanted = dict(status='observed', reason=False, allowedAbsent=True, projection=projection, returns=returns, unresolved=0)
+    if not _exact_device_observer(observer, wanted):
+        errors.append('Projection lost the exact deferred native obligation or acquired forecast/permission fields')
+    return approach, descriptor
+
+
 def device_active_edit_errors(value, row, case, selection):
     """Qualify one deferred native phase without granting a complete common edit."""
     if not isinstance(value, dict):
@@ -1199,37 +1244,8 @@ def device_active_edit_errors(value, row, case, selection):
         wanted = dict(status='unhandled', reason='unavailable', allowedAbsent=True, projection=False, returns=0, unresolved=0)
         if not _exact_device_observer(observer, wanted): errors.append('Device-only queue-off observer acquired a projection')
     if enabled:
-        approach_rows=[(index,r) for index,r in enumerate(boundary.get('queue',[]),1)
-            if r.get('role')=='preparation'and r.get('type')=='ISQueueActionsAction'and r.get('token')==volume.get('token')]
-        approach_index,queued_approach=approach_rows[0] if len(approach_rows)==1 else (None,{})
-        preparations=[r for r in records if r.get('role')=='preparation'and r.get('type')=='ISQueueActionsAction'
-            and r.get('token')==volume.get('token')and _same_action(r.get('actionRef'),queued_approach.get('actionRef'))]
-        approach=preparations[0] if len(preparations)==1 else {}
-        endpoints=queued_approach.get('approach',{})
-        if not isinstance(endpoints,dict): endpoints={}
-        actor,target=endpoints.get('actor'),endpoints.get('targetSquare')
-        descriptor=dict(version=1,kind='deferred-spatial',actor=actor,targetSquare=target,
-            invalidates='all-resources',routing='native',expansion='native',outcome='native')
-        projection=dict(status='deferred',reason='edit_native_resolution',externalCapacity=True,allowedAbsent=True,
-            blocker=approach.get('actionRef'),evaluatedPrefix=1,
-            deferred=[dict(action=approach.get('actionRef'),index=2,descriptor=descriptor)])
-        wanted=dict(status='observed',reason=False,allowedAbsent=True,projection=projection,returns=0,unresolved=0)
-        if not _exact_device_observer(observer,wanted):
-            errors.append('Device-only projection lost the exact deferred native obligation or acquired forecast/permission fields')
-        ownership=dict(declared=True,owned=True,nativeConstructor=True,nativeResolver=True,ownedStart=True,actor=actor,targetSquare=target)
-        if (len(preparations)!=1 or type(approach.get('token')) is not int or not _exact(approach.get('approach'),ownership)
-                or not isinstance(actor,str)or not actor or not isinstance(target,str)or not target or actor==target
-                or len(approach_rows)!=1 or queued_approach.get('type')!='ISQueueActionsAction'or queued_approach.get('role')!='preparation'
-                or queued_approach.get('token')!=volume.get('token')or queued_approach.get('nativeRef')is not False
-                or queued_approach.get('current')is not False or not _exact(queued_approach.get('approach'),ownership)):
-            errors.append('Device-only native phase lacks the exact pending source-owned native volume approach record')
-        boundary_members=[original,*returns,approach,volume,tail]
-        actual_members=boundary.get('queue',[])
-        if (type(actual_members)is not list or len(actual_members)!=len(boundary_members)
-                or any(not _same_action(actual.get('actionRef'),expected.get('actionRef'))
-                       or actual.get('role')!=expected.get('role')or actual.get('type')!=expected.get('type')
-                       or not _exact(actual.get('token'),expected.get('token')) for actual,expected in zip(actual_members,boundary_members))):
-            errors.append('Device-only observed plan omitted or changed a real pending queue member')
+        approach, descriptor = _check_volume_phase(observer, boundary, records, [original, *returns],
+                                                  volume, tail, errors, preempt=True)
         if 'control' in value: errors.append('Device-only toolkit preempt mislabeled as a native control')
         nodes = [dict(kind='checkpoint', action=boundary.get('reader'), complete=True, capacity='unchanged'),
                  dict(kind='pending', action=approach.get('actionRef'), complete=False, capacity=False, deferred=descriptor),
@@ -1371,14 +1387,19 @@ def active_edit_errors(value, row, case, selection):
     if (enabled and not isinstance(projection, dict) or not enabled and projection is not False
             or borrowed and isinstance(projection, dict) and projection.get('externalCapacity') is not True):
         errors.append('Active-edit overall projection/capacity evidence missing or control acquired one')
-    if projection is not False and (not isinstance(projection, dict)
-            or projection.get('allowedAbsent') is not True or 'allowed' in projection or type(projection.get('externalCapacity')) is not bool
-            or projection.get('status') not in ('allowed', 'denied', 'unhandled')
-            or not (projection.get('reason') is False or isinstance(projection.get('reason'), str))
-            or projection.get('status') != 'allowed' and not projection.get('reason')):
-        errors.append('Active-edit overall projection lost its unknown reason or acquired rights')
-    if enabled and (not isinstance(projection, dict) or projection.get('status') != 'unhandled' or projection.get('reason') != 'edit_unknown'):
-        errors.append('Mixed equipment header observation lost its explicit unknown projection')
+    if enabled and selection['kind'] == 'sp':
+        returns = [r for r in records if r.get('role') == 'return']
+        equips = [r for r in records if r.get('role') == 'equip']
+        equip = equips[0] if len(equips) == 1 else {}
+        volume = next((r for r in records if r.get('role') == 'volume'), {})
+        tail = next((r for r in records if r.get('role') == 'tail'), {})
+        if (len(returns) != int(borrowed) or equip.get('type') != 'ISEquipWeaponAction'
+                or volume.get('type') != 'ISRadioAction' or tail.get('type') != 'ISReadABook'):
+            errors.append('Single-player cancellation lost the pending equip, volume or book order')
+        _check_volume_phase(observed, boundary, records, [front, *returns, equip], volume, tail, errors, preempt=False)
+    elif enabled and not _exact(projection, dict(status='unhandled', reason='edit_unknown',
+                                                externalCapacity=borrowed, allowedAbsent=True)):
+        errors.append('Host equipment header must keep its unknown projection without edit rights')
     bindings = value.get('sources', {})
     expected_sources = dict(observer='ActionQueuePolicy.lua', cleanup='ActionQueueSettlement.lua',
                            bulk='BulkActions.lua', compat='ActionQueueCompat.lua', carts='ActionQueueCarts.lua')

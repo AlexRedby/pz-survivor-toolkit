@@ -26,6 +26,27 @@ public final class BindingProbeChecks {
         return result;
     }
 
+    private static void checkTransferStop(J2SEPlatform platform, List<LuaClosure> roots) {
+        var transfer = platform.newTable();
+        var methods = platform.newTable();
+        var fields = platform.newTable();
+        var guard = platform.newTable();
+        fields.rawset(1, "start");
+        fields.rawset(2, "stop");
+        transfer.rawset("Type", "ISInventoryTransferAction");
+        transfer.rawset("toolkitTransferGuard", guard);
+        transfer.rawset("stop", roots.get(0));
+        guard.rawset("stop", roots.get(0));
+        guard.rawset("original", roots.get(1));
+        methods.rawset("stop", roots.get(1));
+        check(BindingProbe.transferStopDifference(transfer, methods, fields), "missed transfer stop difference");
+        methods.rawset("start", roots.get(2));
+        check(!BindingProbe.transferStopDifference(transfer, methods, fields), "ignored earlier lifecycle difference");
+        transfer.rawset("start", roots.get(2));
+        guard.rawset("original", roots.get(2));
+        check(!BindingProbe.transferStopDifference(transfer, methods, fields), "accepted a foreign stop");
+    }
+
     public static void main(String[] args) throws Exception {
         var platform = new J2SEPlatform();
         var env = platform.newEnvironment();
@@ -43,6 +64,7 @@ public final class BindingProbeChecks {
                     new ChunkOrigin(file, file, "PZSurvivorToolkit")));
         }
         var fullProbe = new BindingProbe(env, roots);
+        checkTransferStop(platform, roots);
         env.rawset("testFullProbe", (JavaFunction) (frame, n) -> {
             try { return frame.push(fullProbe.run(frame, frame.get(0))); }
             catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }

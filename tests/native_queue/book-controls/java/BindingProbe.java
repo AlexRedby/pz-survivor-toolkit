@@ -57,7 +57,7 @@ public final class BindingProbe {
     private record Factory(Site site, Prototype owner, int index, int cell, JavaFunction original) {}
     private record Cached(Site site, UpValue cell, JavaFunction original, JavaFunction wrapper) {}
     private static final class Counts {
-        int captures, hits, fallbacks, eligible, environmentRejected, inputRejected;
+        int captures, hits, fallbacks, eligible, environmentRejected, inputRejected, transferStopFallbacks;
     }
 
     private static KahluaTableImpl ordinary(Object value) {
@@ -219,6 +219,8 @@ public final class BindingProbe {
             if (eligible) count.eligible++;
             else if (!trusted) count.environmentRejected++;
             else count.inputRejected++;
+            boolean wrappedStop = eligible && site == Site.NativeLifecycle
+                    && transferStopDifference(frame.get(0), own(frame.get(1), "methods"), frame.get(2));
             int returns = original.call(frame, arguments);
             Object result = frame.get(frame.getTop() - 1);
             if (returns != 1 || result != null && result != Boolean.TRUE)
@@ -226,7 +228,10 @@ public final class BindingProbe {
             if (result == Boolean.TRUE) {
                 count.hits++;
                 if (!eligible) throw new IllegalStateException("Hit lacked strict eligibility: " + site);
-            } else count.fallbacks++;
+            } else {
+                count.fallbacks++;
+                if (wrappedStop) count.transferStopFallbacks++;
+            }
             return returns;
         };
         return new Cached(site, cell, original, wrapper);
@@ -309,17 +314,31 @@ public final class BindingProbe {
         return FOREIGN;
     }
 
-    /** Shape only. Equality, allowed source overrides, and decisions belong to the original checker/Lua. */
-    private static boolean lookupEligible(Object owner, String key) {
+    private static Object lookup(Object owner, String key) {
         for (int hop = 0; hop < 16; hop++) {
             Object direct = raw(owner, key);
-            if (direct != null) return direct != FOREIGN;
+            if (direct != null) return direct;
             KahluaTableImpl table = ordinary(owner);
-            if (table == null) return false;
+            if (table == null) return FOREIGN;
             Object meta = table.getMetatable();
-            if (meta == null) return true;
+            if (meta == null) return null;
             owner = raw(meta, "__index");
-            if (owner == null) return true;
+            if (owner == null) return null;
+        }
+        return FOREIGN;
+    }
+
+    /** Attribute only the first differing reference. Lua alone validates the private guard and decides. */
+    static boolean transferStopDifference(Object action, Object methods, Object fields) {
+        Object guard = own(action, "toolkitTransferGuard");
+        if (!plain(guard) || !"ISInventoryTransferAction".equals(lookup(action, "Type"))) return false;
+        for (int index = 1; index <= 64; index++) {
+            if (!(raw(fields, (double) index) instanceof String name)) return false;
+            Object actual = lookup(action, name), expected = lookup(methods, name);
+            if (actual == FOREIGN || expected == FOREIGN || actual instanceof Double number && number.isNaN()) return false;
+            if (actual != expected)
+                return name.equals("stop") && actual instanceof LuaClosure && expected instanceof LuaClosure
+                        && own(guard, "stop") == actual && own(guard, "original") == expected;
         }
         return false;
     }
@@ -340,7 +359,7 @@ public final class BindingProbe {
             for (int index = 1; index <= 64; index++) {
                 Object field = raw(fields, (double) index);
                 if (field == null) return true;
-                if (!(field instanceof String name) || !lookupEligible(owner, name) || !lookupEligible(methods, name)) return false;
+                if (!(field instanceof String name) || lookup(owner, name) == FOREIGN || lookup(methods, name) == FOREIGN) return false;
             }
             return false;
         }
@@ -348,7 +367,7 @@ public final class BindingProbe {
         for (var entry : methods.delegate.entrySet()) {
             Object value = entry.getValue();
             if (!(entry.getKey() instanceof String name) || value == null || value instanceof Double number && number.isNaN()
-                    || !lookupEligible(owner, name)) return false;
+                    || lookup(owner, name) == FOREIGN) return false;
         }
         return true;
     }
@@ -373,7 +392,7 @@ public final class BindingProbe {
 
     KahluaTable run(LuaCallFrame frame, Object callbacks) throws ReflectiveOperationException {
         KahluaTable receipt = PLATFORM.newTable();
-        receipt.rawset("schema", 1.0);
+        receipt.rawset("schema", 2.0);
         receipt.rawset("scope", "disposable-same-frame-native-checkers");
         receipt.rawset("environmentBefore", asTable(environment(env)));
         boolean restored;
@@ -406,9 +425,12 @@ public final class BindingProbe {
             KahluaTable values = PLATFORM.newTable();
             for (var entry : scope.getValue().entrySet()) {
                 Counts c = entry.getValue();
-                values.rawset(entry.getKey().name(), asTable(Map.of("factoryCalls", (double) c.captures,
+                KahluaTable counters = asTable(Map.of("factoryCalls", (double) c.captures,
                         "hits", (double) c.hits, "fallbacks", (double) c.fallbacks, "eligible", (double) c.eligible,
-                        "environmentRejected", (double) c.environmentRejected, "inputRejected", (double) c.inputRejected)));
+                        "environmentRejected", (double) c.environmentRejected, "inputRejected", (double) c.inputRejected));
+                if (entry.getKey() == Site.NativeLifecycle)
+                    counters.rawset("transferStopFallbacks", (double) c.transferStopFallbacks);
+                values.rawset(entry.getKey().name(), counters);
             }
             scopes.rawset(scope.getKey(), values);
         }

@@ -87,7 +87,8 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
         self.assertEqual(checked.returncode,0,checked.stdout+checked.stderr)
 
     def test_native_binding_evidence_requires_compiled_sources_and_supported_environment(self):
-        value = dict(compatFactories=2, cartFactories=1, canonicalPairs=True, plainEnvironment=True,
+        value = dict(compatFactories=1, cartFactories=1, betterContainers=True, cartTransfers=True, legacyFridge=False,
+                     canonicalPairs=True, plainEnvironment=True,
                      debugDisabled=True, readOnly=True, scope='source-owned-upvalues-no-guard-calls')
         self.assertEqual(a.native_binding_errors(value), [])
         for key in value:
@@ -96,7 +97,9 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
         for key in ('canonicalPairs', 'plainEnvironment', 'debugDisabled', 'readOnly'):
             changed = dict(value); changed[key] = False
             self.assertTrue(a.native_binding_errors(changed), key)
-        for key, wrong in [('compatFactories', 1), ('cartFactories', 0), ('compatFactories', True), ('scope', 'guard-called')]:
+        for key, wrong in [('compatFactories', 2), ('compatFactories', 0), ('cartFactories', 0), ('compatFactories', True),
+                           ('betterContainers', False), ('cartTransfers', False), ('legacyFridge', True),
+                           ('legacyFridge', 0), ('scope', 'guard-called')]:
             changed = dict(value); changed[key] = wrong
             self.assertTrue(a.native_binding_errors(changed), key)
         changed = dict(value, error='native observation unavailable')
@@ -104,7 +107,8 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
         self.assertTrue(a.native_binding_errors(None))
 
     def test_extended_binding_evidence_requires_policy_sites_and_canonical_helpers(self):
-        value = dict(compatFactories=2, cartFactories=1, canonicalPairs=True, plainEnvironment=True,
+        value = dict(compatFactories=1, cartFactories=1, betterContainers=True, cartTransfers=True, legacyFridge=False,
+                     canonicalPairs=True, plainEnvironment=True,
                      debugDisabled=True, readOnly=True, scope='source-owned-upvalues-no-guard-calls',
                      policyFactories=2, radioFactories=1, canonicalIpairs=True, canonicalGetmetatable=True)
         self.assertEqual(a.native_binding_errors(value, extended=True), [])
@@ -180,7 +184,8 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
         equip = record(2, 'equip', 103, 20, started=enabled or not lost) if not device else None
         volume = record(3, 'volume', False, 30, started=enabled or not lost)
         tail = record(4, 'tail', 102, 40, started=enabled or not lost)
-        approach=record(8,'preparation',False,30,started=False,performed=False) if device and enabled else None
+        volume_approach = enabled and (device or kind == 'sp' and case in adapter.ACTIVE_EDIT_CASES)
+        approach=record(8,'preparation',False,30,started=False,performed=False) if volume_approach else None
         if approach: approach.update(duration=-1,approach=dict(declared=True,owned=True,nativeConstructor=True,nativeResolver=True,ownedStart=True,actor='IsoPlayer@live',targetSquare='IsoGridSquare@tv'))
         if moving:
             resumed = record(5, 'front', 101, 10)
@@ -199,10 +204,10 @@ at=true;prepare('world.header-cancel');tick();assert(prepares==2)
                     actionRef=returned['actionRef'], nativeRef=returned['nativeRef'], transaction=0 if enabled else 7, at=19, point='returned', returned=True, sameNative=True)
             admission.insert(0, dict(sequence=6, role='pickup', type=pickup['type'], token=pickup['token']))
             admission.insert(2, dict(sequence=7, role='return', type=returned['type'], token=returned['token'], actionRef=returned['actionRef'], nativeRef=False))
-            if device and enabled: admission[2].update(actionRef=returned['actionRef'],nativeRef=False,current=False)
+            if volume_approach: admission[2].update(actionRef=returned['actionRef'],nativeRef=False,current=False)
         starts = [1, 2, 5, 3, 4] if moving and control == 'move-equip' else [1, 3, 5, 2, 4] if moving else [1] if lost and not enabled else [1, 2, 3, 4]
         if device: starts = [sequence for sequence in starts if sequence != 2]; b['equipPending'] = False
-        b['queue'] = copy.deepcopy([r for r in admission if not (device and enabled and r['role']=='pickup')])
+        b['queue'] = copy.deepcopy([r for r in admission if not (volume_approach and r['role']=='pickup')])
         b['ui'] = dict(source='ActionQueuePanel.List', input='programmatic-drag' if moving else 'programmatic-press-release',
                        header=device and demote or not demote and source != 'root' and control not in ('reader-child-cancel', 'return-child-cancel'), singleton=source == 'root', target=returned['actionRef'] if keep else volume['actionRef'] if demote else original['actionRef'], operation=30 if demote else 10,
                        at=10, acceptedAt=10, hitTested=True, pressCaptured=True, gestureCleared=True, accepted=True, feedback=False,
@@ -2322,6 +2327,15 @@ os.exit(0)
                 source=destination, destination=root, returning=False, plannedReturn=False,
                 sourceOwner=dict(id=bag['id'], fullType=bag['type']) if bag else False)]
         projection = dict(status='unhandled', reason='edit_unknown', externalCapacity=borrowed, allowedAbsent=True) if enabled else False
+        if enabled and (device or kind == 'sp'):
+            approach = next(r for r in row['records'] if r['type'] == 'ISQueueActionsAction' and r['token'] == 30)
+            phase = dict(version=1, kind='deferred-spatial', actor=approach['approach']['actor'],
+                         targetSquare=approach['approach']['targetSquare'], invalidates='all-resources',
+                         routing='native', expansion='native', outcome='native')
+            prefix = 1 if device else 2 + int(borrowed)
+            projection.update(status='deferred', reason='edit_native_resolution', externalCapacity=True,
+                              blocker=approach['actionRef'], evaluatedPrefix=prefix,
+                              deferred=[dict(action=approach['actionRef'], index=prefix+1, descriptor=copy.deepcopy(phase))])
         observer = dict(status='observed' if enabled else 'unhandled', reason=False if enabled else 'unavailable',
                         allowedAbsent=True, projection=projection, returns=int(borrowed), unresolved=0)
         sources = dict(observer='ActionQueuePolicy.lua', cleanup='ActionQueueSettlement.lua', bulk='BulkActions.lua',
@@ -2366,11 +2380,6 @@ os.exit(0)
                 intent=dict(kind='move', action=row['boundary']['reader'] if a.base_control(row['ids']['control'])=='demote-reader' else next(r['actionRef'] for r in row['records'] if r['role']=='volume'), target=next(r['actionRef'] for r in row['records'] if r['role']=='volume') if a.base_control(row['ids']['control'])=='demote-reader' else row['boundary']['reader'], after=a.base_control(row['ids']['control'])=='demote-reader'))
             value['existingDecision'] = dict(entrypoint='Policy.evaluateMove', allowed=enabled, reason=False if enabled else 'unavailable', whole=False, commonActiveEdit=enabled, route='native-stateless' if enabled else False, spatialValidated=False)
             if enabled:
-                projection.update(status='deferred', reason='edit_native_resolution', externalCapacity=True)
-                approach=next(r for r in row['records'] if r['role']=='preparation'and r['type']=='ISQueueActionsAction'and r['token']==30)
-                phase=dict(version=1,kind='deferred-spatial',actor=approach['approach']['actor'],targetSquare=approach['approach']['targetSquare'],
-                    invalidates='all-resources',routing='native',expansion='native',outcome='native')
-                projection.update(blocker=approach['actionRef'],evaluatedPrefix=1,deferred=[dict(action=approach['actionRef'],index=2,descriptor=copy.deepcopy(phase))])
                 nodes = [dict(kind='checkpoint', action=row['boundary']['reader'], complete=True, capacity='unchanged'),
                     dict(kind='pending',action=approach['actionRef'],complete=False,capacity=False,deferred=copy.deepcopy(phase)),
                     dict(kind='pending', action=next(r['actionRef'] for r in row['records'] if r['role']=='volume'), complete=True, capacity='unchanged'),
@@ -2901,7 +2910,7 @@ os.exit(0)
         selection['cases'] = list(adapter.CASES)
         adapter.validate(selection)  # Legacy cases retain their previous options/evidence contract.
 
-    def test_active_edit_exact_return_and_controls_keep_overall_unknown_visible(self):
+    def test_active_edit_exact_return_and_controls_preserve_unresolved_native_work(self):
         for kind in ('sp', 'mp'):
             for mode in ('native', 'toolkit'):
                 for case in adapter.ACTIVE_EDIT_CASES:
@@ -2913,13 +2922,44 @@ os.exit(0)
                     diagnostic_only.update(currentLuaStartedPresent=True, currentLuaStarted=True)
                     self.assertEqual(a.active_edit_errors(diagnostic_only, row, case, selection), [])
                     if mode == 'toolkit':
-                        self.assertEqual(receipt['observer']['projection']['status'], 'unhandled')
-                        self.assertEqual(receipt['performance']['observerProjectionReason'], 'edit_unknown')
+                        self.assertEqual(receipt['observer']['projection']['status'], 'deferred' if kind == 'sp' else 'unhandled')
+                        self.assertEqual(receipt['performance']['observerProjectionReason'],
+                                         'edit_native_resolution' if kind == 'sp' else 'edit_unknown')
                     if mode == 'toolkit' and not case.startswith('root.'):
                         self.assertTrue(receipt['performance']['comparable'])
                         denied = self.active_edit_receipt(row, legacy_allowed=False)
                         self.assertFalse(denied['performance']['comparable'])
                         self.assertEqual(a.active_edit_errors(denied, row, case, selection), [])
+
+    def test_header_cancel_requires_the_real_deferred_volume_after_equip_in_sp(self):
+        case = 'worn-bag.header-cancel'
+        row = self.precise_evidence(case, 'sp')[0]
+        receipt = self.active_edit_receipt(row)
+        selection = self.selection('sp')
+        self.assertEqual(a.active_edit_errors(receipt, row, case, selection), [])
+        for mutate in (
+            lambda p: p.update(status='unhandled', reason='edit_unknown'),
+            lambda p: p.update(allowed=False),
+            lambda p: p.update(evaluatedPrefix=1),
+            lambda p: p.update(blocker=row['boundary']['reader']),
+            lambda p: p['deferred'][0].update(index=2),
+            lambda p: p['deferred'][0]['descriptor'].update(targetSquare='another square'),
+            lambda p: p['deferred'][0]['descriptor'].update(outcome='success'),
+        ):
+            changed = copy.deepcopy(receipt)
+            projection = changed['observer']['projection']
+            mutate(projection)
+            changed['performance'].update(observerProjectionStatus=projection['status'], observerProjectionReason=projection['reason'])
+            self.assertTrue(a.active_edit_errors(changed, row, case, selection))
+        for mutate in (
+            lambda q: q.pop(2),
+            lambda q: q[3]['approach'].update(owned=False),
+            lambda q: q[3]['approach'].update(actor='another player'),
+            lambda q: q[3].update(token=20),
+        ):
+            changed = copy.deepcopy(row)
+            mutate(changed['boundary']['queue'])
+            self.assertTrue(a.active_edit_errors(receipt, changed, case, selection))
 
     def test_active_edit_metadata_hints_stay_native_and_require_fresh_qualified_effect(self):
         for kind in ('sp', 'mp'):

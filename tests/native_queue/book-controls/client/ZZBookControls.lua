@@ -82,7 +82,9 @@ local function register(action)
   row.approach={declared=true,owned=approach and type(approach.isAction)=='function'and approach.isAction(action)==true or false,
    nativeConstructor=Proof.closure(ISQueueActionsAction.new,'ISQueueActionsAction.lua'),
    nativeResolver=Proof.closure(action.addActionsFunction,'ActionQueueApproach.lua'),ownedStart=Proof.closure(action.start,'ActionQueueOperations.lua')}
-  if deviceOnly()then local identity=F.spatialIdentity(state);row.approach.actor=ref(identity.actor);row.approach.targetSquare=ref(identity.targetSquare)end
+  if deviceOnly()or activeEditEnabled and config.kind=='sp'and control()=='header-cancel'then
+   local identity=F.spatialIdentity(state);row.approach.actor=ref(identity.actor);row.approach.targetSquare=ref(identity.targetSquare)
+  end
  end
  if type(duration)=='number'and duration>0 then row.durationBefore=action:adjustMaxTime(duration)end
  tracks[action]=row;records[#records+1]=row
@@ -225,8 +227,8 @@ function bookControlsNativeTransferStop(action,episode,point,returned)
    nativePresent=state.player:getCharacterActions():contains(episode),
    endpointsExact=action.character==state.player and action.srcContainer==from and action.destContainer==to,
    guarded=guarded,
-   -- Match the complete reviewed native/BC/fridge/cart delegate chain;
-   -- an approved delegate need not have the stock file's name.
+   -- Match the complete reviewed native/Better Containers/SaucedCarts chain.
+   -- An approved delegate can come from a different file.
    nativeSource=nativeStopMatcher(action)==true,
    done=isItemTransactionDone(tx)==true,rejected=isItemTransactionRejected(tx)==true,
    observation=requestsEnabled and nativeRequestState(action)or false}
@@ -768,7 +770,8 @@ local function atBoundary()
   local earned=false
   for _,row in ipairs(records)do if row.role=='pickup'and row.performedAt then earned=true end end
   activeEditReceipt=editObservation.run({toolkit=T,queue=queue(),front=front,state=state,fixture=F,ids=ids,
-   case=case(),kind=config.kind,mode=config.mode,native=native,control=control(),clock=timingNow,precise=preciseTiming,pickupEarned=earned,volume=volume,deviceOnly=deviceOnly(),spatialIdentity=deviceOnly()and F.spatialIdentity(state)or nil})
+   case=case(),kind=config.kind,mode=config.mode,native=native,control=control(),clock=timingNow,precise=preciseTiming,pickupEarned=earned,
+   volume=volume,deviceOnly=deviceOnly(),spatialIdentity=(deviceOnly()or config.kind=='sp'and not native)and F.spatialIdentity(state)or nil})
   raw('ACTIVE_EDIT_OBSERVATION',activeEditReceipt)
   assert(activeEditReceipt.passed or activeEditReceipt.failure=='virtual-return-effect-unavailable'
    or activeEditReceipt.failure=='native-alias-facts-unavailable',
@@ -923,14 +926,22 @@ require('QueuePreflight').onTick(Events,function()
    end
    local bindings=bookControlsNativeBindings
    if config.options and config.options.require_native_bindings==true then
-    assert(type(bindings)=='table'and bindings.readOnly==true and bindings.compatFactories==2 and bindings.cartFactories==1
+    assert(type(bindings)=='table','native binding observations unavailable')
+    -- Count only the live transfer chain. The fridge installer still has a
+    -- compiled prototype, but is absent from the selected callbacks.
+    local mods,compat=getActivatedMods(),T.ActionQueueCompat
+    bindings.betterContainers=mods:contains('EURY_CONTAINERS') and compat.isInstalled('EURY_CONTAINERS')
+    bindings.cartTransfers=mods:contains('SaucedCarts') and compat.isInstalled('SaucedCartsTransfers')
+    bindings.legacyFridge=mods:contains('NicksTurnOffFridges') or TurnOffFridges~=nil or compat.isInstalled('NicksTurnOffFridges')
+    raw('NATIVE_BINDINGS',bindings)
+    assert(bindings.betterContainers==true and bindings.cartTransfers==true and bindings.legacyFridge==false
+     and bindings.readOnly==true and bindings.compatFactories==1 and bindings.cartFactories==1
      and bindings.canonicalPairs==true and bindings.plainEnvironment==true and bindings.debugDisabled==true and not bindings.error,
      'native binding-loop source/environment evidence missing')
     if config.options.require_extended_native_bindings==true then
      assert(bindings.policyFactories==2 and bindings.radioFactories==1 and bindings.canonicalIpairs==true and bindings.canonicalGetmetatable==true,
       'extended native binding-loop source/environment evidence missing')
     end
-    raw('NATIVE_BINDINGS',bindings)
    end
    ready=true;emit({event='setup',cases=config.cases,queueEnabled=not native,nativeDurations=true,sourceBound=true,authorityEquipment=true,
     nativeRequestsObserved=requestsEnabled or nil,nativeBindings=bindings or false,timingClock=performanceClockInfo or false,
