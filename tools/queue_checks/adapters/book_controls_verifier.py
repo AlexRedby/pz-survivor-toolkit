@@ -679,7 +679,7 @@ def check_case(row, case, selection, prepared, authority_baseline, authority_fin
         errors.extend(restoration_errors(row, case, selection, admissions))
         restoration_profile = selection.get('options', {}).get('book_restoration_provider', 'selected') == 'native-returns'
         cold = selection.get('options', {}).get('cold_gesture', False)
-        if restoration_profile or cold:
+        if restoration_profile or cold or selection.get('options', {}).get('gesture_lifetime'):
             if row.get('performance') is not False:
                 errors.append('This profile must not claim the separate synthetic performance bank')
         else:
@@ -1567,18 +1567,27 @@ def _lifetime_sample(sample, limits, *, paths=False, collected=False):
             raise ValueError('Invalid post-drain collection controls')
 
 
-def _lifetime_observation(receipt, original):
-    limits = dict(actions=32-original, groups=32-original, panels=8, controls=2)
-    subjects = ('actions', 'groups', 'panels')
+def _lifetime_observation(receipt, limits, *, resumed=False):
     attached, drained, collected = (receipt[name] for name in ('attached', 'afterDrain', 'afterCollection'))
     _lifetime_sample(attached, limits)
-    attached_counts = {key: attached[key] for key in limits}
-    _lifetime_sample(drained, attached_counts, paths=True)
-    if (attached_counts != limits or drained['collections'] < attached['collections']
-            or type(drained['majorCollections']) is not type(attached['majorCollections'])
-            or drained['majorCollections'] < attached['majorCollections']):
-        raise ValueError('Invalid attached or drained weak reference evidence')
+    if any(attached[key] != count for key, count in limits.items()):
+        raise ValueError('Not all lifetime subjects were live when registered')
+    previous = attached
+    if resumed:
+        # A new reader joins later. Earlier subjects may already have cleared.
+        limits = dict(limits, resumed=1)
+        previous = receipt['afterResume']
+        _lifetime_sample(previous, limits)
+        if previous['resumed'] != 1:
+            raise ValueError('Missing live resumed reader')
+    _lifetime_sample(drained, {key: previous[key] for key in limits}, paths=True)
+    for before, after in ((attached, previous), (previous, drained)):
+        if (after['collections'] < before['collections']
+                or type(after['majorCollections']) is not type(before['majorCollections'])
+                or after['majorCollections'] < before['majorCollections']):
+            raise ValueError('Collection counters went backwards during observation')
 
+    subjects = limits.keys() - {'controls'}
     released = not any(drained[key] for key in subjects)
     major_after_request = None
     all_released_after_request = None
@@ -1606,6 +1615,51 @@ def _lifetime_observation(receipt, original):
                 drained['majorCollections']-attached['majorCollections'],
                 majorCyclesAfterRequest=major_after_request,
                 directPathScope='current Kahlua coroutine chain object slots and top-level UIManager panels')
+
+
+def gesture_lifetime(text, cases, kind):
+    """Track only the objects from a completed, hit-tested queue gesture."""
+    receipt, = raw(text, 'GESTURE_LIFETIME')
+    row, = cases
+    case = row['id']
+    moving = case == 'world.move-equip'
+    markers = [text.find(PREFIX + name + ' ') for name in ('BOUNDARY', 'DRAIN', 'GESTURE_LIFETIME', 'COMPLETE')]
+    if (markers[0] < 0 or markers != sorted(markers) or case not in ('world.header-cancel', 'world.move-equip')
+            or not _exact(receipt.get('schema'), 1) or receipt.get('scope') != 'book-gesture' or receipt.get('case') != case
+            or row.get('performance') is not False or row.get('status') != 'passed'
+            or not _exact(receipt.get('drain'), dict(queued=0, timed=False, nativeEmpty=True))):
+        raise ValueError('Expected one completed book gesture followed by a fully drained queue')
+    boundary = row['boundary']
+    if (not all(boundary['ui'].get(k) is True for k in ('hitTested', 'pressCaptured', 'accepted', 'gestureCleared'))
+            or not _exact(receipt['token'], boundary['token']) or not _same_action(receipt['reader'], boundary['reader'])):
+        raise ValueError('Watched reader, group or gesture differs')
+    for role, name in (('front', 'reader'), ('return', 'returned'), ('equip', 'equip')):
+        member, = [r for r in boundary['queue'] if r['role'] == role]
+        record, = [r for r in row['records'] if _exact(r['sequence'], member['sequence'])]
+        if (record['role'] != role or not _same_action(member['actionRef'], receipt[name])
+                or not _same_action(record['actionRef'], receipt[name])
+                or not _exact(member['token'], record['token'])):
+            raise ValueError('Lifetime observation did not watch the original ' + role)
+        if role == 'return':
+            returned = record
+    if not _exact(returned['token'], receipt['token']) or not _exact(returned['item'], row['ids']['front']['id']):
+        raise ValueError('Watched return changed its item or group')
+    limits = dict(actions=1, groups=1, panels=1, controls=2, returned=1, equip=1)
+    if moving:
+        phases = ['perform', 'complete'] if kind == 'sp' else ['perform']
+        if (not _same_action(receipt['resumed'], row['resume']['newAction'])
+                or _same_action(receipt['resumed'], receipt['reader'])
+                or returned['started'] is not True or returned['progress'] is not True
+                or returned.get('transactionDone') is not True or returned.get('transactionRejected') is not False
+                or [r['phase'] for r in returned['finishes']] != phases
+                or any(r['succeeded'] is not True for r in returned['finishes'])):
+            raise ValueError('Missing resumed reader or successful original return')
+    else:
+        limits['press'] = 1
+        if (returned['started'] is not False or returned['finishes'] or returned.get('nativeRef')
+                or receipt['resumed'] is not False or receipt['afterResume'] is not False):
+            raise ValueError('Canceled book group executed a return or resumed')
+    return dict(receipt=receipt, observation=_lifetime_observation(receipt, limits, resumed=moving))
 
 
 def priority_lifetime(text, timing_rows, cases):
@@ -1637,7 +1691,7 @@ def priority_lifetime(text, timing_rows, cases):
     if not action or not re.fullmatch(r'ISRadioAction 0x[0-9a-fA-F]+', action) or any(
             _same_action(action, row['actionRef']) for row in other):
         raise ValueError('Priority power-off reused an original or ordinary timing row')
-    observation = _lifetime_observation(receipt, original)
+    observation = _lifetime_observation(receipt, dict(actions=32-original, groups=32-original, panels=8, controls=2))
     if not isinstance(receipt['banks'], list) or len(receipt['banks']) != 2:
         raise ValueError('Missing short or full priority bank')
     summaries = []
@@ -1813,8 +1867,16 @@ def verify(root, selection, catalog):
         expected_stops = [case for case in cases if base_control(case.split('.', 1)[1]) != 'return-child-cancel'] if selection['mode'] == 'toolkit' else []
         if [r.get('case') for r in stop_rows] != expected_stops:
             issues.append('Native stop return receipts missing, duplicated or reordered')
-        skip_bank = restoration or selection.get('options', {}).get('cold_gesture', False)
+        gesture = selection.get('options', {}).get('gesture_lifetime', False)
+        skip_bank = restoration or gesture or selection.get('options', {}).get('cold_gesture', False)
         timing_rows = raw(text, 'PERFORMANCE')
+        if gesture:
+            lifetime = gesture_lifetime(text, rows, selection['kind'])
+            panel['gestureLifetime'] = lifetime
+            if lifetime['observation']['assessment'] not in ('cleared-at-drain', 'cleared-after-gc-request'):
+                panel['requires_review'] = True
+        elif raw(text, 'GESTURE_LIFETIME'):
+            issues.append('Unrequested book gesture lifetime evidence')
         if selection.get('options', {}).get('priority_lifetime'):
             try:
                 panel['priorityLifetime'] = priority_lifetime(text, timing_rows, rows)

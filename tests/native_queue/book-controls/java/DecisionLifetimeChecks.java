@@ -44,6 +44,12 @@ public final class DecisionLifetimeChecks {
                 rootedAction = {group=rootedGroup}
                 watch(detachedAction, detachedGroup)
                 watch(rootedAction, rootedGroup)
+                rootedAction.returned = {}
+                watch('returned', rootedAction.returned)
+                assert(not pcall(watch, 'returned', {}))
+                assert(not pcall(watch, 'equip', rootedAction))
+                local equip = {}
+                watch('equip', equip)
                 local uiPanel, inactivePanel = {}, {}
                 watch(uiPanel); holdInUI(uiPanel)
                 watch(inactivePanel); holdInInactiveSlot(inactivePanel)
@@ -52,6 +58,7 @@ public final class DecisionLifetimeChecks {
                 watch('control', early); watch('control', late)
                 local attached = watch()
                 assert(attached.actions==2 and attached.groups==2 and attached.panels==2 and attached.controls==2)
+                assert(attached.returned==1 and attached.equip==1 and not attached.resumed)
                 assert(early.self==early and late.self==late and detachedAction.group==detachedGroup)
             end
             observe()
@@ -70,6 +77,7 @@ public final class DecisionLifetimeChecks {
             assert(result.afterDrain.actions>=1 and result.afterDrain.groups>=1 and result.afterDrain.panels==2)
             assert(collected.majorCollections>collected.majorBeforeRequest and collected.freshControlCleared)
             assert(collected.actions==1 and collected.groups==1 and collected.panels==2 and collected.controls==0)
+            assert(collected.returned==1 and collected.equip==0)
             assert(collected.activeStack.actions==1 and collected.activeStack.groups==0)
             assert(collected.inactiveStack.actions==0 and collected.inactiveStack.panels==1 and collected.uiPanels==1)
             assert(not pcall(watch, 'collect'))

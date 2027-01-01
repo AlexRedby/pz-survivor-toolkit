@@ -1376,6 +1376,68 @@
       }
     },
     {
+      "id": "queue-retain-equip-sp",
+      "suite": "book-controls",
+      "case": "world.move-equip",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Use a fresh queue. Check that the original reading action, the new reader, the equipment action, the return and the panel can be collected after the book returns to its shelf.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "gesture_lifetime": true
+      }
+    },
+    {
+      "id": "queue-retain-equip-host",
+      "suite": "book-controls",
+      "case": "world.move-equip",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Use a fresh queue. Check that the original reading action, the new reader, the equipment action, the return and the panel can be collected after the book returns to its shelf.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "gesture_lifetime": true,
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-retain-cancel-sp",
+      "suite": "book-controls",
+      "case": "world.header-cancel",
+      "kind": "sp",
+      "language": "EN",
+      "boundary": "Use a fresh queue. Cancel the group and check collection only after the remaining work finishes and the book stays in the inventory.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "gesture_lifetime": true
+      }
+    },
+    {
+      "id": "queue-retain-cancel-host",
+      "suite": "book-controls",
+      "case": "world.header-cancel",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Use a fresh queue. Cancel the group and check collection only after the remaining work finishes and the book stays in the inventory.",
+      "resources": {
+        "exclusive": true
+      },
+      "options": {
+        "book_controls": true,
+        "gesture_lifetime": true,
+        "mp_host": true
+      }
+    },
+    {
       "id": "queue-book-sp-control",
       "suite": "book-controls",
       "case": "root.header-cancel,root.move-equip,root.move-volume,worn-bag.reader-child-cancel,world.reader-child-cancel,worn-bag.return-child-cancel,world.return-child-cancel",
@@ -2782,6 +2844,8 @@
       "queue-proof-sp",
       "queue-loan-sp-control",
       "queue-loan-sp",
+      "queue-retain-equip-sp",
+      "queue-retain-cancel-sp",
       "queue-book-sp-control",
       "queue-book-sp",
       "queue-magazine-sp-control",
@@ -2857,6 +2921,8 @@
       "queue-proof-host",
       "queue-loan-host-control",
       "queue-loan-host",
+      "queue-retain-equip-host",
+      "queue-retain-cancel-host",
       "queue-book-host-control",
       "queue-book-host",
       "queue-contention-host-control",
@@ -2992,6 +3058,10 @@
       "queue-loan-sp",
       "queue-loan-host-control",
       "queue-loan-host",
+      "queue-retain-equip-sp",
+      "queue-retain-equip-host",
+      "queue-retain-cancel-sp",
+      "queue-retain-cancel-host",
       "queue-book-sp-control",
       "queue-book-sp",
       "queue-book-host-control",
@@ -3098,6 +3168,10 @@
       "queue-loan-sp",
       "queue-loan-host-control",
       "queue-loan-host",
+      "queue-retain-equip-sp",
+      "queue-retain-equip-host",
+      "queue-retain-cancel-sp",
+      "queue-retain-cancel-host",
       "queue-book-sp-control",
       "queue-book-sp",
       "queue-book-host-control",
@@ -3410,6 +3484,26 @@
         "queue-loan-sp",
         "queue-loan-host-control",
         "queue-loan-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-retain-equip",
+      "title": "Book and equipment lifetime after resuming",
+      "todo": "TODO.md#queue-edit-and-performance-qualification",
+      "jobs": [
+        "queue-retain-equip-sp",
+        "queue-retain-equip-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-retain-cancel",
+      "title": "Book and panel lifetime after cancellation",
+      "todo": "TODO.md#queue-edit-and-performance-qualification",
+      "jobs": [
+        "queue-retain-cancel-sp",
+        "queue-retain-cancel-host"
       ],
       "gates": []
     },
@@ -3759,6 +3853,10 @@
         "queue-loan-sp",
         "queue-loan-host-control",
         "queue-loan-host",
+        "queue-retain-equip-sp",
+        "queue-retain-equip-host",
+        "queue-retain-cancel-sp",
+        "queue-retain-cancel-host",
         "queue-book-sp-control",
         "queue-book-sp",
         "queue-book-host-control",

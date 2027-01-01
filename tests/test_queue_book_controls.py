@@ -1083,6 +1083,59 @@ os.exit(0)
             with self.assertRaises(ValueError):
                 adapter.validate({**selection, **change})
 
+    def test_gesture_lifetime_isolates_a_single_real_move_or_group_cancellation(self):
+        selection = self.selection()
+        selection.update(cases=['world.move-equip'], resources={'exclusive': True})
+        selection['options']['gesture_lifetime'] = True
+        adapter.validate(selection)
+        for change in (dict(mode='native'), dict(cases=['world.move-volume']),
+                       dict(cases=['world.header-cancel', 'world.move-equip']), dict(resources={})):
+            with self.assertRaises(ValueError):
+                adapter.validate({**selection, **change})
+        for key in ('precise_timing', 'priority_lifetime', 'profileCounts', 'require_native_requests'):
+            with self.assertRaises(ValueError):
+                adapter.validate(dict(selection, options=dict(selection['options'], **{key: True})))
+
+        for case in ('world.header-cancel', 'world.move-equip'):
+            adapter.validate(dict(selection, cases=[case]))
+            row = self.evidence(case)[0]
+            row['performance'] = False
+            moving = bool(row['resume'])
+            counts = dict(actions=1, groups=1, panels=1, controls=2, returned=1, equip=1)
+            if not moving:
+                counts['press'] = 1
+            attached = dict(counts, collections=3, majorCollections=1)
+            if moving:
+                counts['resumed'] = 1
+            zero = dict.fromkeys(counts, 0)
+            receipt = dict(schema=1, scope='book-gesture', case=case, reader='reader:1', returned='lua:7',
+                           equip='lua:2', token=10, attached=attached, resumed='lua:5' if moving else False,
+                           afterResume=dict(counts, panels=0, collections=4, majorCollections=1) if moving else False,
+                           drain=dict(queued=0, timed=False, nativeEmpty=True), afterCollection=False,
+                           afterDrain=dict(zero, collections=5, majorCollections=2, uiPanels=0,
+                                           activeStack=zero.copy(), inactiveStack=zero.copy()))
+
+            def read(data, subject, order=('BOUNDARY', 'DRAIN', 'GESTURE_LIFETIME', 'COMPLETE')):
+                log = '\n'.join(adapter.PREFIX + marker + ' ' + json.dumps(
+                    data if marker == 'GESTURE_LIFETIME' else {}) for marker in order)
+                return a.gesture_lifetime(log, [subject], 'mp')
+
+            self.assertEqual(read(receipt, row)['observation']['assessment'], 'cleared-at-drain')
+            for bad in (dict(returned='lua:2'), dict(token=True), dict(attached=dict(attached, groups=0)),
+                        dict(afterDrain=dict(receipt['afterDrain'], panels=1)), dict(drain={}), dict(resumed='reader:1')):
+                with self.assertRaises(ValueError):
+                    read(dict(receipt, **bad), row)
+            with self.assertRaises(ValueError):
+                read(receipt, row, ('BOUNDARY', 'GESTURE_LIFETIME', 'DRAIN', 'COMPLETE'))
+            if moving:
+                with self.assertRaises(ValueError):
+                    read(dict(receipt, afterResume=False), row)
+                for bad in (dict(sequence=99), dict(transactionDone=False), dict(progress=False), dict(finishes=[])):
+                    changed = copy.deepcopy(row)
+                    next(r for r in changed['records'] if r['role'] == 'return').update(bad)
+                    with self.assertRaises(ValueError):
+                        read(receipt, changed)
+
     def test_priority_lifetime_requires_real_earlier_setter_and_distinct_decision_paths(self):
         selection = self.selection('mp')
         selection.update(cases=['world.move-volume'])

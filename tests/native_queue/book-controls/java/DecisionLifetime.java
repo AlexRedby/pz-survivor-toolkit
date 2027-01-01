@@ -4,6 +4,7 @@ import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import me.zed_0xff.zombie_buddy.Patch;
@@ -21,8 +22,8 @@ public final class DecisionLifetime implements JavaFunction {
     private final List<WeakReference<KahluaTable>> groups = new ArrayList<>();
     private final List<WeakReference<KahluaTable>> panels = new ArrayList<>();
     private final List<WeakReference<KahluaTable>> controls = new ArrayList<>();
-    private final Map<String, List<WeakReference<KahluaTable>>> cohorts = Map.of(
-            "actions", actions, "groups", groups, "panels", panels, "controls", controls);
+    private final Map<String, List<WeakReference<KahluaTable>>> cohorts = new LinkedHashMap<>(Map.of(
+            "actions", actions, "groups", groups, "panels", panels, "controls", controls));
     private final GarbageCollectorMXBean major = ManagementFactory.getGarbageCollectorMXBeans().stream()
             .filter(collector -> "ZGC Major Cycles".equals(collector.getName())).findFirst().orElse(null);
     private boolean drained;
@@ -100,6 +101,12 @@ public final class DecisionLifetime implements JavaFunction {
     @Override public int call(LuaCallFrame frame, int arguments) {
         if (arguments == 2 && "control".equals(frame.get(0))) {
             watch(controls, frame.get(1));
+        } else if (arguments == 2 && frame.get(0) instanceof String name) {
+            if (!List.of("returned", "equip", "press", "resumed").contains(name) || cohorts.containsKey(name))
+                throw new IllegalStateException("Unknown or duplicate gesture role: " + name);
+            var subject = new ArrayList<WeakReference<KahluaTable>>(1);
+            watch(subject, frame.get(1));
+            cohorts.put(name, subject);
         } else if (arguments == 2) {
             watch(actions, frame.get(0));
             watch(groups, frame.get(1));

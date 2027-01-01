@@ -1,5 +1,5 @@
--- Observe a pending native power-off that would invalidate the earlier RWM
--- volume setter. The disposable rows never reach a scheduler tick.
+-- The priority bank uses temporary rows. The separate gesture run watches
+-- only members of the original queue, its real panel and the resumed reader.
 local M={}
 
 local function counts(...)
@@ -111,6 +111,41 @@ function M.observe(t,q,temporary,power,volume,clock)
  return result
 end
 
+function M.pressed(case,panel,reader,equip,token)
+ local list=panel.list
+ local q=panel.queue
+ local returned=q.queue[2]
+ local group=reader.toolkitQueueOperation
+ assert(q.current==reader and q.queue[1]==reader and q.queue[3]==equip and group and not equip.action)
+ assert(returned.Type=='ISInventoryTransferAction'and not returned.action and returned.item==reader.item
+  and returned.toolkitQueueOperation==group,'original pending return changed before press')
+ local early,late={},{};early.self,late.self=early,late
+ bookControlsWatch('control',early)
+ bookControlsWatch(reader,group)
+ bookControlsWatch(panel)
+ bookControlsWatch('returned',returned)
+ bookControlsWatch('equip',equip)
+ if case=='world.header-cancel'then
+  local press=assert(list.pressedOperation)
+  assert(press.item==reader and press.operation==group and #press.members==2
+   and press.members[1]==reader and press.members[2]==returned)
+  bookControlsWatch('press',press)
+ else assert(case=='world.move-equip'and list.dragAction==equip)end
+ bookControlsWatch('control',late)
+ local attached=counts()
+ assert(early.self==early and late.self==late and attached.controls==2)
+ return {schema=1,scope='book-gesture',case=case,reader=tostring(reader),token=token,
+  returned=tostring(returned),equip=tostring(equip),attached=attached,resumed=false,afterResume=false}
+end
+
+function M.resumed(result,reader,action)
+ assert(result.case=='world.move-equip'and action~=reader and action.item==reader.item
+  and action.toolkitQueueOperation==reader.toolkitQueueOperation)
+ bookControlsWatch('resumed',action)
+ result.resumed=tostring(action)
+ result.afterResume=counts()
+end
+
 function M.finish(result,q)
  local player=q.character
  result.drain={queued=#q.queue,timed=player:hasTimedActions(),nativeEmpty=player:getCharacterActions():isEmpty()}
@@ -120,7 +155,8 @@ function M.finish(result,q)
  result.afterDrain=drained
  -- Preserve the natural result even when a separate collection clears it.
  result.afterCollection=false
- if drained.actions+drained.groups+drained.panels>0 then
+ if drained.actions+drained.groups+drained.panels+(drained.returned or 0)+(drained.equip or 0)
+  +(drained.press or 0)+(drained.resumed or 0)>0 then
   result.afterCollection=counts('collect')
  end
  return result

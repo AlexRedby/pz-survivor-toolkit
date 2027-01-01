@@ -121,6 +121,14 @@ def validate(selection):
             or selection['options'].get('precise_timing') is not True or selection['options'].get('profileCounts')
             or bindings or frames or cold or active or equipment):
         raise ValueError('priority_lifetime requires isolated precise Toolkit world.move-volume with the selected pack')
+    gesture = selection.get('options', {}).get('gesture_lifetime', False)
+    if type(gesture) is not bool or gesture and (
+            provider != 'selected' or selection.get('mode') != 'toolkit'
+            or cases not in (['world.move-equip'], ['world.header-cancel'])
+            or selection.get('resources', {}).get('exclusive') is not True
+            or selection['options'].get('precise_timing') or selection['options'].get('profileCounts')
+            or requests or bindings or frames or cold or active or equipment or lifetime):
+        raise ValueError('gesture_lifetime requires an exclusive Toolkit shelf gesture without other profiling')
     if provider == 'native-returns' and any(case not in RESTORATION_CASES for case in cases):
         raise ValueError('native-returns requires the ordered carried/shelf-book restoration cases')
     mods = MODS if provider == 'selected' else [mod for mod in MODS if mod != 'P4TidyUpMeister']
@@ -195,7 +203,8 @@ def stage(project, output, game, jdk, selection, locations, runtime):
     frames = selection['options'].get('panel_frames', False)
     stage_stop_probe(project, output, game, jdk, runtime, frames=frames,
                      bindings=selection['options'].get('native_binding_probe', False),
-                     lifetime=selection['options'].get('priority_lifetime', False),
+                     lifetime=(selection['options'].get('priority_lifetime', False)
+                               or selection['options'].get('gesture_lifetime', False)),
                      equipment=selection['options'].get('equipment_loan_profile', False))
     for role in runtime['roles'].values():
         lua = Path(role['cache']) / 'mods/ActionQueueTest/42/media/lua'

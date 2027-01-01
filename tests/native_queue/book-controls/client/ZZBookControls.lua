@@ -21,6 +21,7 @@ local requestsEnabled=config.options and config.options.require_native_requests=
 local requestSettlement,nativeRequestState,requestSample,requestModule,requestPending,requestObserver
 local requestPolicy,nativeStopMatcher
 local preciseTiming=config.options and config.options.precise_timing==true
+local gestureLifetime=config.options and config.options.gesture_lifetime and require 'QueueBookPriorityLifetime'
 local activeEditEnabled=config.options and config.options.active_edit_observation==true
 local editObservation=activeEditEnabled and require 'QueueBookEditObservation'or nil
 local activeEditReceipt
@@ -304,6 +305,7 @@ local function observe()
      resume={oldAction=ref(front),newAction=ref(action),oldNative=ref(oldNative),newNative=ref(action.action),
       item=action.item:getID(),token=tokenID(action.toolkitQueueOperation),startPage=action.startPage,
       pages=action.item:getAlreadyReadPages(),oldNativeAbsent=not state.player:getCharacterActions():contains(oldNative),at=now()}
+     if gestureLifetime then gestureLifetime.resumed(assert(placementSetup.gesture),front,action)end
      raw('RESUME',resume)
     end
    end
@@ -430,7 +432,13 @@ end
 -- preparation and diagnostic Policy calls are outside these handler intervals.
 local function timedHandler(list,name,x,y)
  local callback=list[name]
- if not preciseTiming then callback(list,x,y);return end
+ if not preciseTiming then
+  callback(list,x,y)
+  if gestureLifetime and name=='onMouseDown'then
+   placementSetup.gesture=gestureLifetime.pressed(case(),list.parent,front,equip,tokenID(front.toolkitQueueOperation))
+  end
+  return
+ end
  if coldGesture then coldGesture.handler=name end
  local started=timingNow();callback(list,x,y);local finished=timingNow();local elapsed=finished-started
  if coldGesture then coldGesture.handler=nil end
@@ -607,7 +615,7 @@ end
 local function performanceAtBoundary()
  -- Restoration qualification observes only the real gesture and exact effects.
  -- The independent timing bank retains its original synthetic-suffix contract.
- if restorationProfile then return end
+ if restorationProfile or gestureLifetime then return end
  local profileRequested=type(config.options)=='table'and config.options.profileCounts==true
  local liveProfile=profileRequested and PZSurvivorToolkitBookProfile or nil
  if profileRequested then
@@ -837,6 +845,14 @@ local function keepBlocked()
  if not(failureUI.pressCaptured and failureUI.cleared and failureUI.bookRetained)then return rejectedFooter('actual Keep footer did not waive only the exact optional return')end
  raw('BLOCKED_RETURN',{case=case(),entry=blockedEvidence});raw('FAILURE_UI',failureUI);return true
 end
+function placementSetup.complete()
+ if gestureLifetime and failures==0 then
+  raw('GESTURE_LIFETIME',gestureLifetime.finish(assert(placementSetup.gesture),queue()))
+  placementSetup.gesture=nil
+ end
+ emit({event='complete',cases=config.cases,performed=#config.cases,skipped=0,failed=failures});raw('COMPLETE',{cases=config.cases,failed=failures});done=true
+ if failures>0 then print('[QUEUE_TEST] FAIL book-controls '..failures..' failed cases across complete bank')end
+end
 local function finish()
  restorationSample('final')
  local actual=F.snapshot(state)
@@ -876,8 +892,13 @@ local function finish()
   ISInventoryPaneContextMenu.onUnEquip({completedPen},completedPlayer:getPlayerNum())
  end
  if not case()then
-  emit({event='complete',cases=config.cases,performed=#config.cases,skipped=0,failed=failures});raw('COMPLETE',{cases=config.cases,failed=failures});done=true
-  if failures>0 then print('[QUEUE_TEST] FAIL book-controls '..failures..' failed cases across complete bank')end
+  if gestureLifetime and failures==0 then
+   -- The observation maps use actions and tokens as keys. Drop fixture roots
+   -- after emitting the result and let this callback unwind before sampling.
+   tracks,tokens,transferEpisode,draining,previous=nil,{},nil,nil,nil
+   records,starts,boundary,resume,baseline,tailSnapshot,equipSnapshot,volumeSnapshot=nil,nil,nil,nil,nil,nil,nil,nil
+   phase='gesture-drain'
+  else placementSetup.complete()end
  end
 end
 require('QueuePreflight').onGameStart(Events,function()entered=true;since=now()end)
@@ -955,7 +976,11 @@ require('QueuePreflight').onTick(Events,function()
    local tick=now();if lastTick and #tickSpacing<60 then assert(tick>=lastTick,"fixture tick clock moved backwards");tickSpacing[#tickSpacing+1]=tick-lastTick end;lastTick=tick
    if not observe()then return end
   end
-  if phase=='between-cases'then if empty()then phase='prepare'end
+  if phase=='gesture-drain'then
+   assert(empty(),'queue changed before gesture lifetime sample')
+   if elapsed<500 then return end
+   placementSetup.complete()
+  elseif phase=='between-cases'then if empty()then phase='prepare'end
   elseif phase=='prepare'then
    assert(empty(),'fresh case requires drained native queue');tracks=nil
    placementSetup.target=placementSetup.helper.choose(player);placementSetup.state=placementSetup.helper.begin(player,placementSetup.target);phase='placement'
