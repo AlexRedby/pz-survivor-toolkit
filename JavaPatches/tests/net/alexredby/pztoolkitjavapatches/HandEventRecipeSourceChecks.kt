@@ -73,7 +73,7 @@ object HandEventRecipeSourceChecks {
     }
 
     @JvmStatic fun main(args: Array<String>) {
-        val snowSource = source("PZ_TEST_SNOW_SOURCE", "062e6b872f64c1fd2201dd3e088c586f4676f5ee667f241462b4a539f962e86f")
+        val snowSource = source("PZ_TEST_SNOW_SOURCE", "2b132353aead07df5a4e58046e81d9db5988a3ea65d7dfcb8ceb4365c46aa032")
         val neatSource = source("PZ_TEST_NEAT_EQUIPPED_SOURCE", "8d9415b491d408315eaa6d82077e9b30d477da73fa97e244e4d97f9d4dc18bea")
         val cartsSource = source("PZ_TEST_CART_HOLDER_SOURCE", "d46ea39f3d4aee569bb87d3241d464eb77552faae505e3adfb742f4991117fe7")
         val fishingSource = sourcePath(Path.of("media/lua/client/Fishing/FishingHandler.lua"),
@@ -122,9 +122,9 @@ object HandEventRecipeSourceChecks {
         // Native compiler creation instructions prove the slot interpretation.
         // Snow: root r97=withCharacter, r54=swapped, r99=releaseItems,
         // r152=onEquipChange. Ownership checks run even with no swapped items.
-        closureSite(snow, 469, 51, 97, intArrayOf())
-        closureSite(snow, 479, 53, 99, intArrayOf(97, 54, 56, 70))
-        closureSite(snow, 736, 81, 152, intArrayOf(99))
+        closureSite(snow, 495, 51, 97, intArrayOf())
+        closureSite(snow, 505, 53, 99, intArrayOf(97, 54, 56, 70))
+        closureSite(snow, 762, 81, 152, intArrayOf(99))
         // Neat: root r0=State, r2=H, r3=characterPane.
         closureSite(neat, 20, 0, 3, intArrayOf())
         closureSite(neat, 21, 1, 4, intArrayOf(0, 3))

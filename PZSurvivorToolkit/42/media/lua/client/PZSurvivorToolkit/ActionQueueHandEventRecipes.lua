@@ -6,7 +6,7 @@ local sources = {
     fishing = {path="media/lua/client/Fishing/FishingHandler.lua",
         filename="FishingHandler.lua", adler=1284884840},
     snow = {mod="ImmersiveSnow", path="media/lua/client/ImmersiveSnow/ISnow_CharSnow.lua",
-        filename="ISnow_CharSnow.lua", adler=3900976085},
+        filename="ISnow_CharSnow.lua", adler=3748164670},
     neat = {mod="NeatUI_Equipment", path="media/lua/client/NeatEquipment/Patches/NEQ_HideEquipped.lua",
         filename="NEQ_HideEquipped.lua", adler=4065712833},
     neatState = {mod="NeatUI_Equipment", path="media/lua/client/NeatEquipment/NEQ_State.lua",

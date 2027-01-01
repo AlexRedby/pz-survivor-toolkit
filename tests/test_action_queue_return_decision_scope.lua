@@ -36,6 +36,7 @@ f.native('shared/RadioCom/ISRadioAction.lua');f.native('shared/TimedActions/ISEq
 isClient=function()return false end
 isServer=function()return false end
 getFilenameOfClosure=NativeFilenameOfClosure or function(callback)return debug.getinfo(callback,'S').source:gsub('^@','')end
+getFirstLineOfClosure=NativeFirstLineOfClosure or function(callback)return debug.getinfo(callback,'S').linedefined+1 end
 getGameFilesInput=function(path)
  local text
  if NativeReadText then text=NativeReadText(NativeActionRoot..'/'..path:gsub('^media/lua/',''))
@@ -161,7 +162,18 @@ Counters={};assert(policy.evaluateCancel(queue,reader,false).allowed)
 if DecisionScopeCandidate then assert(not Counters.support and not Counters.tailSweeps,'isolated reader body stop eagerly inspected return suffix')end
 -- A partial tail-only view must never displace the planner's full device edit.
 sized(32);local context={contracts={},items={}}
-assert(policy.evaluateMove(queue,equip,reader,false,context).allowed)
+do
+ local decision=policy.evaluateMove(queue,equip,reader,false,context)
+ assert(decision.allowed and policy.editUnchanged(queue,decision.snapshot))
+ local transfer=assert(ISTransferAction.transferItem)
+ ISTransferAction.transferItem=function()error('unexpected transfer in read-only comparison')end
+ assert(not policy.editUnchanged(queue,decision.snapshot)
+   and policy.previewMove(queue,equip,reader,false,context).reason
+   and not policy.evaluateMove(queue,equip,reader,false,context).allowed,
+   'legacy hand contract bypassed a changed return helper')
+ ISTransferAction.transferItem=transfer
+ assert(policy.evaluateMove(queue,equip,reader,false,context).allowed)
+end
 local full=policy.inspect(queue.queue[32],context)
 assert(full.edit and full.edit.resources[1].domain=='device','tail-only footprint escaped into outer edit planner')
 -- An unowned/changed adapter cannot borrow the projection specialization.

@@ -362,6 +362,43 @@ for _,conflict in ipairs({'none','owner','child'})do
  local promotion
  if conflict=='none'then
   promotion=promote(policy,q,equip,reader)
+  local function changed(owner,key)
+   local original,calls=assert(owner[key]),0
+   owner[key]=function()calls=calls+1;error('unexpected transfer during an edit')end
+   local stale=policy.editUnchanged(q,promotion.snapshot)
+   local preview=policy.previewMove(q,equip,reader,false)
+   local fresh=policy.evaluateMove(q,equip,reader,false)
+   owner[key]=original
+   assert(not stale and preview.reason and not fresh.allowed and calls==0,'changed SP return helper survived: '..key)
+  end
+  changed(ISTransferAction,'transferItem')
+  changed(ISTransferAction,'removeItemOnCharacter')
+  changed(ItemContainer,'chainContainsContainingItem')
+  -- The weight projection's optional delegate does not attest side effects
+  -- when a different item is equipped before an earned return.
+  local original,calls=ISTransferAction.transferItem,0
+  local function wrapper(...)return original(...)end
+  local function guard()calls=calls+1;return true end
+  ISTransferAction.transferItem=wrapper
+  assert(policy.adoptTransferItemHelper(original,wrapper,guard))
+  calls=0
+  local stale=policy.editUnchanged(q,promotion.snapshot)
+  local preview=policy.previewMove(q,equip,reader,false)
+  local fresh=policy.evaluateMove(q,equip,reader,false)
+  assert(not stale and preview.reason and not fresh.allowed and calls==0,
+   'a capacity delegate authorized an unreviewed return: '..tostring(fresh.allowed)..'/'..calls)
+  ISTransferAction.transferItem=original
+  assert(policy.adoptTransferItemHelper(wrapper,original,guard))
+  -- The reader check runs after the private capacity check. Replacing the
+  -- delegate in that window must still revoke the outstanding promotion.
+  local force,transfer=reader.action.isForceComplete,ISTransferAction.transferItem
+  reader.action.isForceComplete=function()
+   ISTransferAction.transferItem=function()error('late transfer helper invoked')end
+   return false
+  end
+  assert(not policy.editUnchanged(q,promotion.snapshot)and ISTransferAction.transferItem~=transfer)
+  reader.action.isForceComplete,ISTransferAction.transferItem=force,transfer
+  assert(policy.editUnchanged(q,promotion.snapshot)and not returned.action and q.current==reader)
   returned.destContainer=s.root
   assert(not policy.editUnchanged(q,promotion.snapshot),'changed destination retained the original return proof')
   returned.destContainer=bag

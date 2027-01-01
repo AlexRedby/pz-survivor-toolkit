@@ -71,7 +71,7 @@ object LuaCaptureFacts {
     private class Recipe(val hash: String, val parameters: Int, val upvalues: Int, val vararg: Boolean, val rules: List<Rule>)
     private class Rule(val slot: Int, val predicate: Predicate, val binding: String?, val cell: String?)
     private class Observation {
-        val active = IdentityHashMap<LuaClosure, Boolean>()
+        val active = IdentityHashMap<LuaClosure, Boolean>(4)
         val values = HashMap<String, Any>()
         val cells = HashMap<String, UpValue>()
         var cellMismatch = false
@@ -117,15 +117,13 @@ object LuaCaptureFacts {
         return null
     }
     private class Parser {
-        private val active = IdentityHashMap<KahluaTableImpl, Boolean>()
+        private val active = IdentityHashMap<KahluaTableImpl, Boolean>(4)
         private var nodes = 0
         private fun enter(value: Any?, depth: Int): KahluaTableImpl? {
             if (depth > MAX_DEPTH || ++nodes > MAX_NODES) return null
             val table = LuaFactApi.plain(value) ?: return null
             return if (active.put(table, true) == null) table else null
         }
-        private fun keys(table: KahluaTableImpl, expected: Set<String>): Boolean =
-            table.delegate.size == expected.size && table.delegate.keys.all { it is String && it in expected }
         private fun integer(value: Any?, maximum: Int): Int? {
             if (value !is Double || !value.isFinite() || value < 0 || value > maximum || value != value.toInt().toDouble()) return null
             return value.toInt()
@@ -145,10 +143,12 @@ object LuaCaptureFacts {
         fun recipe(value: Any?, depth: Int): Recipe? {
             val table = enter(value, depth) ?: return null
             try {
-                val fields = setOf("fingerprint", "parameters", "upvalues", "captures")
-                val hasVararg = table.delegate.containsKey("vararg")
-                if (!keys(table, fields + if (hasVararg) setOf("vararg") else emptySet())) return null
-                val vararg = if (hasVararg) ownStringValue(table, "vararg") as? Boolean ?: return null else false
+                // Required own fields and an exact size exclude all unknown keys.
+                val vararg = when (table.delegate.size) {
+                    4 -> false
+                    5 -> ownStringValue(table, "vararg") as? Boolean ?: return null
+                    else -> return null
+                }
                 val hash = ownStringValue(table, "fingerprint") as? String ?: return null
                 if (hash.length != 64 || hash.any { it !in '0'..'9' && it !in 'a'..'f' }) return null
                 val parameters = integer(ownStringValue(table, "parameters"), 255) ?: return null
@@ -160,7 +160,7 @@ object LuaCaptureFacts {
                         val index = integer(it, count)
                         index == null || index == 0
                     }) return null
-                    val rules = ArrayList<Rule>()
+                    val rules = ArrayList<Rule>(count)
                     for (entry in captures.delegate.entries) {
                         val rule = enter(entry.value, depth + 2) ?: return null
                         try {
@@ -183,20 +183,25 @@ object LuaCaptureFacts {
             } finally { active.remove(table) }
         }
         private fun predicate(table: KahluaTableImpl, depth: Int, slot: Boolean): Predicate? {
-            if (table.delegate.size !in (if (slot) 2..6 else 1..3)) return null
+            val size = table.delegate.size
+            if (if (slot) size !in 2..6 else size !in 1..3) return null
             val test = ownStringValue(table, "test") as? String ?: return null
-            val base = (if (slot) setOf("slot", "test") else setOf("test")) +
-                (if (slot && table.delegate.containsKey("bind")) setOf("bind") else emptySet()) +
-                (if (slot && table.delegate.containsKey("cell")) setOf("cell") else emptySet())
+            // recipe() already checked the rule's slot and any labels. Each arm
+            // checks the remaining field count and requires every field it counts.
+            var payloadSize = size - 1 // test
+            if (slot) {
+                payloadSize--
+                if (table.delegate.containsKey("bind")) payloadSize--
+                if (table.delegate.containsKey("cell")) payloadSize--
+            }
             return when (test) {
-                "cell" -> if (slot && keys(table, base)) Predicate.Cell else null
-                "empty-table" -> if (keys(table, base)) Predicate.Empty else null
+                "cell" -> if (slot && payloadSize == 0) Predicate.Cell else null
+                "empty-table" -> if (payloadSize == 0) Predicate.Empty else null
                 "absent-entry" -> {
                     val key = ownStringValue(table, "key")
-                    val fields = base + "key"
                     if (!safeKey(key)) null
-                    else if (keys(table, fields)) Predicate.Absent(key!!)
-                    else if (keys(table, fields + "keyKind") && "player" == ownStringValue(table, "keyKind") &&
+                    else if (payloadSize == 1) Predicate.Absent(key!!)
+                    else if (payloadSize == 2 && "player" == ownStringValue(table, "keyKind") &&
                         key?.javaClass == IsoPlayer::class.java) Predicate.Absent(key)
                     else null
                 }
@@ -204,15 +209,15 @@ object LuaCaptureFacts {
                     val value = ownStringValue(table, "value")
                     // This predicate proves an opaque alias. Scalar equality has
                     // different semantics and is deliberately outside this format.
-                    if (keys(table, base + "value") && value != null && value !is String &&
+                    if (payloadSize == 1 && value != null && value !is String &&
                         value !is Number && value !is Boolean && value !is Char) Predicate.Identity(value) else null
                 }
-                "closure" -> if (keys(table, base + "recipe")) {
+                "closure" -> if (payloadSize == 1) {
                     recipe(ownStringValue(table, "recipe"), depth + 1)?.let { Predicate.Closure(it) }
                 } else null
                 "field" -> {
                     val key = ownStringValue(table, "key") as? String
-                    if (!keys(table, base + setOf("key", "predicate")) || key == null || key.length > 16384) null
+                    if (payloadSize != 2 || key == null || key.length > 16384) null
                     else {
                         val nested = enter(ownStringValue(table, "predicate"), depth + 1) ?: return null
                         try { predicate(nested, depth + 1, false)?.let { Predicate.Field(key, it) } }

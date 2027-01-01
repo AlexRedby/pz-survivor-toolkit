@@ -9,6 +9,7 @@ import se.krka.kahlua.j2se.KahluaTableImpl
 import se.krka.kahlua.luaj.compiler.LuaCompiler
 import se.krka.kahlua.vm.KahluaThread
 import se.krka.kahlua.vm.LuaClosure
+import se.krka.kahlua.vm.Prototype
 import sun.misc.Unsafe
 import zombie.Lua.KahluaNumberConverter
 import zombie.Lua.LuaManager
@@ -38,7 +39,36 @@ object LuaCaptureFactsChecks {
         override fun toString(): String = error("foreign toString executed")
     }
 
+    private fun checkPrototypeEncoding() {
+        fun specimen() = Prototype().apply {
+            numParams = 2
+            numUpvalues = 1
+            isVararg = true
+            maxStacksize = 6
+            code = intArrayOf(0x10203040, -1)
+            constants = arrayOf<Any?>(null, true, false, -0.0, Double.fromBits(0x7ff8000000000031L), "\u0000\u00e9\ud83d\udca1")
+            prototypes = emptyArray()
+        }
+        // Pin raw double bits, modified UTF, and the order of the child bodies.
+        val leaf = specimen()
+        val parent = specimen().apply {
+            prototypes = arrayOf(leaf, specimen())
+            prototypes[1].code[0]++
+        }
+        val expected = "126b3cf1ff9116e60d55c114489cf08689719ac6f5b72457b651c18749090d8c"
+        check(LuaPrototypeFingerprint.leaf(leaf) == expected)
+        check(LuaPrototypeFingerprint.tree(leaf) == expected)
+        check(LuaPrototypeFingerprint.leaf(parent) == "unsupported")
+        val expectedTree = "ec7a659b5ee52fd7a6f853b9ea7b05d58c2ee16af8d394750348c36f8e8e955e"
+        check(LuaPrototypeFingerprint.tree(parent) == expectedTree)
+        parent.prototypes.reverse()
+        check(LuaPrototypeFingerprint.tree(parent) != expectedTree)
+        parent.prototypes[0] = parent
+        check(LuaPrototypeFingerprint.tree(parent) == "unsupported")
+    }
+
     @JvmStatic fun main(args: Array<String>) {
+        checkPrototypeEncoding()
         check(LuaCaptureFacts.SUPPORTED)
         LuaManager.platform = J2SEPlatform()
         LuaManager.env = LuaManager.platform.newEnvironment()
@@ -84,6 +114,7 @@ object LuaCaptureFactsChecks {
         check(read(spec = absent) == true && read(spec = playerAbsent) == true)
         check(read(spec = recipe(inner, rule(stateSlot, "absent-entry", "key" to marker, "keyKind" to "player"))) == null)
         check(read(spec = recipe(inner, rule(stateSlot, "absent-entry", "key" to player, "keyKind" to "unknown"))) == null)
+        check(read(spec = recipe(inner, rule(stateSlot, "absent-entry", "key" to player, "unknown" to "player"))) == null)
         val foreignKeyKind = Bomb()
         check(read(spec = recipe(inner, rule(stateSlot, "absent-entry", "key" to player, "keyKind" to foreignKeyKind))) == null)
         check(foreignKeyKind.equalityCalls == 0)
@@ -110,6 +141,8 @@ object LuaCaptureFactsChecks {
         val field = recipe(outer, rule(registrySlot, "field", "key" to "fn",
             "predicate" to table("test" to "closure", "recipe" to empty)))
         check(read(outer, field) == true)
+        check(read(outer, recipe(outer, rule(registrySlot, "field", "key" to "fn",
+            "predicate" to table("test" to "closure", "recipe" to empty, "cell" to "state")))) == null)
         val orderedInputs = ArrayList<KahluaTableImpl>()
         fun accessOrderSchema(value: KahluaTableImpl): KahluaTableImpl {
             val copy = KahluaTableImpl(LinkedHashMap<Any, Any?>(16, 0.75f, true))
@@ -119,9 +152,11 @@ object LuaCaptureFactsChecks {
             orderedInputs.add(copy)
             return copy
         }
-        val orderedSpec = accessOrderSchema(recipe(outer, rule(registrySlot, "field", "key" to "fn",
-            "predicate" to table("test" to "closure", "recipe" to recipe(inner,
-                rule(stateSlot, "empty-table"), rule(stateSlot, "absent-entry", "key" to "safe"))))))
+        val orderedInner = recipe(inner, rule(stateSlot, "empty-table"), rule(stateSlot, "absent-entry", "key" to "safe"))
+        val orderedRule = rule(registrySlot, "field", "key" to "fn",
+            "bind" to "registry", "cell" to "storage",
+            "predicate" to table("test" to "closure", "recipe" to orderedInner))
+        val orderedSpec = accessOrderSchema(recipe(outer, orderedRule).apply { delegate["vararg"] = false })
         val schemaOrders = orderedInputs.map { it.delegate.keys.toList() }
         check(read(outer, orderedSpec) == true)
         check(orderedInputs.map { it.delegate.keys.toList() } == schemaOrders) {
@@ -185,6 +220,8 @@ object LuaCaptureFactsChecks {
         badRecipe { it.setRewriteTable(table()) }
         badRecipe { it.delegate["extra"] = true }
         badRecipe { it.delegate.remove("parameters") }
+        badRecipe { it.delegate.remove("parameters"); it.delegate["unknown"] = true }
+        badRecipe { it.delegate["vararg"] = null }
         badRecipe { it.delegate["fingerprint"] = "A".repeat(64) }
         badRecipe { it.delegate["parameters"] = 0.5 }
         badRecipe { it.delegate["upvalues"] = Double.NaN }

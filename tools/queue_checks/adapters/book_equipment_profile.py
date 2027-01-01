@@ -152,6 +152,12 @@ def _validate(receipt, row, selection):
                         or not count['executionInspect'] or not count['capacityDeferred'] or count['returnExecutionSupported'] < 2):
             issues.append(f'Expected the pending equipment move before reading and both live private eligibility observations ({name})')
             continue
+        # A legacy move can have the same verdict and loan checks while
+        # skipping both the hand event proof and the projected edit.
+        if (enabled and selection['kind'] == 'sp'
+                and not {'ActionQueueHandEvents.lua', 'ActionQueueEditModel.lua'} <= call['sources'].keys()):
+            issues.append(f'Missing single-player hand event checks or equipment projection ({name})')
+            continue
         if not enabled and (measured['decision'] != dict(allowed=False, reason='unavailable', first=False, last=False,
                                                         to=False, preempt=False, demote=False)
                             or count['executionInspect'] or count['capacityDeferred'] or count['returnExecutionSupported']):

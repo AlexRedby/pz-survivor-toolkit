@@ -55,6 +55,11 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.255
+
+- Restore supported equipment moves in the action queue with ImmersiveSnow 0.7.0.
+- In single-player, the queue now blocks moving equipment ahead of reading a borrowed book if another mod has replaced a transfer function needed to return it. The original reading and return stay in order.
+
 ### 0.2.254
 
 - Restore queue controls and automatic item returns for actions started from the CleanUI 2.11.2 inventory menu, including reading, equipping, repairs and crafting.
@@ -2831,6 +2836,11 @@ The older README associates medicine indicators with this label, but no separate
 - **Fixed:** Prevented the standalone Wishlist sidebar icon from blocking the native Cooking flyout's clicks, and kept the icon aligned with sidebar visibility and scaling.
 
 ## Toolkit Java Patches
+
+### 0.2.70
+
+- Reduce temporary memory use when checking whether a queued equip action can move ahead of reading.
+- Keep native queue checks enabled for the book return safeguards in Toolkit 0.2.255.
 
 ### 0.2.69
 

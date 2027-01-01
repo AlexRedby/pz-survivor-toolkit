@@ -29,6 +29,8 @@ class BookEquipmentProfileTests(unittest.TestCase):
         roles = {name: dict(source=filename, mod='PZSurvivorToolkit') for name, filename in profile.ROLES.items()}
         counts = dict.fromkeys(profile.ROLES, 1)
         counts['returnExecutionSupported'] = 2
+        sources = {'ActionQueuePolicy.lua': 3, 'ActionQueueHandEffects.lua': 2,
+                   'ActionQueueHandEvents.lua': 1, 'ActionQueueEditModel.lua': 1}
         receipt = dict(schema=2, scope='live-borrowed-return-equipment-decision', kind='sp', mode='toolkit', case=self.CASE,
             readOnly=True, trajectoryUnchanged=True, observerRestoredBeforeTiming=True, timer='System.nanoTime',
             allocationScope='current-jvm-thread-lua-invocation', cpuTimer='ThreadMXBean.getCurrentThreadCpuTime',
@@ -45,7 +47,7 @@ class BookEquipmentProfileTests(unittest.TestCase):
                        transfer=dict(source='TransferRestrictions.lua', mod='SaucedCarts'),
                        transferPerform=dict(source='VisualUpdateQueue.lua', mod='SaucedCarts'),
                        cleanPane=dict(source='ISInventoryPane.lua', mod='CleanUI')),
-                       counts={name: dict(roles=dict(counts), sources={'ActionQueuePolicy.lua': 3}) for name in profile.ENTRYPOINTS}),
+                       counts={name: dict(roles=dict(counts), sources=dict(sources)) for name in profile.ENTRYPOINTS}),
             timing={name: dict(decision=dict(decision),
                                samples=[dict(elapsedMs=.5, allocatedBytes=20, cpuMs=index / 50) for index in range(20)])
                     for name in profile.ENTRYPOINTS})
@@ -87,6 +89,23 @@ class BookEquipmentProfileTests(unittest.TestCase):
             events, rows = self.evidence()
             mutate(events[0][1])
             self.assertTrue(self.analyze(events, rows)[0], mutate)
+
+    def test_legacy_permission_cannot_stand_in_for_projected_single_player_equipment(self):
+        # A stale hand recipe still allowed the move and checked the loan twice.
+        for name in profile.ENTRYPOINTS:
+            for source in ('ActionQueueHandEvents.lua', 'ActionQueueEditModel.lua'):
+                events, rows = self.evidence()
+                del events[0][1]['trace']['counts'][name]['sources'][source]
+                errors, summary = self.analyze(events, rows)
+                self.assertTrue(errors, (name, source))
+                self.assertNotIn(name, summary['cases'][0]['observations'])
+        self.selection['kind'] = 'mp'
+        events, rows = self.evidence()
+        receipt = events[0][1]
+        receipt['kind'] = 'mp'
+        for call in receipt['trace']['counts'].values():
+            call['sources'] = {'ActionQueuePolicy.lua': 3}
+        self.assertEqual(self.analyze(events, rows)[0], [])
 
     def test_return_and_equip_must_still_follow_the_reader_in_that_order(self):
         events, rows = self.evidence()

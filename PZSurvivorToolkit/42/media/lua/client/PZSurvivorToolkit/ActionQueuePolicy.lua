@@ -1394,7 +1394,7 @@ local function equipmentResources(action, context)
                 and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.inspect==equipOwner.inspect
                 and type(equipOwner.inspect)=="function" then
                 if equipOwner.trusted==nil then equipOwner.trusted=Proof.closure(equipOwner.inspect,"ActionQueueEquip.lua")
-                    and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueEquip.lua",1080449671,"PZSurvivorToolkit",true)end
+                    and Proof.matches("media/lua/client/PZSurvivorToolkit/ActionQueueEquip.lua",1502304927,"PZSurvivorToolkit",true)end
                 if equipOwner.trusted and Toolkit.ActionQueueEquip==equipOwner.module and equipOwner.module.inspect==equipOwner.inspect then
                     local contract
                     if nativeMode and activeDecision.nativePrepared then
@@ -2312,6 +2312,11 @@ local function transferCapacityConflict(queue, a, b, last, check, context, compa
             -- single return. No equipment-neutrality or future-space claim.
             if not capability or not execution or not execution.capacityDeferred then return queue.character:getInventory() end
             local promotion = activeDecision and activeDecision.promotion
+            if promotion and not activeDecision.verifyPromotion then
+                -- A plain hand contract can cross this return without a full
+                -- equip projection. It still uses the same SP transfer code.
+                activeDecision.verifyPromotion = equipOwner.returnSourceUnchanged
+            end
             if promotion and promotion.returned == transferAction and promotion.contract == equipment then
                 -- Consume the same seal after the last callback, including on
                 -- commit. Never renew a revoked loan from a later inspection.
@@ -2693,6 +2698,36 @@ function Policy.isIndependentSkillReader(action)
     return stableWaitingCrossing(action, {contracts = {}, items = {}})
 end
 
+-- A single-player return calls through these shared helpers at perform time.
+-- They are not methods of the queued action. A Host uses an item transaction.
+do
+    local owner, original, containers = ISTransferAction, nativeTransferItem, ItemContainer
+    local own, className, firstLine = Proof and Proof.own, getClassSimpleName, getFirstLineOfClosure
+    local remove = own and own(owner, "removeItemOnCharacter")
+    local contains = type(containers) == "table" and getmetatable(containers) == nil
+        and rawget(containers, "chainContainsContainingItem")
+    local verified
+    local function nativeSources()
+        if type(className) ~= "function" or type(contains) ~= "function" or type(firstLine) ~= "function"
+            or not Proof.closure(original, "ISTransferAction.lua") or not Proof.closure(remove, "ISTransferAction.lua")
+            or firstLine(original) ~= 96 or firstLine(remove) ~= 87 then return false end
+        local name = className(contains)
+        return (name == "LuaJavaInvoker" or name == "MultiLuaJavaInvoker")
+            and Proof.matches("media/lua/shared/TimedActions/ISTransferAction.lua", 3644675416, nil, true)
+    end
+    -- A delegate adopted for weight accounting alone cannot establish that
+    -- the return preserves the newly equipped item. Check the original roles.
+    function equipOwner.returnSourceUnchanged()
+        if not verified then
+            local ok, valid = pcall(nativeSources)
+            verified = ok and valid == true
+        end
+        return verified and nativePlan.equal(ISTransferAction, owner) and nativePlan.equal(ItemContainer, containers)
+            and own(owner, "transferItem") == original and own(owner, "removeItemOnCharacter") == remove
+            and getmetatable(containers) == nil and nativePlan.raw(containers, "chainContainsContainingItem") == contains
+    end
+end
+
 -- Only project the new first step. The reader has already started and must
 -- never be replayed in the model. The ordinary pair checks below still require
 -- live execution and capacity proofs for its exact earned return.
@@ -2707,6 +2742,7 @@ function equipOwner.canPreempt(queue, first, last, context)
     local returned = finish == 2 and queue.queue[2]
     if returned and (returned.Type ~= "ISInventoryTransferAction" or returned.item ~= reader.item
         or returned.character ~= queue.character or returned.action) then return false end
+    if returned and not equipOwner.returnSourceUnchanged() then return false end
     local contract, source = inspect(action, context)
     if source ~= "native.ISEquipWeaponAction" or contract ~= promotion.contract or contract.hands ~= queue.character
         or not EditModel or Toolkit.ActionQueueEditModel ~= EditModel or EditModel.evaluate ~= equipOwner.project
@@ -2718,7 +2754,7 @@ function equipOwner.canPreempt(queue, first, last, context)
         return promotion.unchanged() and stableWaitingCrossing(reader, context) and promotion.hands()
             and (not returned or promotion.capacity and promotion.capacity())
             and native and native:isStarted() and not native:finished() and not native:isForceComplete()
-            and promotion.unchanged()
+            and promotion.unchanged() and (not returned or equipOwner.returnSourceUnchanged())
     end
     return true
 end

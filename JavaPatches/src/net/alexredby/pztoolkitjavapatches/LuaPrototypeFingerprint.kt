@@ -1,7 +1,7 @@
 package net.alexredby.pztoolkitjavapatches
 
-import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.IdentityHashMap
@@ -9,9 +9,17 @@ import se.krka.kahlua.vm.Prototype
 
 /** Pure structural hashes; no actor/request/network subsystem initialization. */
 internal object LuaPrototypeFingerprint {
+    // Keep DataOutputStream's encoding without retaining or copying the body.
+    private class FingerprintStream : OutputStream() {
+        private val digest = MessageDigest.getInstance("SHA-256")
+        override fun write(value: Int) = digest.update(value.toByte())
+        override fun write(data: ByteArray, offset: Int, length: Int) = digest.update(data, offset, length)
+        fun finish(): String = HexFormat.of().formatHex(digest.digest())
+    }
+
     private fun digest(prototype: Prototype, children: List<String>?): String {
-        val bytes = ByteArrayOutputStream()
-        DataOutputStream(bytes).use { out ->
+        val stream = FingerprintStream()
+        DataOutputStream(stream).use { out ->
             out.writeInt(prototype.numParams)
             out.writeBoolean(prototype.isVararg)
             out.writeInt(prototype.numUpvalues)
@@ -30,7 +38,7 @@ internal object LuaPrototypeFingerprint {
             if (children == null && prototype.prototypes.isNotEmpty()) return "unsupported"
             for (child in children.orEmpty()) out.writeUTF(child)
         }
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()))
+        return stream.finish()
     }
 
     // Existing leaf fingerprints remain byte-for-byte compatible.
@@ -38,7 +46,7 @@ internal object LuaPrototypeFingerprint {
 
     /** Bounded public metadata, including every child body, with cycle rejection. */
     fun tree(prototype: Prototype): String {
-        val active = IdentityHashMap<Prototype, Boolean>()
+        val active = IdentityHashMap<Prototype, Boolean>(4)
         var nodes = 0;var words = 0;var strings = 0
         fun visit(value: Prototype, depth: Int): String {
             if (depth > 16 || ++nodes > 256 || active.put(value, true) != null) return "unsupported"
@@ -51,7 +59,8 @@ internal object LuaPrototypeFingerprint {
                     is String -> { strings += constant.length;if (constant.length > 16384 || strings > 1048576) return "unsupported" }
                     else -> return "unsupported"
                 }
-                val children = ArrayList<String>()
+                if (value.prototypes.isEmpty()) return leaf(value)
+                val children = ArrayList<String>(value.prototypes.size)
                 for (child in value.prototypes) {
                     val hash = visit(child, depth + 1)
                     if (hash == "unsupported") return hash
