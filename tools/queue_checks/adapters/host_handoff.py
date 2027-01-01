@@ -64,7 +64,46 @@ def _sum_cpu(*values):
     return None if any(v is None or v < 0 for v in values) else sum(values)
 
 
-def _frame_bakes(game, cell, bakes):
+def missing_level_observations(log, bakes):
+    # A drive without dirty levels still needs evidence that the hook ran.
+    return bakes == [] and not re.search(r'\[HOST_DRIVE\] STAGES .*?\bcleanVisits=[1-9]\d*\b', log)
+
+
+def stage_cpu_bounds(covered, possible, producer, minimum=0):
+    """Deduct the producer's off-CPU allowance once across all disjoint spans."""
+    low = max(minimum, covered - producer['off_cpu'][1])
+    high = min(possible, producer['cpu'][1])
+    return [low, high] if low <= high else None
+
+
+def _level_bounds(calls, labels, cell, swap_start, producer):
+    """Bound CPU inside the level bodies of this swap, excluding gaps between calls."""
+    covered = dict.fromkeys(labels, 0)
+    minimum = dict.fromkeys(labels, 0)
+    maximum = dict.fromkeys(labels, 0)
+    earliest = cell[0]
+    for i, (a, b, cpu, label) in enumerate(calls):
+        # Both CPU reads surround the wall stamps and lie between neighboring
+        # bodies (or cell boundaries). Subtract everything that could have
+        # happened outside the overlap. Cell ends before scene publication.
+        following = calls[i + 1][0] if i + 1 < len(calls) else cell[1]
+        inside = max(0, b - max(a, swap_start))
+        outside = following - earliest - inside
+        covered[label] += inside
+        minimum[label] += max(0, cpu - outside)
+        maximum[label] += min(inside, cpu)
+        # Disjoint CPU intervals cannot both spend the same gap.
+        earliest = max(b, earliest + cpu)
+        if earliest > following:
+            return None
+
+    for totals in (covered, minimum, maximum):
+        totals['all'] = sum(totals.values())
+    bounds = {k: stage_cpu_bounds(covered[k], maximum[k], producer, minimum[k]) for k in covered}
+    return bounds if None not in bounds.values() else None
+
+
+def _frame_bakes(game, cell, bakes, swap_start, producer, cell_cpu):
     """Count complete level groups from one frame, even when it started before this swap."""
     if bakes is None:
         return dict(status='unavailable', reason='missing_level_columns')
@@ -77,9 +116,10 @@ def _frame_bakes(game, cell, bakes):
 
     counts = dict(create=0, lighting_only=0, redraw_only=0, other=0, unknown=0)
     cpu_by_flag = dict.fromkeys(counts, 0)
+    calls, group = [], []
     seen = set()
     pending = None
-    flags = group_cpu = 0
+    flags = 0
     last = cell[0]
     for a, b, row in bakes[first:stop]:
         if not last <= a < b <= cell[1]:
@@ -105,19 +145,29 @@ def _frame_bakes(game, cell, bakes):
         elif pending != (key, z):
             return invalid
         flags |= mask
-        group_cpu = _sum_cpu(group_cpu, elapsed)
+        group.append((a, b, elapsed))
         if z != high:
             pending = (key, high)
             continue
         pending = None
         label = _group_flag(flags)
         counts[label] += 1
-        cpu_by_flag[label] = _sum_cpu(cpu_by_flag[label], group_cpu)
-        flags = group_cpu = 0
+        # A layer before the swap still contributes flags to its shared buffer.
+        for begin, finish, cpu in group:
+            cpu_by_flag[label] = _sum_cpu(cpu_by_flag[label], cpu)
+            calls.append((begin, finish, cpu, label))
+        group.clear()
+        flags = 0
     if pending is not None:
         return invalid
-    return dict(status='complete', levels=stop - first, groups=len(seen), by_flag=counts,
-                cpu_ns=_sum_cpu(*cpu_by_flag.values()), cpu_by_flag_ns=cpu_by_flag)
+    total = _sum_cpu(*cpu_by_flag.values())
+    result = dict(status='complete', levels=stop - first, groups=len(seen), by_flag=counts,
+                  cpu_ns=total, cpu_by_flag_ns=cpu_by_flag)
+    if producer is not None and total is not None and cell_cpu is not None and total <= cell_cpu:
+        bounds = _level_bounds(calls, counts, cell, swap_start, producer)
+        if bounds is not None:
+            result['in_swap_cpu_ns'] = bounds
+    return result
 
 
 def _producer_bounds(previous, game, next_start, swap_start, publication):
@@ -196,6 +246,7 @@ def estimate(log, timings, spans, peaks, *, bakes=None, cell_cpu=None):
         return (max(a, swaps[j - 2]) if j >= 2 else a), min(b, swaps[j])
 
     intervals = []
+    observed = bakes is not None and not missing_level_observations(log, bakes)
     for peak in peaks:
         start, end = peak['start_ns'], peak['end_ns']
         j = bisect_left(swaps, end)
@@ -218,13 +269,23 @@ def estimate(log, timings, spans, peaks, *, bakes=None, cell_cpu=None):
                               swap_before_publication_ns=before, swap_after_publication_ns=after,
                               delay_change_ns=[elapsed - gap_max, elapsed - gap_min]))
         next_start = games[i + 1][0] if i + 1 < len(games) else after_drive
-        intervals[-1]['producer_before_publication_ns'] = _producer_bounds(
-            frame_rows[i - 1], frame_rows[i], next_start, start, (lo, hi))
-        intervals[-1]['frame_bakes'] = _frame_bakes(games[i], cells[i], bakes)
-        # Inclusive of the level calls above, even if they precede the swap interval.
+        producer = _producer_bounds(frame_rows[i - 1], frame_rows[i], next_start, start, (lo, hi))
+        step = intervals[-1]
+        step['producer_before_publication_ns'] = producer
+        # Inclusive of the level calls, even if they precede the swap interval.
+        value = cell_cpu.get(cells[i], -1) if cell_cpu is not None else -1
         if cell_cpu is not None:
-            value = cell_cpu.get(cells[i], -1)
-            intervals[-1]['frame_cell_cpu_ns'] = value if value >= 0 else None
+            step['frame_cell_cpu_ns'] = value if value >= 0 else None
+        budget = None
+        if observed and producer is not None and value >= 0:
+            # Cell CPU reads lie inside the game CPU reads and enclose the cell
+            # body. Its time off CPU cannot exceed that of the enclosing step.
+            row = frame_rows[i]
+            game_cpu = int(row['cpu_end_ns']) - int(row['cpu_start_ns'])
+            off_cap = next_start - games[i][0] - game_cpu
+            if cells[i][1] - cells[i][0] - off_cap <= value <= game_cpu:
+                budget = value
+        step['frame_bakes'] = _frame_bakes(games[i], cells[i], bakes, start, producer, budget)
     if not intervals:
         return unavailable('no_complete_pair')
     return dict(status='inferred', swap_index_offset=k, intervals=intervals,
@@ -240,4 +301,7 @@ def estimate(log, timings, spans, peaks, *, bakes=None, cell_cpu=None):
                      'at clock resolution. Do not add their extrema or infer a wait cause. '
                      'Missing or inconsistent neighboring clocks give null. '
                      'Frame bakes cover the submitted game render. Groups count complete sets '
-                     'of levels sharing chunk bounds. CPU time covers the level calls only.')
+                     'of levels sharing chunk bounds. CPU time covers the level calls only. '
+                     'When available, in_swap_cpu_ns bounds the part inside this swap. '
+                     'The total (all) and flag ranges are independent. Estimates depend on '
+                     'counter resolution and include probes running inside the calls.')

@@ -203,6 +203,10 @@ def _level_means(samples):
     cpu = sum(r['cpu_ns'] * w for r, w in samples)
     by_flag = {flag: sum(r['cpu_by_flag_ns'][flag] * w for r, w in samples) / weight / 1e6
                for flag in samples[0][0]['cpu_by_flag_ns']}
+    in_swap = None
+    if all(r.get('in_swap_cpu_ns') is not None for r, _ in samples):
+        in_swap = {k: [sum(r['in_swap_cpu_ns'][k][i] * w for r, w in samples) / weight / 1e6
+                       for i in (0, 1)] for k in samples[0][0]['in_swap_cpu_ns']}
     # Never average a smaller cohort just because a game clock was unavailable.
     timing = None
     if all(r['timing_ns'] is not None for r, _ in samples):
@@ -211,7 +215,7 @@ def _level_means(samples):
         timing['max_cpu_overrun'] = max(0, -min(r['timing_ns']['game_wall_minus_cpu']
                                                for r, _ in samples)) / 1e6
     return dict(steps=len(samples), timing_ms=timing, levels_per_step=levels / weight,
-                cpu_ms_per_step=cpu / weight / 1e6,
+                cpu_ms_per_step=cpu / weight / 1e6, in_swap_cpu_ms_per_step=in_swap,
                 cpu_us_per_level=cpu / levels / 1e3 if levels else None, cpu_ms_per_step_by_flag=by_flag)
 
 
@@ -292,14 +296,11 @@ def _long_swap(step, window, stages):
                 return None
             covered += max(0, min(b, early) - max(a, left))
             possible += min(cpu, overlap)
-        # Counters surround the stage. Deduct the producer's off-CPU allowance
-        # only once across all guaranteed spans, including partially visible calls.
-        low = max(0, covered - bounds['off_cpu'][1])
-        high = min(possible, bounds['cpu'][1])
-        return [low, high] if low <= high else None
+        return host_handoff.stage_cpu_bounds(covered, possible, bounds)
 
     return dict(start_ns=start, end_ns=end, from_tiles=window['from_tiles'], majority=majority,
-                producer_ns=bounds, chunk_cpu_ns=stage_cpu('chunk'), cell_cpu_ns=stage_cpu('cell'))
+                producer_ns=bounds, chunk_cpu_ns=stage_cpu('chunk'), cell_cpu_ns=stage_cpu('cell'),
+                level_cpu_ns=step.get('frame_bakes', {}).get('in_swap_cpu_ns') if step else None)
 
 
 def _sustained_producer(handoff, windows, stages=None):
@@ -323,8 +324,9 @@ def _sustained_producer(handoff, windows, stages=None):
                        'long_swaps covers every sustained swap over 50 ms. CPU or off-CPU majority '
                        'requires this part to span over half the swap and the indicated time to '
                        'dominate that part for all allowed clock values. Stage CPU ranges in ns '
-                       'cover only this part and depend on clock resolution. Null means missing or '
-                       'conflicting evidence.')
+                       'cover only this part and depend on clock resolution. level_cpu_ns is '
+                       'included in cell_cpu_ns. Its all and per-flag ranges are independent. '
+                       'Null means missing or conflicting evidence.')
     return result
 
 
@@ -350,7 +352,11 @@ def _sustained_levels(handoff, windows, rows=()):
         samples.append(dict(levels, timing_ns=_step_timing(step, games, next_start)))
     result = _matched_bands(intervals, windows, samples, _level_means)
     result['note'] += ('CPU per level pools all calls. Flags apply to complete '
-                       'level groups. CPU time does not measure removable swap delay. '
+                       'level groups. cpu_ms_per_step includes work before the swap. '
+                       'in_swap_cpu_ms_per_step averages [min, max] for the part inside the swap '
+                       'over the same steps at recorded clock resolution. Missing bounds give null. '
+                       'Do not sum flag bounds or interpret CPU time as removable swap delay. '
+                       'Timings include enabled probes. '
                        'timing_ms reports means for the same steps, or null for unusable clocks. '
                        'CPU reads follow wall timestamps. Keep the signed residual and report '
                        'the largest clock excess separately as max_cpu_overrun. '
@@ -369,8 +375,7 @@ def _replay_handoff(log, rows, spans, peaks, sustained, bakes, cells, *, produce
     levels = _sustained_levels(handoff, sustained, rows)
     if handoff['status'] == 'inferred':
         handoff['sustained_producer'] = _sustained_producer(handoff, sustained, producer_stages)
-        # No dirty levels can be real. Require evidence that the level hook still ran.
-        if bakes == [] and not re.search(r'\[HOST_DRIVE\] STAGES .*?\bcleanVisits=[1-9]\d*\b', log):
+        if host_handoff.missing_level_observations(log, bakes):
             levels = dict(status='unavailable', reason='missing_level_observations')
         # Keep the peak-only API, including its original ordering and completeness rules.
         by_end = {item['end_ns']: item for item in handoff['intervals']}

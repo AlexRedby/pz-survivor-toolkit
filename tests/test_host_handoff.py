@@ -84,9 +84,11 @@ class HandoffTests(unittest.TestCase):
                 bake(31, 0, 0, 0, '')]
         stages = [('cell', 30, 35) if v == ('cell', 28, 29) else v for v in self.stages]
         for extra in ([], [3]):
-            result = self.estimate(extra + [30, 60, 63, 140], stages, bakes=rows)
+            result = self.estimate(extra + [30, 60, 63, 140], stages, bakes=rows,
+                                   clocks=[(0, 10), (10, 20), (21, 31), (32, 46)], cell_cpu={(15, 19): 4})
             first, second, last = [p['frame_bakes'] for p in result['intervals']]
             counts = dict(create=1, lighting_only=1, redraw_only=1, other=0, unknown=0)
+            self.assertEqual(first.pop('in_swap_cpu_ns')['all'], [0, 0])
             self.assertEqual(first, dict(status='complete', levels=4, groups=3, cpu_ns=4,
                                          by_flag=counts, cpu_by_flag_ns=dict(counts, lighting_only=2)))
             self.assertEqual(second['by_flag']['unknown'], 1)
@@ -142,7 +144,8 @@ class HandoffTests(unittest.TestCase):
             window = dict(start_ns=end - ms * 1_000_000, end_ns=end, from_tiles=sector)
             windows.append(window)
             cpu = cpu_us * 1000
-            levels = dict(status='complete', levels=count, cpu_ns=cpu, cpu_by_flag_ns={'create': cpu})
+            levels = dict(status='complete', levels=count, cpu_ns=cpu, cpu_by_flag_ns={'create': cpu},
+                          in_swap_cpu_ns={'all': [cpu // 2, cpu]})
             start = window['start_ns']
             steps.append(dict(window, frame_cell_cpu_ns=cpu, frame_bakes=levels, game_start_ns=start,
                               previous_game_start_ns=games[-1]['start_ns'], delay_change_ns=[0, 0],
@@ -170,6 +173,7 @@ class HandoffTests(unittest.TestCase):
         reference = medium['matched_reference']
         self.assertEqual(reference['levels_per_step'], 3)
         self.assertAlmostEqual(reference['cpu_ms_per_step_by_flag']['create'], .3)
+        self.assertEqual(reference['in_swap_cpu_ms_per_step']['all'], [.15, .3])
         self.assertEqual(reference['cpu_us_per_level'], 100)
         self.assertAlmostEqual(reference['timing_ms']['swap'], (24 + 2 * 25) / 3)
         self.assertAlmostEqual(reference['timing_ms']['game_cpu'], .3)
@@ -314,6 +318,8 @@ class HandoffTests(unittest.TestCase):
         partial, levels = replay()
         self.assertIsNone(partial['intervals'][0]['producer_before_publication_ns'])
         self.assertIsNone(partial['sustained_producer']['up_to_33_ms']['timing_ms'])
+        self.assertIsNone(levels['up_to_33_ms'].pop('in_swap_cpu_ms_per_step'))
+        self.assertEqual(summary['up_to_33_ms'].pop('in_swap_cpu_ms_per_step')['all'], [0, 0])
         self.assertEqual(levels, summary)
         # A capture without level counters can still establish producer CPU.
         bare, missing = self.estimate([30, 35, 63, 140], clocks=clocks, braking=84,
@@ -321,6 +327,55 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(missing['reason'], 'missing_level_columns')
         self.assertEqual(bare['sustained_producer']['up_to_33_ms'], group)
         self.assertEqual(group['steps'], 3)
+
+    def test_long_swap_clips_each_level_but_classifies_the_whole_buffer(self):
+        ms = 1_000_000
+        self.steps = [(a * ms, b * ms) for a, b in self.steps]
+        self.stages = [(name, a * ms, b * ms) for name, a, b in self.stages]
+        swaps = [v * ms for v in (30, 60, 67, 140)]
+        cells = {(15 * ms, 19 * ms): ms, (28 * ms, 29 * ms): ms, (66 * ms, 70 * ms): 3_250_000}
+        clocks = [(a * ms, b * ms) for a, b in [(0, 10), (10, 20), (21, 31), (32, 51)]]
+
+        def level(z, a, b, cpu, mask):
+            return dict(stage='bake', start_ns=a, end_ns=b, cpu_ns=cpu, chunk_x=8, chunk_y=2,
+                        level=z, fbo_bottom=0 if z < 2 else 2, fbo_top=1 if z < 2 else 2, dirty_mask=mask)
+
+        # The first layer ends before the swap, the second straddles it.
+        # Their buffer was created. Only the final buffer is lighting-only.
+        rows = [level(0, 66 * ms, 66_500_000, 500_000, 512),
+                level(1, 66_500_000, 69 * ms, 2 * ms, 32),
+                level(2, 69 * ms, 70 * ms, 750_000, 32)]
+
+        def replay(events, log=self.log, counters=cells):
+            # Leave the long swap out of the selected peaks.
+            report, levels = self.estimate(swaps, bakes=events, cell_cpu=counters, log=log,
+                                           peak_order=[1], clocks=clocks, braking=84 * ms)
+            tail, = report['sustained_producer']['long_swaps']
+            return tail['level_cpu_ns'], levels
+
+        clipped, levels = replay(rows)
+        # At most 0.5 ms of the second layer could precede this swap.
+        # The last layer abuts its neighbors so both CPU reads are pinned.
+        self.assertEqual(clipped['create'], [1_500_000, 2 * ms])
+        self.assertEqual(clipped['lighting_only'], [750_000, 750_000])
+        self.assertEqual(clipped['all'], [2_250_000, 2_750_000])
+        long = levels['over_50_ms']
+        self.assertEqual(long['matched']['cpu_ms_per_step'], 3.25)
+        self.assertEqual(long['matched']['in_swap_cpu_ms_per_step']['all'], [2.25, 2.75])
+        self.assertEqual(long['matched_reference']['in_swap_cpu_ms_per_step']['all'], [0, 0])
+
+        self.assertEqual(replay([])[0]['all'], [0, 0])
+        self.assertIsNone(replay([], self.log.replace('cleanVisits=5', 'cleanVisits=0'))[0])
+        self.assertIsNone(replay(rows[1:])[0])
+        self.assertIsNone(replay([dict(rows[0], cpu_ns=-1), *rows[1:]])[0])
+        # A level's CPU cannot extend past the next body, even if the whole step fits.
+        bad_clock = [dict(rows[0], cpu_ns=600_000), rows[1], dict(rows[2], cpu_ns=650_000)]
+        bad_tail, bad_levels = replay(bad_clock)
+        self.assertIsNone(bad_tail)
+        self.assertIsNone(bad_levels['over_50_ms']['matched']['in_swap_cpu_ms_per_step'])
+        self.assertIsNone(replay([], counters={(66 * ms, 70 * ms): 2 * ms})[0])
+        for cpu in (3, 20):  # Below the level sum or above the enclosing game CPU.
+            self.assertIsNone(replay(rows, counters={(66 * ms, 70 * ms): cpu * ms})[0])
 
     def test_long_swaps_cover_unmatched_sectors_and_clip_to_the_submitted_step(self):
         ms = 1_000_000
