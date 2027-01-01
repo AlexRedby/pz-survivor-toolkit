@@ -1962,6 +1962,121 @@
       }
     },
     {
+      "id": "queue-milk-full-host-control",
+      "suite": "mod-tool-restoration",
+      "case": "animal-milk-peers",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "The host fills the bottle while another player is still milking the cow.",
+      "options": {
+        "milk_peer_variant": "full",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-milk-full-host",
+      "suite": "mod-tool-restoration",
+      "case": "animal-milk-peers",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-milk-full-host-control",
+      "boundary": "The host fills the bottle while another player is still milking the cow.",
+      "options": {
+        "milk_peer_variant": "full",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-milk-stop-host-control",
+      "suite": "mod-tool-restoration",
+      "case": "animal-milk-peers",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Stop the host action before the guest finishes and check the remaining writer.",
+      "options": {
+        "milk_peer_variant": "stop",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-milk-stop-host",
+      "suite": "mod-tool-restoration",
+      "case": "animal-milk-peers",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-milk-stop-host-control",
+      "boundary": "Stop the host action before the guest finishes and check the remaining writer.",
+      "options": {
+        "milk_peer_variant": "stop",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-milk-feed-host-control",
+      "suite": "mod-tool-restoration",
+      "case": "animal-milk-peers",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "A competing feeding action uses the same cow while another player draws milk.",
+      "options": {
+        "milk_peer_variant": "feed",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-milk-feed-host",
+      "suite": "mod-tool-restoration",
+      "case": "animal-milk-peers",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-milk-feed-host-control",
+      "boundary": "A competing feeding action uses the same cow while another player draws milk.",
+      "options": {
+        "milk_peer_variant": "feed",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-milk-late-host-control",
+      "suite": "mod-tool-restoration",
+      "case": "animal-milk-peers",
+      "kind": "mp",
+      "language": "EN",
+      "mode": "native",
+      "boundary": "Have the guest reconnect while the host milks the cow. Wait for the cow position to match before starting the guest action.",
+      "options": {
+        "milk_peer_variant": "late",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-milk-late-host",
+      "suite": "mod-tool-restoration",
+      "case": "animal-milk-peers",
+      "kind": "mp",
+      "language": "EN",
+      "control_job": "queue-milk-late-host-control",
+      "boundary": "Have the guest reconnect while the host milks the cow. Wait for the cow position to match before starting the guest action.",
+      "options": {
+        "milk_peer_variant": "late",
+        "mp_host": true
+      }
+    },
+    {
+      "id": "queue-animal-care-host",
+      "suite": "mod-tool-restoration",
+      "case": "animal-care-peers",
+      "kind": "mp",
+      "language": "EN",
+      "boundary": "Interrupt the feeding approach during shearing. Check the server hold and release alongside both local movement flags.",
+      "options": {
+        "mp_host": true
+      }
+    },
+    {
       "id": "queue-repair-cleanui-sp-control",
       "suite": "vehicle-part-restoration",
       "case": "repair-installed-identity",
@@ -2771,6 +2886,15 @@
       "queue-cook-choice-host-control",
       "queue-cook-choice-host",
       "queue-cook-cancel-host",
+      "queue-milk-full-host-control",
+      "queue-milk-full-host",
+      "queue-milk-stop-host-control",
+      "queue-milk-stop-host",
+      "queue-milk-feed-host-control",
+      "queue-milk-feed-host",
+      "queue-milk-late-host-control",
+      "queue-milk-late-host",
+      "queue-animal-care-host",
       "queue-repair-cleanui-host-control",
       "queue-repair-cleanui-host",
       "queue-repair-stock-host-control",
@@ -2917,6 +3041,15 @@
       "queue-cook-choice-host-control",
       "queue-cook-choice-host",
       "queue-cook-cancel-host",
+      "queue-milk-full-host-control",
+      "queue-milk-full-host",
+      "queue-milk-stop-host-control",
+      "queue-milk-stop-host",
+      "queue-milk-feed-host-control",
+      "queue-milk-feed-host",
+      "queue-milk-late-host-control",
+      "queue-milk-late-host",
+      "queue-animal-care-host",
       "queue-repair-cleanui-sp-control",
       "queue-repair-cleanui-sp",
       "queue-repair-cleanui-host-control",
@@ -3014,6 +3147,15 @@
       "queue-cook-choice-host-control",
       "queue-cook-choice-host",
       "queue-cook-cancel-host",
+      "queue-milk-full-host-control",
+      "queue-milk-full-host",
+      "queue-milk-stop-host-control",
+      "queue-milk-stop-host",
+      "queue-milk-feed-host-control",
+      "queue-milk-feed-host",
+      "queue-milk-late-host-control",
+      "queue-milk-late-host",
+      "queue-animal-care-host",
       "queue-repair-cleanui-sp-control",
       "queue-repair-cleanui-sp",
       "queue-repair-cleanui-host-control",
@@ -3449,6 +3591,55 @@
       "gates": []
     },
     {
+      "id": "queue-milk-full",
+      "title": "Filling a bottle during shared milking",
+      "todo": "TODO.md#general-rules-for-move-and-cancel",
+      "jobs": [
+        "queue-milk-full-host-control",
+        "queue-milk-full-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-milk-stop",
+      "title": "Milking interrupted by a stop",
+      "todo": "TODO.md#general-rules-for-move-and-cancel",
+      "jobs": [
+        "queue-milk-stop-host-control",
+        "queue-milk-stop-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-milk-feed",
+      "title": "Feeding during milking",
+      "todo": "TODO.md#general-rules-for-move-and-cancel",
+      "jobs": [
+        "queue-milk-feed-host-control",
+        "queue-milk-feed-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-milk-late",
+      "title": "Milking across a reconnect",
+      "todo": "TODO.md#general-rules-for-move-and-cancel",
+      "jobs": [
+        "queue-milk-late-host-control",
+        "queue-milk-late-host"
+      ],
+      "gates": []
+    },
+    {
+      "id": "queue-animal-care",
+      "title": "Competing animal care",
+      "todo": "TODO.md#remaining-families",
+      "jobs": [
+        "queue-animal-care-host"
+      ],
+      "gates": []
+    },
+    {
       "id": "queue-repair-cleanui",
       "title": "CleanUI repair after a hood swap",
       "todo": "TODO.md#shared-queue-resources-and-container-capacity",
@@ -3617,6 +3808,15 @@
         "queue-cook-choice-host-control",
         "queue-cook-choice-host",
         "queue-cook-cancel-host",
+        "queue-milk-full-host-control",
+        "queue-milk-full-host",
+        "queue-milk-stop-host-control",
+        "queue-milk-stop-host",
+        "queue-milk-feed-host-control",
+        "queue-milk-feed-host",
+        "queue-milk-late-host-control",
+        "queue-milk-late-host",
+        "queue-animal-care-host",
         "queue-repair-cleanui-sp-control",
         "queue-repair-cleanui-sp",
         "queue-repair-cleanui-host-control",

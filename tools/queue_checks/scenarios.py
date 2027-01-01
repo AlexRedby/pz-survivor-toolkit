@@ -51,6 +51,10 @@ def validate(suite):
     actions = suite.get('scenario_actions', {})
     if not isinstance(actions, dict):
         raise ValueError('scenario_actions must be an object')
+    defaults = suite.get('scenario_option_defaults', {})
+    if not isinstance(defaults, dict) or any(not isinstance(k, str) or not k or not isinstance(v, str) or not v
+                                             for k, v in defaults.items()):
+        raise ValueError('scenario_option_defaults must map option names to nonempty strings')
     cases = {case['id']: case for case in suite['cases']}
     for name, action in actions.items():
         if not isinstance(name, str) or not name or not isinstance(action, dict) or not action.get('scope'):
@@ -69,8 +73,8 @@ def validate(suite):
         if not isinstance(mods, list) or any(not isinstance(mod, str) or not mod for mod in mods):
             raise ValueError('Scenario mods must be a list of Mod IDs')
         flags = action.get('option_flags', {})
-        if not isinstance(flags, dict) or any(not isinstance(k, str) or not k or type(v) is not bool
-                                              for k, v in flags.items()):
+        if (not isinstance(flags, dict) or defaults.keys() & flags.keys()
+                or any(not isinstance(k, str) or not k or type(v) is not bool for k, v in flags.items())):
             raise ValueError('Scenario option_flags must map opt-in option names to booleans')
         values = action.get('option_values', {})
         if (not isinstance(values, dict) or set(flags).intersection(values)
@@ -89,13 +93,15 @@ def validate(suite):
     return actions
 
 
-def _matches_options(options, flags, values):
+def _matches_options(options, flags, values, defaults):
     # These are opt-ins. An omitted flag selects the ordinary case. A string
     # or integer is neither mode, even when it compares equal to a boolean.
     if not isinstance(options, dict) or not all(options.get(key, False) is value for key, value in flags):
         return False
-    # A default run omits the variant entirely. An explicit JSON null or an
-    # invalid value must never qualify as a default run.
+    # Only omitted options can acquire a suite default. An explicit JSON
+    # null or an invalid value must never qualify as a default run.
+    if defaults:
+        options = {**defaults, **options}
     return all(key not in options if value is None else options.get(key) == value for key, value in values)
 
 
@@ -112,7 +118,8 @@ def select(suite, requested, actions, kind, mode, options=None):
             raise ValueError(f'{name} has no {mode} scenario implementation')
         flags = definition.get('option_flags', {})
         values = definition.get('option_values', {})
-        if not _matches_options(options if options is not None else {}, flags.items(), values.items()):
+        if not _matches_options(options if options is not None else {}, flags.items(), values.items(),
+                                suite.get('scenario_option_defaults', {})):
             raise ValueError(f'{name} requires suite options {dict(flags, **values)}')
         for scenario in scenarios:
             if scenario in MP_ONLY and kind != 'mp':
@@ -133,6 +140,7 @@ def matrix(catalog, reports, case_matrix):
     rows, cache = [], {}
     for suite, definition in catalog['suites'].items():
         actions = validate(definition)
+        defaults = definition.get('scenario_option_defaults', {})
         if not actions:
             rows.append(dict(suite=suite, action=None, scenario=None, status='unmapped',
                              reason='Action contracts have not been audited for this suite'))
@@ -141,8 +149,8 @@ def matrix(catalog, reports, case_matrix):
             flags = tuple(sorted(action.get('option_flags', {}).items()))
             values = tuple(sorted(action.get('option_values', {}).items()))
             eligible = [r for r in reports if set(mods) <= set(r.get('selection', {}).get('mods', []))
-                        and _matches_options(r.get('selection', {}).get('options', {}), flags, values)]
-            key = mods, flags, values
+                        and _matches_options(r.get('selection', {}).get('options', {}), flags, values, defaults)]
+            key = mods, flags, values, tuple(sorted(defaults.items()))
             if key not in cache:
                 cache[key] = {(r['suite'], r.get('case'), r.get('kind'), r.get('mode')): r
                               for r in case_matrix(catalog, eligible)['rows']}

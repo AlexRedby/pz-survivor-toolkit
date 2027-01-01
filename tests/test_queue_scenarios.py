@@ -153,6 +153,16 @@ class ScenarioTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'option_values'):
             scenarios.validate(self.suite)
 
+    def test_scenario_defaults_are_string_variants_only(self):
+        for invalid in ([], {'': 'early'}, {'loss': ''}, {'loss': None}, {'loss': False}):
+            self.suite['scenario_option_defaults'] = invalid
+            with self.assertRaisesRegex(ValueError, 'scenario_option_defaults'):
+                scenarios.validate(self.suite)
+        self.suite['scenario_option_defaults'] = {'loss': 'early'}
+        self.suite['scenario_actions']['equip-hands']['option_flags'] = {'loss': False}
+        with self.assertRaisesRegex(ValueError, 'option_flags'):
+            scenarios.validate(self.suite)
+
     def test_batch_scenario_selection_keeps_control_cases_and_rejects_ambiguous_options(self):
         base = dict(id='equipment', suite='equipment', kind='mp', actions='equip-hands',
                     scenarios='cancel-waiting,success-queued')

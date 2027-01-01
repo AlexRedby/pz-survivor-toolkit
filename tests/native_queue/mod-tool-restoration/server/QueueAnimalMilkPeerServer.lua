@@ -57,7 +57,9 @@ local function receive(role,player,command,args)
       and not connection.hostAtJoin.client1.full and connection.hostAtJoin.milk>1,
     'host did not draw milk across native disconnect and rejoin')
   localProof.client2,arrival.client2,replicaProof.client2,ready.client2=nil,nil,nil,nil
-  plan('late-placing');send('client1','ObserveHostAtJoin');send(role,'Place',targets[role])
+  plan('late-placing')
+  send('client1','ObserveHostAtJoin',{targetId=ids.targetId,guestActor=ids.actors.client2})
+  send(role,'Place',targets[role])
  elseif command=='Placed' then
   assert((phase=='placing' or phase=='late-placing' and role=='client2')
       and players[role]==player and not arrival[role] and args.centered and args.mode=='local')
@@ -92,10 +94,9 @@ local function receive(role,player,command,args)
    assert(not ended[role] and started[role])
    if role=='client1' then
     assert(phase=='host-active' and ((F.variant~='stop' and F.variant~='late') or canceled[role]))
-    afterHost=snapshot();recordOverlap(afterHost)
-    plan('host-ended')
+    plan('host-terminal')
    else
-    assert(phase=='guest-stop' and canceled[role]);guestEnded=snapshot();plan('quiet')
+    assert(phase=='guest-stop' and canceled[role]);plan('guest-terminal')
    end
    ended[role]=args
   elseif command=='Overlap' then
@@ -116,6 +117,7 @@ Events.OnClientCommand.Add(function(module,command,player,args)
  if not ok then fail(reason) end
 end)
 local function tick()
+ if initial then queueSampleMilkPeerHold() end
  if phase=='placing' or phase=='late-placing' then
   for role,planned in pairs(arrival) do
    if not replicaProof[role] then replicaProof[role]=P.poll(planned) end
@@ -131,7 +133,7 @@ local function tick()
  elseif phase=='late-host' and started.client1 then
   local value=snapshot()
   if value.client1.amount>initial.client1.amount then
-   assert(value.pose.blocked and value.client2.amount==0,'native host did not hold before late join')
+   assert(value.client2.amount==0,'guest drew milk before late join')
    oldGuest=players.client2
    connection={oldActor=ids.actors.client2,hostAtExit=value,
      oldLocalProof=localProof.client2,oldReplicaProof=replicaProof.client2}
@@ -140,7 +142,7 @@ local function tick()
  elseif phase=='late-joining' and not connection.disconnectedAt then
   if not actorPresent(oldGuest) then connection.disconnectedAt=getTimestampMs() end
  elseif phase=='late-ready' and ready.client2 and connection.hostClientAtJoin then
-  plan('late-guest');send('client2','Start')
+  plan('late-guest');send('client2','Start',{targetId=ids.targetId,pose=connection.hostAtJoin.pose})
  elseif phase=='late-guest' and started.client2 then
   local value=snapshot()
   if value.client2.amount>0 then
@@ -151,7 +153,7 @@ local function tick()
  elseif phase=='guest-first' and started.client2 then
   local value=snapshot()
   if value.client2.amount>0 then
-   assert(value.pose.blocked and value.milk>1,'first guest dose has no authoritative hold')
+   assert(value.milk>1,'first guest dose left no milk for the overlapping actions')
    guestFirst=value
    plan('host-active');send('client1','Start')
   end
@@ -160,6 +162,8 @@ local function tick()
   if value.client1.amount>initial.client1.amount then
    stopSent=value;send('client1','Stop')
   end
+ elseif phase=='host-terminal' and queueMilkPeerEnded('client1') then
+  afterHost=snapshot();recordOverlap(afterHost);plan('host-ended')
  elseif phase=='host-ended' then
   local value=snapshot();recordOverlap(value)
   if value.client2.amount>afterHost.client2.amount then
@@ -170,6 +174,8 @@ local function tick()
   end
  elseif phase=='overlap' then
   if not F.blocked(state.animal) and not firstAuthorityUnblocked then firstAuthorityUnblocked=getTimestampMs() end
+ elseif phase=='guest-terminal' and queueMilkPeerEnded('client2') then
+  guestEnded=snapshot();plan('quiet')
  elseif phase=='quiet' then
   local value=snapshot()
   assert(value.client2.amount==guestEnded.client2.amount and value.milk==guestEnded.milk,

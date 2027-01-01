@@ -5,7 +5,8 @@ local F=require 'QueueAnimalMilkPeers'
 local Reconnect=F.variant=='late' and require 'QueueAnimalMilkPeerReconnect' or nil
 local P=require 'QueueEnergyPlacement'
 local player,role,queue,ids,animal,tool,placing,body,phase,since,setting,oldSetting
-local startedNative
+local startedNative,remoteGuest,firstGap
+local lastPreparation,reportedWait,rejoinPose
 local evidence={}
 local function mark(nextPhase)
  phase,since=nextPhase,getTimestampMs()
@@ -13,7 +14,7 @@ end
 local function send(command,args)
  sendClientCommand(F.module,command,args or {targetId=ids.targetId})
 end
-local function observed()
+local function activeBody()
  local native=body and body.action
  local live=native and queue.current==body and body:isStarted() and not native:finished()
    and not native:isForceComplete() and player:getCharacterActions():contains(native) or false
@@ -23,9 +24,31 @@ local function observed()
   assert(body.animal==animal and body.character==player and input and input:getID()==ids.tools[role],
     'active native action switched its cow, player or input')
  end
- return {actor=player:getOnlineID(),targetId=animal:getAnimalID(),pose=F.pose(animal),active=live,
+ return live
+end
+local function observed()
+ local sample={actor=player:getOnlineID(),targetId=animal:getAnimalID(),pose=F.pose(animal),active=activeBody(),
    at=getTimestampMs(),idle=#queue.queue==0 and not player:hasTimedActions(),
    item=F.amount(player,ids,role),body=body and body.Type or false}
+ -- A server command can arrive between ticks, including just before clear.
+ if sample.active and not sample.pose.blocked and not evidence.firstLocalUnblocked then
+  evidence.firstLocalUnblocked=sample.at
+ end
+ return sample
+end
+-- The host receives the guest's action state, not the guest's NetTimedAction.
+-- Sample the same remote actor through the host's terminal callback.
+local function observeGuest(sample)
+ local guest=getPlayerByOnlineID(ids.actors.client2)
+ if not remoteGuest and sample then remoteGuest=guest end
+ local same=guest~=nil and guest==remoteGuest and guest~=player and guest:getUsername()=='client2'
+ local state=guest and guest:getActionStateName() or false
+ local milking=guest and guest:getVariableBoolean('milkanimal') or false
+ if not firstGap and (not same or state~='milkanimal' or not milking) then firstGap=getTimestampMs() end
+ if sample then
+  sample.guestReplica={actor=guest and guest:getOnlineID() or -1,state=state,milking=milking,
+    sameActor=same,firstGap=firstGap or false}
+ end
 end
 local function fail(reason)
  if setting then setting:setValue(oldSetting) end
@@ -37,6 +60,7 @@ local function start()
  if F.variant=='full' and role=='client1' then
   assert(player:getInventory():getItemsFromFullType(tool:getFullType()):size()==1,'alternate native bottle available')
  end
+ evidence.firstLocalUnblocked=false
  evidence.before=observed()
  local feed=F.variant=='feed' and role=='client1'
  if feed then AnimalContextMenu.onFeedAnimalFood(player,animal,tool)
@@ -56,6 +80,11 @@ local function start()
  end
  mark('working')
 end
+-- The model can load while the animal is still interpolating from the
+-- corner of its tile. The native menu takes a single walk target.
+local function atPosition(x,y,z)
+ return animal:getZ()==z and math.abs(animal:getX()-x)<=.1 and math.abs(animal:getY()-y)<=.1
+end
 local function receive(command,args)
  if command=='Place' then
   assert(phase=='join' or phase=='rejoining')
@@ -69,20 +98,28 @@ local function receive(command,args)
   setting:setValue(oldSetting)
   Reconnect.begin();mark('leaving')
  elseif command=='Start' then
-  assert(phase=='ready' and args.targetId==ids.targetId);start()
+  assert(phase=='ready' and args.targetId==ids.targetId)
+  if evidence.rejoined then
+   rejoinPose=assert(args.pose)
+   mark('sync')
+  else start() end
  elseif command=='Stop' then
-  assert(phase=='active' and observed().active and args.targetId==ids.targetId)
+  assert(phase=='active' and args.targetId==ids.targetId)
   evidence.cancel=observed()
+  assert(evidence.cancel.active,'care action already ended before native stop')
+  if role=='client1' and Reconnect then observeGuest(evidence.cancel) end
   ISTimedActionQueue.clear(player);mark('stopping')
   send('Canceled',evidence.cancel)
  elseif command=='ObserveHostAtJoin' then
   assert(Reconnect and role=='client1' and phase=='active' and args.targetId==ids.targetId)
+  ids.actors.client2=assert(args.guestActor)
   evidence.atGuestJoin=observed()
   assert(evidence.atGuestJoin.active,'host native action ended during guest reconnect')
   send('HostAtJoin',evidence.atGuestJoin)
  elseif command=='Observe' then
   assert(args.targetId==ids.targetId and (role=='client1' and phase=='ended' or role=='client2' and phase=='active'))
   evidence.overlap=observed()
+  if role=='client1' then observeGuest(evidence.overlap) end
   assert(evidence.overlap.active==(role=='client2'),'guest did not still hold a native milking action')
   send('Overlap',evidence.overlap)
  elseif command=='Complete' then
@@ -119,6 +156,7 @@ local function tick()
  -- The initial partner may still be loading. The runner owns this deadline.
  if phase=='join' then return end
  assert(getTimestampMs()-since<90000,'milk peer client timed out')
+ if remoteGuest and not evidence.overlap and not firstGap then observeGuest() end
  if phase=='hello' then
   assert(isClient() and not player:isTimedActionInstant(),'ordinary native Host actions required')
   local origin=role=='client1' and P.choose(player,function(value)
@@ -137,12 +175,34 @@ local function tick()
   animal=F.target(ids);tool=F.tool(player,ids,role)
   if not animal or not animal:isExistInTheWorld() or not tool or not animal:getAttachmentWorldPos('leftmilk')
     or not animal:getAttachmentWorldPos('rightmilk') or animal:getData():getMilkQuantity()<1 then return end
-  if Reconnect and role=='client2' and Reconnect.rejoining() then evidence.rejoined=observed() end
+  if Reconnect and role=='client2' and Reconnect.rejoining() then
+   evidence.rejoined=observed()
+  else
+   local pos=ids.placement
+   if not atPosition(pos.x+1.5,pos.y+.5,pos.z) then return end
+  end
   send('Ready');mark('ready')
- elseif phase=='working' and observed().active then
+ elseif phase=='sync' and atPosition(rejoinPose.x,rejoinPose.y,rejoinPose.z) then
+  start()
+ elseif phase=='working' and activeBody() then
   startedNative=body.action
-  evidence.firstLocalUnblocked=false
-  evidence.started=observed();send('Started',evidence.started);mark('active')
+  evidence.started=observed()
+  if role=='client1' and not Reconnect then observeGuest(evidence.started) end
+  send('Started',evidence.started);mark('active')
+ elseif phase=='working' then
+  -- The first player can finish while the other is still approaching the
+  -- cow. Distinguish a stalled approach from an actual overlapping action.
+  local current=queue.current
+  local index=queue:indexOf(body)
+  local waiting=getTimestampMs()-since>=5000
+  if current~=lastPreparation or index<1 or (waiting and not reportedWait) then
+   lastPreparation,reportedWait=current,waiting
+   local location=current and current.Type=='ISWalkToTimedActionF' and current.location
+   F.raw('MILK_PEER_PREPARATION',{role=role,current=current and current.Type or false,position=index,
+      actor={x=player:getX(),y=player:getY()},cow=F.pose(animal),at=getTimestampMs(),
+      target=location and {x=location:x(),y=location:y()} or false})
+  end
+  assert(index>0,'pending care action disappeared before it started')
  elseif (phase=='active' or phase=='stopping') and #queue.queue==0 and not player:hasTimedActions() then
   assert(startedNative and (not body.action or startedNative==body.action),'terminal care action was replaced')
   evidence.sameNative=true
@@ -150,7 +210,7 @@ local function tick()
  elseif phase=='active' then
   assert(not body.action or startedNative==body.action,'care action replaced while active')
   if role=='client2' then assert(body.action==startedNative and queue.current==body,'guest stopped before server request') end
-  if not evidence.firstLocalUnblocked and not F.blocked(animal) then evidence.firstLocalUnblocked=getTimestampMs() end
+  if not evidence.firstLocalUnblocked and activeBody() and not F.blocked(animal) then evidence.firstLocalUnblocked=getTimestampMs() end
  end
 end
 preflight.onTick(Events,function()

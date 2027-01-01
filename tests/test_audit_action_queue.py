@@ -146,6 +146,11 @@ Widget = ISPanel:derive("Widget")
             self.assertEqual(group['actions'][kind]['review'], 'review-required')
             self.assertEqual(group['actions'][kind]['registrations'], {'sp': None, 'mp': None})
         self.assertTrue(group['actions']['HintOnly']['declaration_hint'])
+        for kind in ('ISFeedAnimalFromHand', 'ISMilkAnimal'):
+            scenarios = {scenario for scope in group['actions'][kind]['scopes']
+                         for scenario in data['scopes'][scope]['scenarios']}
+            self.assertIn('mod-tool-restoration/milking-feed', scenarios)
+        self.assertNotIn('mod-tool-restoration/milking-feed', data['scopes']['shearing-overlap']['scenarios'])
         for scope in data['scopes'].values():
             for name in scope['scenarios']:
                 self.assertIn(name, group['scenario_evidence'])

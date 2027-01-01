@@ -30,6 +30,10 @@ function F.seed(players,targets,localProof,replicaProof)
    actors={client1=host:getOnlineID(),client2=guest:getOnlineID()}}
  base.seedTarget(host,ids)
  local animal=assert(F.target(ids))
+ -- The actors start west and east. Give each a flank so the native
+ -- nearest-side selection does not send both walks to the same point.
+ animal:setDir(IsoDirections.N)
+ animal:setForwardDirection(0,-1)
  local data=animal:getData()
  local stock=F.variant=='late' and 12 or 3
  data:setAge(1000);data:setMaxMilkActual(stock)

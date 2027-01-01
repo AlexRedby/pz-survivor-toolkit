@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from queue_checks import report
 from queue_checks.adapters import mod_tool_restoration as a
 from queue_checks.adapters import mod_tool_restoration_verifier as v
 
@@ -56,13 +57,35 @@ class ModToolRestorationChecks(unittest.TestCase):
             write('server', 'PEER_AUTHORITY', authority)
             write('client1', 'PEER_CLIENT', owner)
             write('client2', 'PEER_CLIENT', peer)
-            self.assertEqual([], v.verify(directory, chosen, {})['issues'])
+            result = v.verify(directory, chosen, {})
+            self.assertEqual([], result['issues'])
+            self.assertIs(result['evidence']['authority']['released'], True)
+            self.assertIs(result['evidence']['clients']['client2']['afterOwner'], True)
+            coverage = [dict(row, suite=a.SUITE, kind='mp', mode='toolkit') for row in result['outcomes']]
+            recorded = dict(status='passed', functional={'status': 'passed'}, selection=chosen,
+                            provenance={'verified': True}, coverage=coverage)
+
+            def statuses():
+                with patch.object(report, 'execution_issues', return_value=[]):
+                    rows = report.matrix({'suites': a.definitions()}, [recorded])['scenarios']
+                return {(r['action'], r['scenario']): r['status'] for r in rows
+                        if r['kind'] == 'mp' and r['mode'] == 'toolkit'}
+
+            rows = statuses()
+            self.assertEqual(rows[a.PEER_CASE, 'multiplayer-contention'], 'passed')
+            self.assertEqual(rows[a.PEER_CASE, 'server-authority'], 'passed')
+            self.assertEqual(rows['milking-feed', 'server-authority'], 'not-run')
+            coverage[1]['outcome'].pop('feedApproachInterrupted')
+            self.assertEqual(statuses()[a.PEER_CASE, 'server-authority'], 'missing-evidence')
+            coverage.pop()
+            self.assertEqual(statuses()[a.PEER_CASE, 'multiplayer-contention'], 'partial')
             for change in (dict(actor=1), dict(item=6), dict(targetId=102), dict(afterOwner=False)):
                 write('client2', 'PEER_CLIENT', dict(peer, **change))
                 self.assertTrue(v.verify(directory, chosen, {})['issues'])
             write('client2', 'PEER_CLIENT', peer)
-            write('server', 'PEER_AUTHORITY', dict(authority, heldDuringPeer=False))
-            self.assertTrue(v.verify(directory, chosen, {})['issues'])
+            for change in (dict(heldDuringPeer=False), dict(woolAfter=True), dict(woolAfter=0)):
+                write('server', 'PEER_AUTHORITY', dict(authority, **change))
+                self.assertTrue(v.verify(directory, chosen, {})['issues'])
 
     def test_selection_rejects_p4_seed_non_host_and_false_editor_type(self):
         a.validate(selection())

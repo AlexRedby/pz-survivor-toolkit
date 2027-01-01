@@ -68,9 +68,38 @@ def _archery_scenario():
                                              STOP: dict(stopped, **host, hostStartedRevokedVerified=True)}})
 
 
+def _milking_scenario(variant):
+    setup = {
+        'full': 'The host fills a bottle.',
+        'stop': 'The host stops milking before the bottle fills.',
+        'feed': 'The host feeds the cow while the guest milks it.',
+        'late': 'The guest disconnects, rejoins during milking and starts before the host stops.',
+    }[variant]
+    verified = dict(effectsVerified=True, serverAuthorityVerified=True, milkPeerVariant=variant,
+                    guestVisibleOnHost=True, guestDoseAfterHostVerified=True)
+    checks = {name: {MILK_PEER_CASE: verified} for name in ('multiplayer-contention', 'server-authority')}
+    if variant == 'late':
+        checks['disconnect'] = {MILK_PEER_CASE: dict(verified, guestRejoinVerified=True)}
+    return dict(mods=list(MODS), option_values={'milk_peer_variant': variant}, checks=checks,
+                scope=setup + ' The host sees the guest milking the same cow before and after the host action ends. '
+                      'The server verifies the next dose in the guest vessel and the matching loss from the cow. '
+                      'This check can pass even if the cow starts moving early.')
+
+
+def _care_peer_scenario():
+    verified = dict(serverAuthorityVerified=True, feedApproachInterrupted=True, shearStopped=True)
+    return dict(modes=['toolkit'], mods=list(MODS),
+                checks={name: {PEER_CASE: verified} for name in ('multiplayer-contention', 'server-authority')},
+                scope='The guest stops approaching the sheep before feeding starts. The server still observes '
+                      'the movement hold during shearing and releases it after the host stops. The guest '
+                      'observes the same local flag before and after the server release.')
+
+
 def definitions():
+    actions = {'iron-arrow-nock': _archery_scenario(), PEER_CASE: _care_peer_scenario()}
+    actions.update({'milking-' + variant: _milking_scenario(variant) for variant in MILK_PEER_VARIANTS})
     return {SUITE: dict(status='ready', clients=1, default_mods=list(MODS),
-                       scenario_actions={'iron-arrow-nock': _archery_scenario()}, cases=[
+                       scenario_actions=actions, scenario_option_defaults={'milk_peer_variant': 'full'}, cases=[
         dict(id=case, kinds=['sp', 'mp'], languages=['EN'], modes=['toolkit'],
              producer='fixture', capability='effect') for case in [*CASES, *CARRIED_ONLY]] + [
         dict(id=case, kinds=['mp'], languages=['EN'], modes=['toolkit'],

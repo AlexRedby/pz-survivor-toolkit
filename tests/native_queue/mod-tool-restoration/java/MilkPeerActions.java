@@ -8,6 +8,7 @@ import zombie.characters.IsoPlayer;
 import zombie.characters.animals.IsoAnimal;
 import zombie.characters.animals.behavior.BaseAnimalBehavior;
 import zombie.core.NetTimedAction;
+import zombie.entity.components.fluids.FluidContainer;
 import zombie.inventory.InventoryItem;
 import zombie.network.GameServer;
 
@@ -17,21 +18,28 @@ public final class MilkPeerActions {
     private MilkPeerActions() {}
     private static Trial trial;
 
+    private record MilkUpdate(NetTimedAction action, Thread thread, float amount, float milk, boolean afterHost) {}
+
     private static final class Trial {
         private final IsoAnimal cow;
         private final BaseAnimalBehavior behavior;
         private final J2SEPlatform platform = new J2SEPlatform();
         private final KahluaTable evidence = platform.newTable();
+        private final KahluaTable doses = platform.newTable();
         private Participant host, guest, ending;
         private Thread terminalThread;
-        private int sequence, guestDoses, laterDoses, outsideReleases;
+        private FluidContainer guestFluid;
+        private MilkUpdate guestUpdate;
+        private int sequence, guestDoses, beforePeerReleases, bothActionsReleases, outsideReleases;
         private float guestAmount;
+        private boolean beforePeerUnblocked, bothActionsUnblocked, afterHostUnblocked;
         private boolean failed;
 
         Trial(IsoAnimal cow) {
             this.cow = cow;
             behavior = cow.getBehavior();
             evidence.rawset("targetId", (double)cow.getAnimalID());
+            evidence.rawset("doses", doses);
         }
 
         private final class Participant {
@@ -40,7 +48,7 @@ public final class MilkPeerActions {
             final IsoPlayer actor;
             final InventoryItem item;
             final String input;
-            boolean ended;
+            boolean ended, releaseWrite, cleared;
             int releases;
 
             Participant(NetTimedAction action, IsoPlayer actor, InventoryItem item, String input) {
@@ -78,6 +86,24 @@ public final class MilkPeerActions {
         return true;
     }
 
+    @LuaMethod(name = "queueSampleMilkPeerHold", global = true)
+    public static synchronized void sampleHold() {
+        Trial t = trial;
+        if (t == null || t.behavior.blockMovement || (t.host == null && t.guest == null)
+                || (t.guest != null && t.guest.ended)) return;
+        if (t.host == null || t.guest == null) t.beforePeerUnblocked = true;
+        else if (!t.host.ended) t.bothActionsUnblocked = true;
+        else t.afterHostUnblocked = true;
+    }
+
+    @LuaMethod(name = "queueMilkPeerEnded", global = true)
+    public static synchronized boolean ended(String role) {
+        Trial t = trial;
+        if (t == null || t.failed) return false;
+        Trial.Participant participant = "client1".equals(role) ? t.host : t.guest;
+        return participant != null && participant.ended;
+    }
+
     private static boolean care(NetTimedAction action) {
         return "ISMilkAnimal".equals(action.type) || "ISFeedAnimalFromHand".equals(action.type);
     }
@@ -95,32 +121,72 @@ public final class MilkPeerActions {
         Trial.Participant p = t.new Participant(action, actor, item, input);
         if (!p.matches(action) || t.ending != null) t.reject("unbound start");
         else if ("client1".equals(actor.getUsername()) && t.host == null) t.host = p;
-        else if ("client2".equals(actor.getUsername()) && t.guest == null && "bucket".equals(input)) t.guest = p;
-        else t.reject("duplicate or foreign start");
+        else if ("client2".equals(actor.getUsername()) && t.guest == null && "bucket".equals(input)) {
+            t.guestFluid = item.getFluidContainer();
+            if (t.guestFluid == null || t.guestFluid.getAmount() != 0) t.reject("guest did not start with the empty vessel");
+            else t.guest = p;
+        } else t.reject("duplicate or foreign start");
     }
 
-    public static synchronized void updated(NetTimedAction action, String name) {
+    private static boolean guestUpdate(Trial t, NetTimedAction action, String name) {
+        return t != null && !t.failed && "ISMilkAnimal".equals(action.type) && "update".equals(name)
+            && (t.host == null || !t.host.matches(action));
+    }
+
+    private static boolean matchesGuest(Trial t, NetTimedAction action) {
+        return t.guest != null && t.guest.matches(action) && t.guest.item.getContainer() == t.guest.actor.getInventory()
+            && t.guest.item.getFluidContainer() == t.guestFluid;
+    }
+
+    public static synchronized void beginUpdate(NetTimedAction action, String name) {
         Trial t = trial;
-        if (t == null || !"ISMilkAnimal".equals(action.type) || !"update".equals(name)) return;
-        if (t.host != null && t.host.matches(action)) return;
-        if (t.guest == null || !t.guest.matches(action) || t.ending != null) {
-            t.reject("update outside native milking action");
+        if (!guestUpdate(t, action, name)) return;
+        if (!matchesGuest(t, action) || t.ending != null || t.guestUpdate != null
+                || t.guestFluid.getAmount() != t.guestAmount) {
+            t.reject("update outside the original guest action or vessel changed between updates");
             return;
         }
-        float amount = t.guest.item.getFluidContainer().getAmount();
-        if (amount > t.guestAmount) {
-            t.guestDoses++;
-            if (t.host != null && t.host.ended) t.laterDoses++;
+        t.guestUpdate = new MilkUpdate(action, Thread.currentThread(), t.guestAmount,
+            t.cow.getData().getMilkQuantity(), t.host != null && t.host.ended);
+    }
+
+    public static synchronized void finishUpdate(NetTimedAction action, String name) {
+        Trial t = trial;
+        if (!guestUpdate(t, action, name)) return;
+        MilkUpdate update = t.guestUpdate;
+        t.guestUpdate = null;
+        if (update == null || update.action() != action || update.thread() != Thread.currentThread()
+                || !matchesGuest(t, action) || t.ending != null
+                || update.afterHost() != (t.host != null && t.host.ended)) {
+            t.reject("unmatched guest update");
+            return;
         }
+        float amount = t.guestFluid.getAmount();
+        float milk = t.cow.getData().getMilkQuantity();
+        float gain = amount - update.amount();
+        float debit = update.milk() - milk;
+        if (gain == 0 && debit == 0) return;
+        if (!(gain > 0 && debit > 0 && Math.abs(gain - debit) < .00003f)) {
+            t.reject("guest update did not pay for its vessel gain from the original cow");
+            return;
+        }
+        KahluaTable dose = t.platform.newTable();
+        dose.rawset("amountBefore", (double)update.amount());
+        dose.rawset("amountAfter", (double)amount);
+        dose.rawset("milkBefore", (double)update.milk());
+        dose.rawset("milkAfter", (double)milk);
+        dose.rawset("afterHost", update.afterHost());
+        t.doses.rawset((double)++t.guestDoses, dose);
         t.guestAmount = amount;
     }
 
     public static synchronized void begin(NetTimedAction action) {
         Trial t = trial;
         if (t == null || !care(action)) return;
-        if (t.host == null || t.guest == null || t.ending != null || !t.guest.matches(t.guest.action)
+        if (t.host == null || t.guest == null || t.ending != null || t.guestUpdate != null
+                || !matchesGuest(t, t.guest.action)
                 || !(t.host.ended ? t.guest : t.host).matches(action)
-                || t.guest.item.getFluidContainer().getAmount() != t.guestAmount) {
+                || t.guestFluid.getAmount() != t.guestAmount) {
             t.reject("terminal without matching live peer or observed dose");
             return;
         }
@@ -130,10 +196,16 @@ public final class MilkPeerActions {
         t.ending.row.rawset("guestAmount", (double)t.guestAmount);
     }
 
-    public static synchronized void movement(BaseAnimalBehavior behavior, boolean blocked) {
+    public static synchronized void unblocked(BaseAnimalBehavior behavior, boolean wasBlocked, boolean setter) {
         Trial t = trial;
-        if (t == null || behavior != t.behavior || blocked || t.guest == null || t.guest.ended) return;
-        if (t.ending != null && Thread.currentThread() == t.terminalThread) t.ending.releases++;
+        if (t == null || behavior != t.behavior || (t.host == null && t.guest == null)
+                || (t.guest != null && t.guest.ended)) return;
+        if (t.ending != null && Thread.currentThread() == t.terminalThread) {
+            t.ending.releases++;
+            t.ending.releaseWrite |= setter;
+            t.ending.cleared |= wasBlocked;
+        } else if (t.host == null || t.guest == null) t.beforePeerReleases++;
+        else if (!t.host.ended) t.bothActionsReleases++;
         else t.outsideReleases++;
     }
 
@@ -150,6 +222,8 @@ public final class MilkPeerActions {
         p.row.rawset("finish", (double)++t.sequence);
         p.row.rawset("after", t.behavior.blockMovement);
         p.row.rawset("releases", (double)p.releases);
+        p.row.rawset("releaseWrite", p.releaseWrite);
+        p.row.rawset("cleared", p.cleared);
         t.ending = null;
         t.terminalThread = null;
     }
@@ -158,9 +232,12 @@ public final class MilkPeerActions {
     public static synchronized KahluaTable receipt() {
         Trial t = trial;
         if (t == null || t.failed || t.ending != null || t.guest == null || !t.guest.ended) return null;
-        t.evidence.rawset("guestDoses", (double)t.guestDoses);
-        t.evidence.rawset("laterDoses", (double)t.laterDoses);
+        t.evidence.rawset("beforePeerReleases", (double)t.beforePeerReleases);
+        t.evidence.rawset("bothActionsReleases", (double)t.bothActionsReleases);
         t.evidence.rawset("outsideReleases", (double)t.outsideReleases);
+        t.evidence.rawset("beforePeerUnblocked", t.beforePeerUnblocked);
+        t.evidence.rawset("bothActionsUnblocked", t.bothActionsUnblocked);
+        t.evidence.rawset("afterHostUnblocked", t.afterHostUnblocked);
         return t.evidence;
     }
 
@@ -170,8 +247,10 @@ public final class MilkPeerActions {
     }
     @Patch(className="zombie.core.NetTimedAction", methodName="animEvent", strictMatch=true, warmUp=true)
     public static class Update {
+        @Patch.OnEnter public static void enter(@Patch.This NetTimedAction action, @Patch.Argument(0) String name,
+                @Patch.Argument(1) String parameter) { MilkPeerActions.beginUpdate(action, name); }
         @Patch.OnExit public static void exit(@Patch.This NetTimedAction action, @Patch.Argument(0) String name,
-                @Patch.Argument(1) String parameter) { MilkPeerActions.updated(action, name); }
+                @Patch.Argument(1) String parameter) { MilkPeerActions.finishUpdate(action, name); }
     }
     @Patch(className="zombie.core.NetTimedAction", methodName="stop", strictMatch=true, warmUp=true)
     public static class Stop {
@@ -188,8 +267,23 @@ public final class MilkPeerActions {
     @Patch(className="zombie.characters.animals.behavior.BaseAnimalBehavior", methodName="setBlockMovement",
            strictMatch=true, warmUp=true)
     public static class Movement {
-        @Patch.OnExit public static void exit(@Patch.This BaseAnimalBehavior behavior, @Patch.Argument(0) boolean blocked) {
-            MilkPeerActions.movement(behavior, blocked);
+        @Patch.OnEnter public static void enter(@Patch.This BaseAnimalBehavior behavior, @Patch.Argument(0) boolean blocked,
+                @Patch.Local("milkPeerMovementBlocked") boolean before) { before = behavior.blockMovement; }
+        @Patch.OnExit public static void exit(@Patch.This BaseAnimalBehavior behavior, @Patch.Argument(0) boolean blocked,
+                @Patch.Local("milkPeerMovementBlocked") boolean before) {
+            if (!blocked && !behavior.blockMovement) MilkPeerActions.unblocked(behavior, before, true);
+        }
+    }
+
+    // The native idle timeout writes blockMovement directly.
+    @Patch(className="zombie.characters.animals.behavior.BaseAnimalBehavior", methodName="wanderIdle",
+           strictMatch=true, warmUp=true)
+    public static class IdleTimeout {
+        @Patch.OnEnter public static void enter(@Patch.This BaseAnimalBehavior behavior,
+                @Patch.Local("milkPeerIdleBlocked") boolean before) { before = behavior.blockMovement; }
+        @Patch.OnExit public static void exit(@Patch.This BaseAnimalBehavior behavior,
+                @Patch.Local("milkPeerIdleBlocked") boolean before) {
+            if (before && !behavior.blockMovement) MilkPeerActions.unblocked(behavior, true, false);
         }
     }
 }

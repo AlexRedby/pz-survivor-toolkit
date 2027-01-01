@@ -24,10 +24,11 @@ public final class QueueFixtureBindingChecks {
         check(DrinkProgress.Event.class, NetTimedAction.class, "animEvent", true);
         check(DrinkProgress.Progress.class, NetTimedAction.class, "getProgress", false);
         check(MilkPeerActions.Start.class, NetTimedAction.class, "start", false);
-        check(MilkPeerActions.Update.class, NetTimedAction.class, "animEvent", false);
+        check(MilkPeerActions.Update.class, NetTimedAction.class, "animEvent", true);
         check(MilkPeerActions.Stop.class, NetTimedAction.class, "stop", true);
         check(MilkPeerActions.Perform.class, NetTimedAction.class, "perform", true);
-        check(MilkPeerActions.Movement.class, BaseAnimalBehavior.class, "setBlockMovement", false);
+        check(MilkPeerActions.Movement.class, BaseAnimalBehavior.class, "setBlockMovement", true);
+        check(MilkPeerActions.IdleTimeout.class, BaseAnimalBehavior.class, "wanderIdle", true);
         // The transfer goes directly to the player send overload, which
         // delegates to the connection overload used by the inventory hooks.
         var send = INetworkPacket.class.getDeclaredMethod("send", IConnection.class, PacketTypes.PacketType.class, Object[].class);

@@ -4,10 +4,12 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from lupa.lua51 import LuaRuntime
 
 from tests.test_queue_recovery_adapter import placement_proof
+from queue_checks import report, scenarios
 from queue_checks.adapters import animal_restoration_verifier as verifier
 from queue_checks.adapters import mod_tool_restoration as adapter
 
@@ -54,12 +56,21 @@ def fixture(variant='full', mode='toolkit', held=False, released=False):
                          stopSent=authority(200, True, gain, .2) if variant in ('stop', 'late') else False,
                          started={}, ended={}, canceled={}, observations={}, connection=False,
                          firstAuthorityUnblocked=False if held else host_done['at'])
-    authority_row['actions'] = dict(targetId=9, guestDoses=4, laterDoses=2, outsideReleases=0,
+    doses = []
+    for before, after in zip((0, .1, .2, .3), (.1, .2, .3, .4)):
+        stock = 3 - (0 if before == 0 and not late else gain)
+        doses.append(dict(amountBefore=before, amountAfter=after, milkBefore=stock-before,
+                          milkAfter=stock-after, afterHost=before>=.2))
+    authority_row['actions'] = dict(targetId=9, doses=doses, outsideReleases=0,
+        beforePeerReleases=0, bothActionsReleases=0,
+        beforePeerUnblocked=False, bothActionsUnblocked=False, afterHostUnblocked=False,
         client1=dict(actor=1, item=101, body='ISFeedAnimalFromHand' if feed else 'ISMilkAnimal',
                      start=1 if late else 2, finish=3, terminal='stop' if variant in ('stop', 'late') else 'perform',
-                     startedBlocked=True, before=True, after=held, releases=int(not held), guestAmount=.2),
+                     startedBlocked=True, before=True, after=held, releases=int(not held), guestAmount=.2,
+                     releaseWrite=not held, cleared=not held),
         client2=dict(actor=2, item=102, body='ISMilkAnimal', start=2 if late else 1, finish=4, terminal='stop',
-                     startedBlocked=True, before=held, after=False, releases=1, guestAmount=.4))
+                     startedBlocked=True, before=held, after=False, releases=1, guestAmount=.4,
+                     releaseWrite=True, cleared=held))
     if late:
         authority_row['connection'] = dict(oldActor=33, newActor=2, actorReplaced=True, disconnectedAt=40,
             hostAtExit=authority(30, True, .05, 0), hostAtJoin=authority(70, True, .085, 0),
@@ -89,6 +100,12 @@ def fixture(variant='full', mode='toolkit', held=False, released=False):
             authority_row['connection']['hostClientAtJoin'] = copy.deepcopy(values['atGuestJoin'])
         if late and not host_role:
             values['rejoined'] = sample(79, False, False, initial[role], idle=True, body_type=False)
+        if host_role:
+            for phase in ('cancel' if late else 'started', 'overlap'):
+                values[phase]['guestReplica'] = dict(actor=ids['actors']['client2'], state='milkanimal',
+                                                    milking=True, sameActor=True, firstGap=False)
+            if late:
+                authority_row['canceled'][role] = copy.deepcopy(values['cancel'])
         clients[role] = values
         for client, server in (('started', 'started'), ('ended', 'ended'), ('overlap', 'observations')):
             authority_row[server][role] = copy.deepcopy(values[client])
@@ -123,9 +140,71 @@ class MilkPeersTests(unittest.TestCase):
                         adapter.validate(s)
                         result=self.write(root,s,a,c)
                         self.assertEqual(result['issues'],[])
+                        self.assertTrue(result['evidence']['authorityHeldBeforeOverlap'])
+                        self.assertTrue(result['evidence']['authorityHeldDuringBothActions'])
                         self.assertIs(result['evidence']['authorityHeldThroughOverlap'], held)
                         self.assertIs(result['evidence']['ownerLocalReleased'],released)
                         self.assertTrue(result['evidence']['guestLocalHeldDuringOverlap'])
+                        self.assertTrue(result['evidence']['guestVisibleOnHost'])
+
+    def test_host_must_see_the_same_milking_guest_across_its_own_terminal(self):
+        for variant, phase, key in (('full', 'started', 'started'), ('late', 'cancel', 'canceled'),
+                                   ('stop', 'overlap', 'observations'), ('feed', 'overlap', 'observations')):
+            for change in (None, dict(actor=33), dict(actor=True), dict(sameActor=False), dict(state='idle'),
+                           dict(milking=False), dict(firstGap=290), dict(firstGap=0)):
+                with self.subTest(variant=variant, change=change), tempfile.TemporaryDirectory() as temporary:
+                    selection, authority, clients = fixture(variant)
+                    host = clients['client1'][phase]
+                    if change is None:
+                        del host['guestReplica']
+                    else:
+                        host['guestReplica'].update(change)
+                    authority[key]['client1'] = copy.deepcopy(host)
+                    self.assertTrue(self.write(Path(temporary), selection, authority, clients)['issues'])
+
+    def test_overlap_evidence_is_specific_to_both_actors_and_the_selected_variant(self):
+        suite = adapter.definitions()[adapter.SUITE]
+        catalog = {'suites': {adapter.SUITE: suite}}
+        with tempfile.TemporaryDirectory() as temporary, patch.object(report, 'execution_issues', return_value=[]):
+            root = Path(temporary)
+            for variant in adapter.MILK_PEER_VARIANTS:
+                selection, authority, clients = fixture(variant, held=False)
+                result = self.write(root, selection, authority, clients)
+                self.assertEqual(result['issues'], [])
+                coverage = [dict(row, suite=adapter.SUITE, kind='mp', mode='toolkit') for row in result['outcomes']]
+                recorded = dict(status='passed', functional={'status': 'passed'}, selection=selection,
+                                provenance={'verified': True}, coverage=coverage)
+                action = 'milking-' + variant
+                cases, _ = scenarios.select(suite, 'multiplayer-contention', action, 'mp', 'toolkit', selection['options'])
+                self.assertEqual(cases, [adapter.MILK_PEER_CASE])
+
+                def states():
+                    return {(row['action'], row['scenario']): row['status']
+                            for row in report.matrix(catalog, [recorded])['scenarios']
+                            if row['kind'] == 'mp' and row['mode'] == 'toolkit'}
+
+                rows = states()
+                self.assertIs(coverage[1]['outcome']['authorityHeldThroughOverlap'], False)
+                self.assertEqual(rows[action, 'multiplayer-contention'], 'passed')
+                self.assertEqual(rows[action, 'disconnect'], 'passed' if variant == 'late' else 'unimplemented')
+                self.assertEqual(rows[action, 'cancel-active'], 'unimplemented')
+                for other in set(adapter.MILK_PEER_VARIANTS) - {variant}:
+                    self.assertEqual(rows['milking-' + other, 'server-authority'], 'not-run')
+                if variant == 'full':
+                    options = selection['options']
+                    del options['milk_peer_variant']
+                    adapter.validate(selection)
+                    self.assertEqual(states()[action, 'server-authority'], 'passed')
+                    self.assertEqual(states()['milking-late', 'server-authority'], 'not-run')
+                    self.assertEqual(scenarios.select(suite, 'server-authority', action, 'mp', 'toolkit',
+                                                      options)[0], [adapter.MILK_PEER_CASE])
+                    options['milk_peer_variant'] = None
+                    self.assertEqual(states()[action, 'server-authority'], 'not-run')
+                    options['milk_peer_variant'] = variant
+                coverage[1]['outcome'].pop('guestDoseAfterHostVerified')
+                self.assertEqual(states()[action, 'server-authority'], 'missing-evidence')
+                coverage.pop()
+                self.assertEqual(states()[action, 'multiplayer-contention'], 'partial')
 
     def test_missing_overlap_replay_or_authority_identity_fails(self):
         mutations=(
@@ -163,8 +242,8 @@ class MilkPeersTests(unittest.TestCase):
             lambda a,c:a['actions']['client2'].update(item=101),
             lambda a,c:a['actions']['client1'].update(guestAmount=.3),
             lambda a,c:a['actions']['client2'].update(guestAmount=.33),
-            lambda a,c:a['actions'].update(laterDoses=0),
-            lambda a,c:a['actions'].update(laterDoses=True),
+            lambda a,c:a['actions'].update(doses=[]),
+            lambda a,c:a['actions']['doses'][1].update(afterHost=True),
             lambda a,c:a['actions'].update(targetId=10),
             lambda a,c:a['actions']['client1'].update(releases=0),
             lambda a,c:c['client2'].update(sameNative=False),
@@ -182,17 +261,121 @@ class MilkPeersTests(unittest.TestCase):
     def test_release_inside_callback_is_not_hidden_by_reblocked_snapshots(self):
         with tempfile.TemporaryDirectory() as temporary:
             s,a,c = fixture(held=True)
-            a['actions']['client1']['releases'] = 1
+            a['actions']['client1'].update(releases=1, releaseWrite=True, cleared=True)
             result = self.write(Path(temporary),s,a,c)
             self.assertEqual(result['issues'], [])
             self.assertTrue(result['evidence']['hostTerminalReleased'])
             self.assertFalse(result['evidence']['authorityHeldThroughOverlap'])
             self.assertTrue(result['evidence']['guestLocalHeldDuringOverlap'])
-            a['actions']['client1']['releases'] = 0
+            a['actions']['client1'].update(releases=0, releaseWrite=False, cleared=False)
             a['actions']['outsideReleases'] = 1
             result = self.write(Path(temporary),s,a,c)
             self.assertFalse(result['evidence']['hostTerminalReleased'])
             self.assertFalse(result['evidence']['authorityHeldThroughOverlap'])
+
+    def test_terminal_false_write_does_not_claim_a_transition_if_already_unblocked(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            selection, authority, clients = fixture()
+            authority['actions']['client1'].update(before=False, cleared=False)
+            authority['actions'].update(bothActionsUnblocked=True)
+            result = self.write(Path(temporary), selection, authority, clients)
+            self.assertEqual(result['issues'], [])
+            evidence = result['evidence']
+            self.assertFalse(evidence['authorityHeldDuringBothActions'])
+            self.assertFalse(evidence['hostTerminalReleased'])
+            self.assertTrue(evidence['hostTerminalReleaseWriteObserved'])
+
+    def test_guest_update_requires_contiguous_vessel_credits_and_matching_cow_debits(self):
+        mutations = (
+            lambda doses: doses[1].update(amountBefore=.11, milkBefore=doses[1]['milkBefore']-.01),
+            lambda doses: doses[1].update(milkAfter=doses[1]['milkAfter']+.01),
+            lambda doses: doses[2].update(amountAfter=doses[2]['amountBefore']),
+            lambda doses: doses[2].update(afterHost=1),
+            lambda doses: doses[3].update(afterHost=False),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            for mutate in mutations:
+                selection, authority, clients = fixture(held=True)
+                mutate(authority['actions']['doses'])
+                result = self.write(Path(temporary), selection, authority, clients)
+                self.assertTrue(result['issues'])
+                self.assertIsNone(result['outcomes'][0]['outcome']['authorityHeldThroughOverlap'])
+
+    def test_authority_hold_windows_preserve_earlier_releases_even_if_reblocked(self):
+        cases = (
+            ('beforePeerReleases', 1, 'authorityHeldBeforeOverlap'),
+            ('beforePeerUnblocked', True, 'authorityHeldBeforeOverlap'),
+            ('bothActionsReleases', 1, 'authorityHeldDuringBothActions'),
+            ('bothActionsUnblocked', True, 'authorityHeldDuringBothActions'),
+            ('afterHostUnblocked', True, 'authorityHeldThroughOverlap'),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            for field, value, changed in cases:
+                with self.subTest(field=field):
+                    selection, authority, clients = fixture(held=True)
+                    authority['actions'][field] = value
+                    result = self.write(Path(temporary), selection, authority, clients)
+                    self.assertEqual(result['issues'], [])
+                    for _, _, outcome in cases:
+                        self.assertIs(result['evidence'][outcome], outcome != changed)
+
+    def test_rejoined_guest_must_wait_for_the_cow_position_before_using_the_menu(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            selection, authority, clients = fixture('late')
+            guest = clients['client2']
+            guest['rejoined']['pose'].update(x=11, y=20)
+            self.assertEqual(self.write(Path(temporary), selection, authority, clients)['issues'], [])
+            guest['before']['pose'].update(x=11.04, y=20.04)
+            self.assertTrue(self.write(Path(temporary), selection, authority, clients)['issues'])
+
+    def test_late_reports_authority_and_local_flags_before_guest_admission(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            selection, authority, clients = fixture('late', held=True, released=False)
+            authority['connection']['hostAtJoin']['pose']['blocked'] = False
+            clients['client1']['atGuestJoin']['pose']['blocked'] = False
+            authority['connection']['hostClientAtJoin'] = copy.deepcopy(clients['client1']['atGuestJoin'])
+            self.assertTrue(self.write(Path(temporary), selection, authority, clients)['issues'])
+            clients['client1']['firstLocalUnblocked'] = clients['client1']['atGuestJoin']['at']
+            result = self.write(Path(temporary), selection, authority, clients)
+            self.assertEqual(result['issues'], [])
+            evidence = result['evidence']
+            self.assertFalse(evidence['authorityHeldBeforeOverlap'])
+            self.assertFalse(evidence['authorityHeldOnGuestReturn'])
+            self.assertFalse(evidence['ownerLocalHeldOnGuestReturn'])
+            self.assertTrue(evidence['authorityHeldDuringBothActions'])
+            self.assertTrue(evidence['authorityHeldThroughOverlap'])
+
+    def test_local_unblocked_at_start_is_an_observation_with_a_matching_sample(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            selection, authority, clients = fixture(held=True)
+            guest = clients['client2']
+            guest['started']['pose']['blocked'] = False
+            authority['started']['client2'] = copy.deepcopy(guest['started'])
+            root = Path(temporary)
+            self.assertTrue(self.write(root, selection, authority, clients)['issues'])
+            guest['firstLocalUnblocked'] = guest['started']['at']
+            result = self.write(root, selection, authority, clients)
+            self.assertEqual(result['issues'], [])
+            self.assertFalse(result['evidence']['guestLocalHeldDuringOverlap'])
+            self.assertTrue(result['evidence']['authorityHeldThroughOverlap'])
+
+    def test_active_command_samples_cannot_hide_a_local_release_between_ticks(self):
+        for phase, key in (('overlap', 'observations'), ('cancel', 'canceled')):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                selection, authority, clients = fixture(held=True)
+                guest = clients['client2']
+                sample = guest[phase]
+                sample['pose']['blocked'] = False
+                authority[key]['client2'] = copy.deepcopy(sample)
+                for missing in (False, sample['at'] + 1):
+                    guest['firstLocalUnblocked'] = missing
+                    self.assertTrue(self.write(root, selection, authority, clients)['issues'])
+                guest['firstLocalUnblocked'] = sample['at']
+                result = self.write(root, selection, authority, clients)
+                self.assertEqual(result['issues'], [])
+                self.assertFalse(result['evidence']['guestLocalHeldDuringOverlap'])
+                self.assertTrue(result['evidence']['authorityHeldThroughOverlap'])
 
     def test_tick_observation_reports_transient_authority_release_between_receipts(self):
         with tempfile.TemporaryDirectory() as temporary:
