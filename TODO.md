@@ -1,10 +1,5 @@
 # Toolkit maintenance plan
 
-## Action queue usability
-
-- [ ] Review the action queue visually in game with short and long groups. Check whether the current action, pending steps, cancel controls and drag targets are easy to read and use, including when a move is blocked.
-- [ ] Shorten the oversized hover tooltip. Keep only the information needed at the pointer, such as a specific reason a move is blocked. Compare Russian and English screenshots before and after, checking that the hint stays legible and nearby rows and controls remain usable.
-
 ## Queue migration
 
 Keep one owner for shared queue code and automatic restoration. Use the [existing migration plan](#next-queue-deliveries) for one action family at a time. Measure the [complete interaction](#queue-edit-and-performance-qualification) before and after each performance change. Use the [shared game campaign](#shared-in-game-verification-campaign) for outstanding live checks.

@@ -29,7 +29,8 @@ require = function(name)
     if name == 'PZSurvivorToolkit/SourceProof' then
         return dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/shared/' .. name .. '.lua')
     end
-    if name == 'PZSurvivorToolkit/InventoryClasses' or name == 'PZSurvivorToolkit/ActionQueueProjection' then
+    if name == 'PZSurvivorToolkit/InventoryClasses' or name == 'PZSurvivorToolkit/ActionQueueProjection'
+        or name == 'PZSurvivorToolkit/UIStyle' then
         return dofile(ProjectRoot .. '/PZSurvivorToolkit/42/media/lua/client/' .. name .. '.lua')
     end
 end
@@ -791,6 +792,50 @@ assert(panel.visible and #panel.list.items==3 and not panel.closeButton.visible)
 assert(panel:getX()==840 and panel:getY()==420, 'first queue window retains its default position')
 assert(panel.list.doRepaintStencil, 'native list viewport must restore its enclosing window stencil')
 local list=panel.list
+-- The native list owns tooltip creation. Position the measured result inside
+-- this player's viewport even if the native tooltip is reused after moving.
+do
+    local oldTooltip=ISScrollingListBox.updateTooltip
+    local oldLeft,oldTop,oldWidth,oldHeight=getPlayerScreenLeft,getPlayerScreenTop,getPlayerScreenWidth,getPlayerScreenHeight
+    local left,top,width,height=640,90,960,640
+    getPlayerScreenLeft=function()return left end
+    getPlayerScreenTop=function()return top end
+    getPlayerScreenWidth=function()return width end
+    getPlayerScreenHeight=function()return height end
+    local measuredWidth,measuredHeight=228,56
+    local function layout(self) self.width,self.height=measuredWidth,measuredHeight end
+    ISScrollingListBox.updateTooltip=function(self)
+        self.tooltipUI=self.tooltipUI or {owner=self,doLayout=layout,
+            setDesiredPosition=function(tip,x,y)tip.x,tip.y=x,y end}
+    end
+    local window={playerNum=1,x=left,y=top,width=360,height=240}
+    local probe=setmetatable({parent=window,mouseX=100,mouseY=70,scroll=-60},getmetatable(list))
+    function window:getAbsoluteX()return self.x end
+    function window:getAbsoluteY()return self.y end
+    function probe:getAbsoluteX()return window.x+8 end
+    function probe:getAbsoluteY()return window.y+20 end
+    local function measure()
+        probe:updateTooltip()
+        local tip=probe.tooltipUI
+        tip:doLayout()
+        assert(tip.x>=left and tip.x+tip.width<=left+width and tip.y>=top and tip.y+tip.height<=top+height)
+        return tip
+    end
+    local first=measure()
+    assert(first.x>=window.x+window.width and first.y<=probe:getAbsoluteY()+10
+        and first.y+first.height>=probe:getAbsoluteY()+10,'a scrolled hint stays beside the hovered row')
+    window.x,window.y=left+width-window.width,top+height-window.height
+    measuredWidth,measuredHeight=278,106
+    local second=measure()
+    assert(first==second and second.x+second.width<=window.x,'a newly measured longer hint must stay left of the queue')
+    window.x,window.width=left+30,width-60
+    local above=measure()
+    assert(above.y+above.height<=window.y,'wide queues leave room for the hint above')
+    window.y=top
+    assert(measure().y>=top+window.height,'wide queues at the top leave room below')
+    ISScrollingListBox.updateTooltip=oldTooltip
+    getPlayerScreenLeft,getPlayerScreenTop,getPlayerScreenWidth,getPlayerScreenHeight=oldLeft,oldTop,oldWidth,oldHeight
+end
 local function click(n)
     local x,y=list:cancelX()+12,list:topOfItem(n)+list.items[n].height/2
     list:onMouseDown(x,y);list:onMouseUp(x,y);panel:update()
@@ -807,6 +852,34 @@ assert(PZSurvivorToolkit.ActionQueuePanel.icon({}):find('Icon_Tools',1,true))
 assert(PZSurvivorToolkit.ActionQueuePanel.icon({toolkitWorldOperation='fuel',toolkitFuelTake=true}):find('gas_siphon',1,true))
 assert(PZSurvivorToolkit.ActionQueuePanel.icon({toolkitWorldOperation='fuel',toolkitFuelTake=false}):find('gas_refuel',1,true))
 list.doDrawItem(list,0,list.items[1],false); assert(list.items[1].tooltip)
+do
+    local reason=assert(api.moveReason(q,a),'the starting action is not movable')
+    list.mouseX,list.mouseY=100,16
+    list:onMouseDown(100,16)
+    assert(not list.dragAction,'a rejected press on the name must not arm a drag')
+    list.doDrawItem(list,0,list.items[1],false)
+    assert(list.items[1].tooltip:find('UI_PZSurvivorToolkit_queue_'..reason,1,true),
+        'pressing a protected name gives the live reason even without hovering the grip')
+    list:onMouseUp(100,16)
+end
+do
+    local row=list.items[2]
+    local function hoverAt(x)
+        list.mouseX,list.mouseY=x,list:topOfItem(2)+16
+        list.doDrawItem(list,list:topOfItem(2),row,false)
+        return row.tooltip
+    end
+    assert(hoverAt(8)=='UI_PZSurvivorToolkit_queue_drag_tip','a grip should only explain moving the action')
+    assert(hoverAt(list:cancelX()+4)=='UI_PZSurvivorToolkit_queue_cancel_tip','a single cross only cancels that action')
+    assert(not hoverAt(100),'a fully readable title needs no tooltip')
+    local original=b.item.getDisplayName
+    local long=string.rep('Long book ',50)
+    b.item.getDisplayName=function()return long end
+    assert(hoverAt(100)==long and list.drawnTexts[#list.drawnTexts]:sub(-3)=='...',
+        'the full name must be readable without repeating the queue position or drag hint')
+    list.mouseInside=false;assert(not hoverAt(100),'leaving the list must hide the last hint')
+    list.mouseInside=true;b.item.getDisplayName=original
+end
 list.selected=3; click(2) -- cancel directly, without selecting the row
 assert(#list.items==2 and list.items[2].item==c and list.selected==2)
 assert(q.current==a and #q.queue==2)
@@ -837,7 +910,10 @@ list.drawnTextures={};list.doDrawItem(list,list:topOfItem(2),list.items[2],false
 assert(list.drawnTextures[#list.drawnTextures]=='close-icon', 'operation headers expose whole-operation cancellation')
 list.mouseX,list.mouseY=30,list:topOfItem(2)+16
 list.doDrawItem(list,list:topOfItem(2),list.items[2],false)
-assert(list.items[2].tooltip:find('queue_remaining(2)',1,true) and list.items[2].tooltip:find('queue_group(2)',1,true))
+assert(list.items[2].tooltip=='UI_PZSurvivorToolkit_queue_group')
+list.mouseX=9
+list.doDrawItem(list,list:topOfItem(2),list.items[2],false)
+assert(list.items[2].tooltip=='UI_PZSurvivorToolkit_queue_expand_tip')
 local function dropLine(target,after,expected)
     list.dragAction,list.dragging,list.dropTarget,list.dropAfter=d,true,list.items[target].item,after
     list.dropRow=list.items[target]
@@ -848,15 +924,36 @@ local function dropLine(target,after,expected)
     for _, rect in ipairs(list.drawnRects) do if rect[4]==2 then lines[#lines+1]=rect end end
     assert(#lines==1 and lines[1][2]==list:topOfItem(expected)+(after and list.items[expected].height-2 or 0),
         'drop line must follow the visible whole-operation boundary')
+    local message=list.items[target].tooltip
     list:clearGesture()
+    return message
 end
-dropLine(2,true,2)
+assert(not dropLine(2,true,2),'allowed drops need only the boundary line')
 local function toggle(n)
     local y=list:topOfItem(n)+16
     list:onMouseDown(10,y);assert(not list.dragAction);list:onMouseUp(10,y);panel:update()
 end
 toggle(2)
 assert(#list.items==5 and list.items[3].item==b and list.items[4].item==c and panel.expanded[token])
+assert(list.items[2].height==list.itemheight,'expanded groups should show the step on its own row only')
+list.mouseX,list.mouseY=9,list:topOfItem(2)+12
+list.doDrawItem(list,list:topOfItem(2),list.items[2],false)
+assert(list.items[2].tooltip=='UI_PZSurvivorToolkit_queue_collapse_tip')
+list.mouseX,list.mouseY=list:cancelX()+5,list:topOfItem(3)+12
+list.doDrawItem(list,list:topOfItem(3),list.items[3],false)
+assert(list.items[3].tooltip=='UI_PZSurvivorToolkit_queue_cancel_step_tip')
+do
+    local policy=PZSurvivorToolkit.ActionQueuePolicy
+    local old=policy.previewMove
+    policy.previewMove=function(queue,source,target,after)
+        assert(queue==q and source==d and target==c and not after)
+        return {reason='edit_in_flight',blocker=a}
+    end
+    local message=dropLine(4,false,2)
+    assert(message and message:find('queue_edit_in_flight',1,true) and message:find('queue_blocked_by',1,true)
+        and not list.items[2].tooltip,'blocked drops explain the restriction at the hovered child, not the group boundary')
+    policy.previewMove=old
+end
 dropLine(4,false,2);dropLine(3,true,4)
 toggle(2);assert(#list.items==3 and not panel.expanded[token])
 drag(2,3,true)
@@ -908,7 +1005,20 @@ refresh();panel=ui[#ui];panel:update();list=panel.list
 assert(#list.items==2 and panel.title=='UI_PZSurvivorToolkit_queue_title(2)')
 list.doDrawItem(list,0,list.items[1],false)
 assert(list.rightText.text=='UI_PZSurvivorToolkit_queue_craft_progress(0,3)')
-assert(not list.items[1].tooltip:find('queue_steps',1,true) and not list.items[1].tooltip:find('queue_group',1,true))
+assert(list.items[1].tooltip=='UI_PZSurvivorToolkit_queue_expand_batch_tip')
+do
+    local manager,width=getTextManager,list.width
+    getTextManager=function()return {getFontHeight=function()return 14 end,
+        MeasureStringX=function(_,_,value) return #value*6 end}end
+    list.width=224
+    list.mouseX,list.mouseY=list:cancelX()-8,10
+    list.doDrawItem(list,0,list.items[1],false)
+    assert(list.rightText.text=='0/3' and list.items[1].tooltip=='UI_PZSurvivorToolkit_queue_craft_progress(0,3)',
+        'a narrow group must retain both the numeric count and its full explanation')
+    list.mouseX=88;list.doDrawItem(list,0,list.items[1],false)
+    assert(list.items[1].tooltip==list.items[1].task,'hovering a clipped title must not give the adjacent count')
+    getTextManager,list.width,list.mouseX=manager,width,10
+end
 local batchRow=list.items[1]
 list:onMouseDown(10,16)
 batchToken.toolkitBatch.completed=1;panel:update()
@@ -956,8 +1066,9 @@ do
     assert(header.header and panel.currentIndex==1 and panel.expanded[operation])
     -- During the native idle gap the queue may still have its projected members.
     q.current=nil
+    list.drawnTexts={}
     list.doDrawItem(list,0,header,false)
-    assert(header.tooltip and not header.tooltip:find('%]',1,true)
+    assert(header.tooltip=='UI_PZSurvivorToolkit_queue_collapse_tip' and not table.concat(list.drawnTexts):find('%]',1,true)
         and list.rightText.text=='UI_PZSurvivorToolkit_queue_steps(2)',
         'an idle header must describe remaining work without a nil current action')
     list:onMouseDown(10,16)
@@ -985,8 +1096,8 @@ operations.run(function() q=ISTimedActionQueue.add(a);ISTimedActionQueue.add(b);
 refresh();panel=ui[#ui];panel:update();list=panel.list
 frame(p);a.action.progress=.42
 list.drawnTexts={};list.doDrawItem(list,0,list.items[1],false)
-assert(list.items[1].header and list.items[1].tooltip:find('[42%]',1,true)
-    and list.items[1].tooltip:find('queue_remaining(3)',1,true) and list.lastTexture=='close-icon')
+assert(list.items[1].header and list.drawnTexts[#list.drawnTexts]=='[42%] Book'
+    and list.items[1].tooltip=='UI_PZSurvivorToolkit_queue_expand_tip' and list.lastTexture=='close-icon')
 assert(table.concat(list.drawnTexts,'\n'):find('ContextMenu_Read',1,true))
 assert(list.rightText.text=='UI_PZSurvivorToolkit_queue_steps(3)')
 do
@@ -995,13 +1106,16 @@ do
         if action==a then return {fraction=1,stopping=true} end
     end}
     list.doDrawItem(list,0,list.items[1],false)
-    assert(list.items[1].tooltip:find('[...]',1,true) and not list.items[1].tooltip:find('[100%]',1,true),
+    assert(list.drawnTexts[#list.drawnTexts]=='[...] Book',
         'server settlement still renders a running 100 percent workout')
     PZSurvivorToolkit.ActionQueueFitness=previousFitness
 end
 local title=list.items[1].task
 list.items[1].task=string.rep('Long recipe ',50);list.clips={}
+list.mouseX,list.mouseY=90,9;list.drawnTexts={}
 list.doDrawItem(list,0,list.items[1],false)
+assert(list.items[1].tooltip==list.items[1].task and list.drawnTexts[2]:sub(-3)=='...',
+    'a clipped task name must be recoverable without a second copy of the current step')
 assert(list.clips[1].x+list.clips[1].width <= list.rightText.x-#list.rightText.text-8,
     'a long title must not overlap the separately visible step count')
 list.items[1].task=title
@@ -1010,7 +1124,7 @@ a.action.done=true;frame(p);panel:update()
 assert(list.items[1].header and list.items[1].item==b and list.items[1].last==2)
 frame(p);b.action.progress=.15
 list.doDrawItem(list,0,list.items[1],false)
-assert(list.items[1].tooltip:find('[15%]',1,true) and list.items[1].tooltip:find('queue_remaining(2)',1,true))
+assert(list.drawnTexts[#list.drawnTexts]=='[15%] Book' and list.rightText.text=='UI_PZSurvivorToolkit_queue_steps(2)')
 toggle(1);click(2);assert(q.toolkitCancel==b)
 frame(p);panel:update()
 assert(#list.items==1 and list.items[1].item==c and not list.items[1].header, 'a cancelled/completed batch tail becomes a normal single row')
@@ -1213,12 +1327,14 @@ do
         'release rejection must retain the exact blocker from the authoritative decision')
     targetAction.onCancelFunc=nil
     draw(view)
-    assert(target.tooltip:find(viewList.cancelFeedback.text,1,true),'release rejection must remain visible on the same row')
+    assert(target.tooltip==viewList.cancelFeedback.text,'release rejection replaces the hover hint on the same row')
     previewClock=previewClock+2500;draw(view)
     assert(not viewList.cancelFeedback,'rejection text must expire without retaining authority or action history')
     counts={};viewList.mouseX=30;draw(view)
     assert(counts.previewMove==1 and not counts.previewCancel and not counts.evaluateMove,
-        'hovering the body previews movement without cancel or authoritative evaluation')
+        'hovering the grip previews movement without cancel or authoritative evaluation')
+    counts={};viewList.mouseX=114;previewClock=previewClock+251;draw(view)
+    assert(not next(counts) and not target.tooltip,'readable task text needs no permission check or tooltip')
     counts={};viewList.mouseX=10;draw(view)
     assert(not next(counts),'hovering an expand toggle needs no edit decision')
     viewList.dragAction=viewList.items[3].item;viewList.dragX,viewList.dragY=30,0
@@ -1266,6 +1382,10 @@ do
     viewList:onMouseUp(viewList.mouseX,viewList.mouseY)
     assert(counts.evaluateMove==1 and not counts.previewMove and #original==#viewQueue.queue,
         'release must revalidate after crossing back to a previously allowed target')
+    local rejected=assert(viewList.cancelFeedback,'a stale drop must show its live rejection')
+    draw(view)
+    assert(viewList.items[4].tooltip==rejected.text and rejected.text:find('queue_edit_unknown',1,true),
+        'the live drop rejection must replace the old permitted preview')
     for i,member in ipairs(original) do
         assert(viewQueue.queue[i]==member,'a cached hint must never commit a stale drag')
     end

@@ -2,6 +2,7 @@ require "PZSurvivorToolkit/ActionQueue"
 require "ISUI/ISCollapsableWindow"
 require "ISUI/ISScrollingListBox"
 local Projection = require "PZSurvivorToolkit/ActionQueueProjection"
+local UIStyle = require "PZSurvivorToolkit/UIStyle"
 
 local Toolkit = PZSurvivorToolkit
 local Panel = ISCollapsableWindow:derive("PZSurvivorToolkitActionQueuePanel")
@@ -32,13 +33,29 @@ local function cancelsOperation(row)
         or Toolkit.ActionQueue.isDeferredWorldAction(row.item) or Toolkit.ActionQueue.isCraftAction(row.item)
 end
 
-local function cancelRejected(list, row, reason, decision)
+local function hint(key, details)
+    local text = getText("UI_PZSurvivorToolkit_queue_" .. key)
+    return details and text .. " <LINE> " .. details or text
+end
+
+local function editRejected(list, row, reason, decision)
     list.cancelFeedback = {item = row.item, operation = row.operation, header = row.header,
-        text = getText("UI_PZSurvivorToolkit_queue_" .. (reason or "unavailable")),
+        text = hint(reason or "unavailable", decision and Toolkit.ActionQueueLabels.decisionDetails(decision)),
         at = getTimestampMs and getTimestampMs()}
-    local details = decision and Toolkit.ActionQueueLabels.decisionDetails(decision)
-    if details then list.cancelFeedback.text = list.cancelFeedback.text .. " <LINE> " .. details end
     list.previewText, list.previousDropText = nil, nil
+end
+
+local function feedbackFor(list, row)
+    local feedback = list.cancelFeedback
+    if not feedback then return end
+    local now = getTimestampMs and getTimestampMs()
+    if now and feedback.at and (now < feedback.at or now - feedback.at >= 2500) then
+        list.cancelFeedback = nil
+    elseif row.neatPending then
+        if feedback.pending == row.neatPending.entry then return feedback.text end
+    elseif feedback.item == row.item and feedback.operation == row.operation and feedback.header == row.header then
+        return feedback.text
+    end
 end
 
 -- Keep only short-lived display text, never a permission, resource or snapshot.
@@ -85,6 +102,39 @@ end
 
 function List:cancelX()
     return self.width - 40
+end
+
+-- Native tooltips measure the text in prerender and reposition it again in
+-- render. Set the desired position after measurement, only for this list.
+local function layoutQueueTip(tip)
+    tip.queueLayout(tip)
+    local list = tip.owner
+    local panel = list.parent
+    local player = panel.playerNum
+    local left, top = getPlayerScreenLeft(player), getPlayerScreenTop(player)
+    local right, bottom = left + getPlayerScreenWidth(player), top + getPlayerScreenHeight(player)
+    local x, y = panel:getAbsoluteX(), panel:getAbsoluteY()
+    local before, after = x - tip.width - 8, x + panel.width + 8
+    local anchor = list:getAbsoluteY() + list:getMouseY() + list:getYScroll()
+    if before >= left or after + tip.width <= right then
+        x = x - left >= right - x - panel.width and before or after
+        y = anchor - math.floor(tip.height / 2)
+    else
+        x = list:getAbsoluteX() + list:getMouseX() - math.floor(tip.width / 2)
+        if y - tip.height - 8 >= top then y = y - tip.height - 8
+        elseif y + panel.height + 8 + tip.height <= bottom then y = y + panel.height + 8
+        else y = anchor - top > bottom - anchor and anchor - tip.height - 16 or anchor + 16 end
+    end
+    tip:setDesiredPosition(math.max(left, math.min(x, right - tip.width)), math.max(top, math.min(y, bottom - tip.height)))
+end
+
+function List:updateTooltip()
+    ISScrollingListBox.updateTooltip(self)
+    local tip = self.tooltipUI
+    if tip and not tip.queueLayout then
+        tip.queueLayout, tip.doLayout = tip.doLayout, layoutQueueTip
+        tip.defaultMyWidth, tip.maxLineWidth = 0, 248
+    end
 end
 
 -- Native completion can run after update and before rendering or mouse input.
@@ -177,17 +227,20 @@ function List:onMouseDown(x, y)
                     table.insert(self.pressedOperation.members, self.parent.queue.queue[i])
                 end
             else
-                cancelRejected(self, row, reason, decision)
+                editRejected(self, row, reason, decision)
             end
         else
             local decision = Toolkit.ActionQueuePolicy.evaluateCancel(self.parent.queue, row.item)
             local reason = decision.reason
             if not reason then self.pressedCancel = row.item
-            else cancelRejected(self, row, reason, decision) end
+            else editRejected(self, row, reason, decision) end
         end
     else
         ISScrollingListBox.onMouseDown(self, x, y)
-        if not Toolkit.ActionQueue.moveReason(self.parent.queue, row.item) then
+        local reason, _, _, _, _, blocker, resource = Toolkit.ActionQueue.moveReason(self.parent.queue, row.item)
+        if reason then
+            editRejected(self, row, reason, {blocker = blocker, resource = resource})
+        else
             self.dragAction, self.dragX, self.dragY = row.item, x, y
         end
     end
@@ -231,13 +284,14 @@ function List:onMouseUp(x, y)
         and self.pressedOperation and self.pressedOperation.item == row.item
         and self.pressedOperation.operation == row.operation and x >= self:cancelX() then
         local accepted, reason, decision = Toolkit.ActionQueue.cancelOperation(self.parent.queue, row.item, self.pressedOperation.members)
-        if not accepted then cancelRejected(self, row, reason, decision) end
+        if not accepted then editRejected(self, row, reason, decision) end
     elseif row and not row.header and self.pressedCancel == row.item and x >= self:cancelX() then
         local accepted, reason, decision = Toolkit.ActionQueue.cancel(self.parent.queue, row.item)
-        if not accepted then cancelRejected(self, row, reason, decision) end
+        if not accepted then editRejected(self, row, reason, decision) end
     elseif row and self.dragging and self.dragAction then
-        Toolkit.ActionQueue.move(self.parent.queue, self.dragAction, row.item,
+        local accepted, reason = Toolkit.ActionQueue.move(self.parent.queue, self.dragAction, row.item,
             y > self:topOfItem(row.index) + row.height / 2)
+        if not accepted then editRejected(self, row, reason) end
     end
     self:clearGesture()
     return true
@@ -409,187 +463,235 @@ function Panel:updateRecovery()
     self.restoreButton:setTooltip(tooltip)
 end
 
--- These rows represent Neat's waiting job entries, never native timed actions.
-local function drawPendingRow(list, y, row, alt)
-    local pending = row.neatPending
-    local current = list.dragPendingReturn and samePending(list.dragPendingReturn, pending)
-    if list.selected == row.index or list.dragging and current then
+local function rowBackground(list, y, row, alt, hovered, dragged)
+    if list.selected == row.index or list.dragging and dragged then
         list:drawRect(0, y, list.width, row.height, 0.3, 0.6, 0.6, 0.6)
+    elseif hovered and not list.dragging then
+        list:drawRect(0, y, list.width, row.height, 0.22, 0.62, 0.62, 0.62)
     elseif alt then
         list:drawRect(0, y, list.width, row.height, 0.15, 0.5, 0.5, 0.5)
     end
-    local hovered = list:isMouseOver() and list:rowUnderMouse(list:getMouseX(), list:getMouseY()) == row
+end
+
+-- These rows represent Neat's waiting job entries, never native timed actions.
+local function drawPendingRow(list, y, row, alt, hovered)
+    local pending = row.neatPending
+    rowBackground(list, y, row, alt, hovered, list.dragPendingReturn and samePending(list.dragPendingReturn, pending))
     local cancelX = list:cancelX()
-    local hover = hovered and list:getMouseX() >= cancelX
+    local hover = hovered and not list.dragging and list:getMouseX() >= cancelX
     local title = pending.item:getDisplayName()
-    local label = getText(pending.placed and "UI_NC_ReturnToOriginalPlace" or "IGUI_PuttingInContainer") .. ": " .. title
-    if pendingMoveAvailable(list, row) then
+    local prefix = getText(pending.placed and "UI_NC_ReturnToOriginalPlace" or "IGUI_PuttingInContainer") .. ": "
+    local label = prefix .. title
+    local movable = pendingMoveAvailable(list, row)
+    if movable then
         list:drawTextureScaledAspect(list.dragTexture, 3, y + (row.height - 16) / 2, 14, 16, 0.8, 1, 1, 1)
     end
     list:drawTextureScaledAspect(pending.item:getTexture(), 22, y + (row.height - 24) / 2, 24, 24, 1, 1, 1, 1)
     local top = math.max(0, y + list:getYScroll())
     local width, height = cancelX - 56, math.min(row.height, list.height - top)
+    local visible = UIStyle.fit(label, width)
     list:setStencilRect(52, top, width, height)
-    list:drawText(label, 52, y + (row.height - getTextManager():getFontHeight(UIFont.Small)) / 2,
+    list:drawText(visible, 52, y + (row.height - getTextManager():getFontHeight(UIFont.Small)) / 2,
         0.85, 0.85, 0.85, 1, UIFont.Small)
     list:clearStencilRect()
     list:repaintStencilRect(52, top, width, height)
     list:drawRect(cancelX, y + 3, 24, row.height - 6, hover and 0.4 or 0.15, 0.7, 0.3, 0.3)
     list:drawTextureScaledAspect(list.cancelTexture, cancelX + 4, y + (row.height - 16) / 2, 16, 16,
         hover and 1 or 0.55, 1, 1, 1)
-    row.tooltip = label
-    if hover then
-        row.tooltip = row.tooltip .. " <LINE> " .. getText("UI_PZSurvivorToolkit_queue_return_keep", title,
-            row.neatPendingIndex, list.parent.pendingReturnCount)
+    local feedback = feedbackFor(list, row)
+    if hovered and not list.dragging then
+        if feedback then row.tooltip = feedback
+        elseif hover then
+            row.tooltip = getText("UI_PZSurvivorToolkit_queue_return_keep", title,
+                row.neatPendingIndex, list.parent.pendingReturnCount)
+        elseif movable and list:getMouseX() < 22 then row.tooltip = hint("drag_tip")
+        elseif visible ~= label then
+            row.tooltip = visible:sub(1, #prefix) == prefix and title or label
+        end
     end
-    local feedback = list.cancelFeedback
-    local now = getTimestampMs and getTimestampMs()
-    if feedback and feedback.at and now and (now < feedback.at or now - feedback.at >= 2500) then
-        list.cancelFeedback, feedback = nil, nil
-    end
-    if feedback and feedback.pending == pending.entry then row.tooltip = row.tooltip .. " <LINE> " .. feedback.text end
     if list.dragging and list.dragPendingReturn and list.dropRow == row and hovered then
         list:drawRect(0, y + (list.dropAfter and row.height - 2 or 0), cancelX + 24, 2, 1, 0.3, 1, 0.3)
     end
     return y + row.height
 end
 
-function Panel.drawRow(list, y, row, alt)
-    if not liveRow(list.parent.queue, row) then
-        row.tooltip = nil
-        return y + row.height
-    end
-    if y + list:getYScroll() + row.height < 0 or y + list:getYScroll() >= list.height then
-        return y + row.height
-    end
-    if row.neatPending then return drawPendingRow(list, y, row, alt) end
-    local action, queue = row.item, list.parent.queue
-    -- currentIndex belongs to the last projection, while current can already
-    -- have completed. The live operation identity selects the active header step.
-    if row.header and queue.current and queue.current.toolkitQueueOperation == row.operation then
-        action = queue.current
-    end
-    local current = queue.current == action
-    local dragged = list.dragAction and list.dragAction.toolkitQueueOperation
-    if list.selected == row.index or (list.dragging and dragged and action.toolkitQueueOperation == dragged) then
-        list:drawRect(0, y, list.width, row.height, 0.3, 0.6, 0.6, 0.6)
-    elseif alt then
-        list:drawRect(0, y, list.width, row.height, 0.15, 0.5, 0.5, 0.5)
-    end
-    -- mouseoverselected can outlive a mouse leave or scroll. Use native hit
-    -- testing plus current content coordinates before doing any policy work.
-    local mouseRow = list:isMouseOver() and list:rowUnderMouse(list:getMouseX(), list:getMouseY())
-    local hovered = mouseRow == row
-    local cancelX = list:cancelX()
-    local hover = hovered and list:getMouseX() >= cancelX
-    local toggleHover = hovered and row.header and list:getMouseX() < 22
-    local moveResult = hovered and not hover and not toggleHover and not list.dragging and preview(list, "move", action)
-    local moveReason = moveResult and moveResult.reason
-    local description = Toolkit.ActionQueueLabels.describe(action)
-    local iconX, textX = row.header and 42 or 22, row.header and 72 or 52
-    if row.header then
-        list:drawText(list.parent.expanded[row.operation] and "-" or "+", 7, y + (row.height - 14) / 2,
-            1, 1, 1, 1, UIFont.Small)
-    end
-    list:drawTextureScaledAspect(list.dragTexture, row.header and 23 or 3, y + (row.height - 16) / 2, 14, 16,
-        moveReason and 0.2 or 0.8, 1, 1, 1)
-    list:drawTextureScaledAspect(description.icon(), iconX, y + (row.height - 24) / 2, 24, 24, 1, 1, 1, 1)
-    local prefix = tostring(row.first) .. ". "
-    local settlement = Toolkit.ActionQueueSettlement
-    local waiting, outcome
-    if current and settlement and settlement.waitingForHandAuthority then
-        waiting, outcome = settlement.waitingForHandAuthority(queue, action)
-    end
-    local lifecycle = Toolkit.ActionQueueLifecycle
-    if current and lifecycle and lifecycle.waitingForStopOutcome and lifecycle.waitingForStopOutcome(queue, action) then
-        prefix = "[" .. getText("UI_PZSurvivorToolkit_queue_canceling") .. "] "
-    elseif waiting then
-        local status = outcome == "unknown" and "outcome_unconfirmed" or "waiting_server"
-        prefix = "[" .. getText("UI_PZSurvivorToolkit_queue_" .. status) .. "] "
-    elseif current and action.action then
-        local fitness = Toolkit.ActionQueueFitness and Toolkit.ActionQueueFitness.progress(action)
-        local fraction = fitness and fitness.fraction or action:getJobDelta()
-        prefix = fitness and fitness.stopping and "[...] " or "[" .. tostring(math.floor(fraction * 100)) .. "%] "
-    end
-    local top = math.max(0, y + list:getYScroll())
-    local label = prefix .. description.title .. (description.target and ": " .. description.target or "")
-    local remaining, count
-    local right = cancelX - 4
-    local clipHeight = math.min(row.height, list.height - top)
-    local batch = Toolkit.ActionQueueBatch.progress(queue, row.item)
-    if row.header then
-        if batch then
-            count = getText("UI_PZSurvivorToolkit_queue_" .. batch.unit
-                .. (batch.total and "_progress" or "_completed"), batch.completed, batch.total)
-            remaining = count
-        else
-            remaining = getText("UI_PZSurvivorToolkit_queue_remaining", row.last - row.first + 1)
-            count = getText("UI_PZSurvivorToolkit_queue_steps", row.last - row.first + 1)
+local function stepPrefix(queue, action, first)
+    if queue.current == action then
+        local lifecycle = Toolkit.ActionQueueLifecycle
+        if lifecycle and lifecycle.waitingForStopOutcome and lifecycle.waitingForStopOutcome(queue, action) then
+            return "[" .. hint("canceling") .. "] "
         end
-        local countWidth = getTextManager():MeasureStringX(UIFont.Small, count)
-        local titleWidth = math.max(0, right - textX - countWidth - 8)
+        local settlement = Toolkit.ActionQueueSettlement
+        if settlement and settlement.waitingForHandAuthority then
+            local waiting, outcome = settlement.waitingForHandAuthority(queue, action)
+            if waiting then
+                return "[" .. hint(outcome == "unknown" and "outcome_unconfirmed" or "waiting_server") .. "] "
+            end
+        end
+        if action.action then
+            local fitness = Toolkit.ActionQueueFitness and Toolkit.ActionQueueFitness.progress(action)
+            local fraction = fitness and fitness.fraction or action:getJobDelta()
+            return fitness and fitness.stopping and "[...] " or "[" .. tostring(math.floor(fraction * 100)) .. "%] "
+        end
+    end
+    return first and tostring(first) .. ". " or ""
+end
+
+local function drawHeader(list, y, row, expanded, batch, textX, right, top, clipHeight)
+    local count
+    if batch then
+        count = getText("UI_PZSurvivorToolkit_queue_" .. batch.unit
+            .. (batch.total and "_progress" or "_completed"), batch.completed, batch.total)
+    else
+        count = getText("UI_PZSurvivorToolkit_queue_steps", row.last - row.first + 1)
+    end
+    local manager = getTextManager()
+    local visibleCount = count
+    local countWidth = manager:MeasureStringX(UIFont.Small, count)
+    if countWidth + 48 > right - textX then
+        visibleCount = batch and (tostring(batch.completed) .. "/" .. tostring(batch.total or "?"))
+            or tostring(row.last - row.first + 1)
+        countWidth = manager:MeasureStringX(UIFont.Small, visibleCount)
+    end
+    local titleWidth = math.max(0, right - textX - countWidth - 8)
+    local title = UIStyle.fit(row.task, titleWidth)
+    local textY = expanded and y + (row.height - manager:getFontHeight(UIFont.Small)) / 2 or y + 5
+    if titleWidth > 0 then
         list:setStencilRect(textX, top, titleWidth, clipHeight)
-        list:drawText(row.task, textX, y + 5, 0.85, 0.85, 0.85, 1, UIFont.Small)
+        list:drawText(title, textX, textY, 0.94, 0.94, 0.94, 1, UIFont.Small)
         list:clearStencilRect()
         list:repaintStencilRect(textX, top, titleWidth, clipHeight)
     end
     list:setStencilRect(textX, top, right - textX, clipHeight)
-    if row.header then
-        list:drawTextRight(count, right, y + 5, 0.65, 0.65, 0.65, 1, UIFont.Small)
-    end
-    list:drawText(label, textX, row.header and y + row.height / 2 or y + (row.height - getTextManager():getFontHeight(UIFont.Small)) / 2,
-        current and 1 or 0.85, current and 1 or 0.85, current and 1 or 0.85, 1, UIFont.Small)
+    list:drawTextRight(visibleCount, right, textY, 0.76, 0.76, 0.76, 1, UIFont.Small)
     list:clearStencilRect()
     list:repaintStencilRect(textX, top, right - textX, clipHeight)
-    local reason
-    local operationCancel = cancelsOperation(row)
-    local cancelResult = hover and not list.dragging and preview(list, "cancel", operationCancel and row.item or action, nil, nil, operationCancel)
-    reason = cancelResult and cancelResult.reason
-    list:drawRect(cancelX, y + 3, 24, row.height - 6, hover and 0.4 or 0.15, 0.7, 0.3, 0.3)
-    list:drawTextureScaledAspect(list.cancelTexture, cancelX + 4, y + (row.height - 16) / 2, 16, 16,
-        cancelResult and (reason and 0.2 or 1) or 0.55, 1, 1, 1)
-    local hint = toggleHover and (list.parent.expanded[row.operation] and (batch and "collapse_batch_tip" or "collapse_tip")
-        or (batch and "expand_batch_tip" or "expand_tip"))
-        or (hover and (reason or (operationCancel and "cancel_operation_tip" or "cancel_tip")) or (moveReason or "drag_tip"))
-    row.tooltip = (row.task and row.task .. " <LINE> " or "")
-        .. (remaining and remaining .. " <LINE> " or "") .. label
-        .. " <LINE> " .. getText("UI_PZSurvivorToolkit_queue_" .. hint)
-    local hintResult = hovered and (hover and cancelResult or moveResult)
-    local decisionDetails = hintResult and hintResult.details
-    if decisionDetails then row.tooltip = row.tooltip .. " <LINE> " .. decisionDetails end
-    local feedback = list.cancelFeedback
-    local now = getTimestampMs and getTimestampMs()
-    if feedback and feedback.at and now and (now < feedback.at or now - feedback.at >= 2500) then
-        list.cancelFeedback = nil
-        feedback = nil
+    if visibleCount ~= count and list:getMouseX() >= right - countWidth
+        and (expanded or list:getMouseY() < y + row.height / 2) then return count end
+    if title ~= row.task then return row.task end
+end
+
+local function drawStep(list, y, row, action, description, textX, right, top, clipHeight, hovered)
+    local queue = list.parent.queue
+    local current = queue.current == action
+    local text = description.title
+    local showNumber = true
+    if row.header and row.task == text then
+        text = description.target or getText("UI_PZSurvivorToolkit_queue_step_number", row.first)
+        showNumber = description.target ~= nil
+    elseif description.target then
+        text = text .. ": " .. description.target
     end
-    if feedback and feedback.item == row.item and feedback.operation == row.operation and feedback.header == row.header then
-        row.tooltip = row.tooltip .. " <LINE> " .. feedback.text
-    end
-    local token = row.operation or action.toolkitQueueOperation
-    if token and token.toolkitPriorityReason then
-        row.tooltip = row.tooltip .. " <LINE> " .. Toolkit.ActionQueueLabels.priorityWaiting(token.toolkitPriorityReason)
-    end
-    if hovered and description.details then row.tooltip = row.tooltip .. " <LINE> " .. description.details end
-    if hovered and not batch and row.groupLast > row.groupFirst then
-        row.tooltip = row.tooltip .. " <LINE> " .. getText("UI_PZSurvivorToolkit_queue_group", row.groupLast - row.groupFirst + 1)
-    end
-    local dropFirst, dropLast
-    if list.dragging and list.dropRow and mouseRow == list.dropRow then
-        dropFirst, dropLast = list.dropRow.groupFirst, list.dropRow.groupLast
-    end
-    local neighbor = list.items[row.index + (list.dropAfter and 1 or -1)]
-    local boundary = list.dropAfter and row.last == dropLast or not list.dropAfter and row.first == dropFirst
-    if dropFirst and boundary and (not neighbor or neighbor.neatPending or neighbor.first < dropFirst or neighbor.first > dropLast) then
-        local dropResult = preview(list, "move", list.dragAction, list.dropTarget, list.dropAfter)
-        local blocked = dropResult.reason
-        if blocked then
-            row.tooltip = row.tooltip .. " <LINE> " .. getText("UI_PZSurvivorToolkit_queue_" .. blocked)
-            local blockedDetails = dropResult.details
-            if blockedDetails then row.tooltip = row.tooltip .. " <LINE> " .. blockedDetails end
+    local prefix = stepPrefix(queue, action, showNumber and row.first)
+    local label = prefix .. text
+    local visible = UIStyle.fit(label, right - textX)
+    local textY = row.header and y + row.height / 2 or y + (row.height - getTextManager():getFontHeight(UIFont.Small)) / 2
+    list:setStencilRect(textX, top, right - textX, clipHeight)
+    list:drawText(visible, textX, textY, current and 1 or 0.85, current and 1 or 0.85, current and 1 or 0.85, 1, UIFont.Small)
+    list:clearStencilRect()
+    list:repaintStencilRect(textX, top, right - textX, clipHeight)
+    if hovered and visible ~= label then
+        if visible:sub(1, #prefix) ~= prefix then return label end
+        if description.target and visible:sub(1, #prefix + #description.title) == prefix .. description.title then
+            return description.target
         end
-        list:drawRect(0, y + (list.dropAfter and row.height - 2 or 0), cancelX + 24, 2, 1,
-            blocked and 1 or 0.3, blocked and 0.3 or 1, 0.3)
+        return text
+    end
+end
+
+local function drawDrop(list, y, row, mouseRow)
+    local target = list.dropRow
+    if not target or target ~= mouseRow or target.neatPending then return end
+    local first, last = target.groupFirst, target.groupLast
+    local neighbor = list.items[row.index + (list.dropAfter and 1 or -1)]
+    local edge = list.dropAfter and row.last == last or not list.dropAfter and row.first == first
+    local boundary = edge and (not neighbor or neighbor.neatPending or neighbor.first < first or neighbor.first > last)
+    if row ~= target and not boundary then return end
+    local result = preview(list, "move", list.dragAction, list.dropTarget, list.dropAfter)
+    -- A child owns the hover even when the drop line is on a different row.
+    if row == target and result.reason then row.tooltip = hint(result.reason, result.details) end
+    if boundary then
+        list:drawRect(0, y + (list.dropAfter and row.height - 2 or 0), list:cancelX() + 24, 2, 1,
+            result.reason and 1 or 0.3, result.reason and 0.3 or 1, 0.3)
+    end
+end
+
+function Panel.drawRow(list, y, row, alt)
+    row.tooltip = nil
+    local queue = list.parent.queue
+    local offset = y + list:getYScroll()
+    if not liveRow(queue, row) or offset + row.height <= 0 or offset >= list.height then return y + row.height end
+    -- mouseoverselected can outlive a mouse leave or scroll.
+    local mouseRow = list:isMouseOver() and list:rowUnderMouse(list:getMouseX(), list:getMouseY())
+    local hovered = mouseRow == row
+    if row.neatPending then return drawPendingRow(list, y, row, alt, hovered) end
+    local action = row.item
+    if row.header and queue.current and queue.current.toolkitQueueOperation == row.operation then
+        action = queue.current
+    end
+    local expanded = row.header and list.parent.expanded[row.operation]
+    local child = not row.header and (row.groupLast > row.groupFirst or Toolkit.ActionQueueBatch.isGrouped(row.item))
+    local grouped = row.header or child
+    local dragged = list.dragAction and list.dragAction.toolkitQueueOperation
+    rowBackground(list, y, row, alt, hovered, dragged and action.toolkitQueueOperation == dragged)
+    if child then
+        list:drawRect(9, y, 1, row.height, 0.45, 0.8, 0.8, 0.8)
+        list:drawRect(10, y + math.floor(row.height / 2), 7, 1, 0.45, 0.8, 0.8, 0.8)
+    end
+    if not expanded and queue.current == action then
+        list:drawRect(0, y + 3, 3, row.height - 6, 0.95, 1, 0.65, 0.25)
+    end
+    local cancelX = list:cancelX()
+    local feedback = feedbackFor(list, row)
+    local x = hovered and not list.dragging and not feedback and list:getMouseX()
+    local cancelHover = x and x >= cancelX
+    local toggleHover = x and row.header and x < 22
+    local description = Toolkit.ActionQueueLabels.describe(action)
+    local iconX, textX = grouped and 42 or 22, grouped and 72 or 52
+    -- Hovering a name is a read-only lookup. Only the grip needs a move
+    -- preview. A drag can still start anywhere on the body after the live check.
+    local move = x and not toggleHover and x < iconX and preview(list, "move", action)
+    if row.header then
+        list:drawText(expanded and "-" or "+", 7, y + (row.height - 14) / 2,
+            1, toggleHover and 0.75 or 1, toggleHover and 0.35 or 1, 1, UIFont.Small)
+    end
+    list:drawTextureScaledAspect(list.dragTexture, grouped and 23 or 3, y + (row.height - 16) / 2, 14, 16,
+        move and move.reason and 0.2 or 0.8, 1, 1, 1)
+    list:drawTextureScaledAspect(description.icon(), iconX, y + (row.height - 24) / 2, 24, 24, 1, 1, 1, 1)
+    local right, top = cancelX - 4, math.max(0, offset)
+    local clipHeight = math.min(row.height, list.height - top)
+    local batch, hiddenTask, hiddenStep
+    if row.header then
+        batch = Toolkit.ActionQueueBatch.progress(queue, row.item)
+        hiddenTask = drawHeader(list, y, row, expanded, batch, textX, right, top, clipHeight)
+    end
+    if not expanded then hiddenStep = drawStep(list, y, row, action, description, textX, right, top, clipHeight, hovered) end
+    local whole = cancelHover and cancelsOperation(row)
+    local cancel = cancelHover and preview(list, "cancel", whole and row.item or action, nil, nil, whole)
+    list:drawRect(cancelX, y + 3, 24, row.height - 6, cancelHover and 0.4 or 0.15, 0.7, 0.3, 0.3)
+    list:drawTextureScaledAspect(list.cancelTexture, cancelX + 4, y + (row.height - 16) / 2, 16, 16,
+        cancel and (cancel.reason and 0.2 or 1) or 0.55, 1, 1, 1)
+    if list.dragging then
+        drawDrop(list, y, row, mouseRow)
+    elseif hovered and feedback then
+        row.tooltip = feedback
+    elseif toggleHover then
+        row.tooltip = hint(expanded and (batch and "collapse_batch_tip" or "collapse_tip")
+            or (batch and "expand_batch_tip" or "expand_tip"))
+    elseif cancelHover then
+        local key = whole and "cancel_operation_tip" or child and "cancel_step_tip" or "cancel_tip"
+        row.tooltip = hint(cancel.reason or key, cancel.details)
+    elseif move then
+        row.tooltip = hint(move.reason or (grouped and "group" or "drag_tip"), move.details)
+    elseif hovered then
+        local titleLine = expanded or row.header and list:getMouseY() < y + row.height / 2
+        local priority = row.operation and row.operation.toolkitPriorityReason
+        if priority and x < textX then row.tooltip = Toolkit.ActionQueueLabels.priorityWaiting(priority)
+        elseif hiddenTask and titleLine then row.tooltip = hiddenTask
+        elseif hiddenStep and description.details then row.tooltip = hiddenStep .. " <LINE> " .. description.details
+        elseif hiddenStep then row.tooltip = hiddenStep
+        elseif priority then row.tooltip = Toolkit.ActionQueueLabels.priorityWaiting(priority)
+        elseif not expanded then row.tooltip = description.details or hiddenTask end
     end
     return y + row.height
 end
@@ -717,7 +819,9 @@ function Panel:update(projectedPending)
             added.groupFirst, added.groupLast = nextRow.groupFirst, nextRow.groupLast
             added.index, added.task = index, nextRow.task
             added.neatPending, added.neatPendingIndex = nextRow.neatPending, nextRow.neatPendingIndex
-            if nextRow.header then added.height = self.list.itemheight + getTextManager():getFontHeight(UIFont.Small) + 2 end
+            if nextRow.header and not self.expanded[nextRow.operation] then
+                added.height = self.list.itemheight + getTextManager():getFontHeight(UIFont.Small) + 2
+            end
             height = height + added.height
             if nextRow.item == selected and nextRow.header == selectedHeader
                 and (nextRow.neatPending and nextRow.neatPending.entry or nil) == selectedPending then self.list.selected = index end

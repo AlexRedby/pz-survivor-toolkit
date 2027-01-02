@@ -55,6 +55,12 @@ Version labels come from component metadata. Parallel branches sometimes reused 
 
 ## PZ Survivor Toolkit
 
+### 0.2.256
+
+- Shortened action queue hints in English and Russian. Hover a control to see what it does. Blocked drops explain the restriction beside the queue, including when you point at a step inside a group.
+- Highlighted the current action and indented steps under their task. Expanded groups no longer repeat the current step. Hover a shortened name to read it in full.
+- Item transfer hints now identify your inventory and carried bags without showing missing translation keys.
+
 ### 0.2.255
 
 - Restore supported equipment moves in the action queue with ImmersiveSnow 0.7.0.

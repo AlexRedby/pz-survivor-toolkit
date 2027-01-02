@@ -559,7 +559,7 @@ local function instance(value, class)
     return value ~= nil and instanceof(value, class)
 end
 
-local function name(value)
+local function name(value, inventory)
     if instance(value, "InventoryItem") then return value:getDisplayName() end
     if instance(value, "IsoObject") then return ISWorldObjectContextMenu.getMoveableDisplayName(value) end
     if instance(value, "BaseVehicle") then
@@ -571,9 +571,15 @@ local function name(value)
     if instance(value, "BodyPart") then return BodyPartType.getDisplayName(value:getType()) end
     if instance(value, "IsoAnimal") then return value:getFullName() end
     if instance(value, "ItemContainer") then
+        if value == inventory then return getText("IGUI_InventoryTooltip") end
+        local bag = value:getContainingItem()
+        if bag then return bag:getDisplayName() end
         local parent = value:getParent()
+        if instance(parent, "IsoPlayer") and parent:getInventory() == value then
+            return getText("IGUI_InventoryTooltip")
+        end
         local objectName = parent and name(parent)
-        return objectName or getText("IGUI_ContainerTitle_" .. value:getType())
+        return objectName or getTextOrNull("IGUI_ContainerTitle_" .. value:getType())
     end
 end
 
@@ -661,7 +667,8 @@ local function details(action)
     local lines = {}
     local function add(text) if text then lines[#lines + 1] = text end end
     if action.Type == "ISInventoryTransferAction" or action.Type == "ISCartTransferAction" then
-        local source, destination = name(action.srcContainer), name(action.destContainer)
+        local inventory = action.character and action.character:getInventory()
+        local source, destination = name(action.srcContainer, inventory), name(action.destContainer, inventory)
         if source and destination then add(source .. " -> " .. destination) end
     elseif action.Type == "ISFluidTransferAction" then
         local source = name(action.sourceOwner or action.sourceFluidObject)

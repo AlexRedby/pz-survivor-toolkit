@@ -116,7 +116,7 @@ function base.onMouseDown(self,x,y)s.pressed=s.pressed+1;self.selected=self:rowA
 function base.onMouseMove(self,dx,dy)self.mouseoverselected=self:rowAt(self:getMouseX(),self:getMouseY())end
 function base.onMouseUp(self,x,y)s.released=s.released+1 end
 function base.onMouseUpOutside(self,x,y)s.outside=s.outside+1 end
-local chunk=assert(loadstring('local List,Toolkit,ISScrollingListBox,cancelsOperation,cancelRejected=...\n'..panel_handlers..'\nreturn List'))
+local chunk=assert(loadstring('local List,Toolkit,ISScrollingListBox,cancelsOperation,editRejected=...\n'..panel_handlers..'\nreturn List'))
 chunk(List,toolkit,base,function()return false end,function(self,row,reason)self.cancelFeedback=reason end)
 local function delegate(self,y,row,alternate)
  assert(self==list and type(y)=='number'and row.item,'draw delegation arguments changed')

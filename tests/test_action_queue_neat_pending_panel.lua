@@ -40,7 +40,8 @@ function W:removeFromUIManager() self.removed=true end
 function W:getX() return self.x end
 function W:getY() return self.y end
 ISCollapsableWindow=W;ISScrollingListBox=W
-UIFont={Small=1};getTextManager=function() return {getFontHeight=function() return 14 end} end
+UIFont={Small=1};getTextManager=function() return {getFontHeight=function() return 14 end,
+    MeasureStringX=function(_,_,text) return #text end} end
 getTexture=function(value) return value end
 getText=function(key,...) local args={...};for i,value in ipairs(args) do args[i]=tostring(value) end;return key..(#args>0 and ' '..table.concat(args,'|') or '') end
 Events={OnTickEvenPaused={Add=function() end}}
@@ -80,7 +81,13 @@ ActionQueuePolicy={evaluateCancel=forbidden,previewCancel=forbidden,previewMove=
 ActionQueue={moveReason=function() return nil end,move=function() nativeMoves=nativeMoves+1 end,
 isCraftPlanAction=function() return false end,isDeferredWorldAction=function() return false end,isCraftAction=function() return false end},
 ActionQueueBatch={isGrouped=function() return false end}}
-require=function(name) if name=='PZSurvivorToolkit/ActionQueueProjection' then return {capture=function(current,previous) return {native=true,count=#current.queue,stable=previous and previous.count==#current.queue} end} end end
+require=function(name)
+    if name=='PZSurvivorToolkit/ActionQueueProjection' then
+        return {capture=function(current,previous) return {native=true,count=#current.queue,stable=previous and previous.count==#current.queue} end}
+    elseif name=='PZSurvivorToolkit/UIStyle' then
+        return dofile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/'..name..'.lua')
+    end
+end
 assert(loadfile(ProjectRoot..'/PZSurvivorToolkit/42/media/lua/client/PZSurvivorToolkit/ActionQueuePanel.lua'))()
 local Panel=PZSurvivorToolkit.ActionQueuePanel
 Panel.refresh();local view=assert(windows[#windows]);view:update();local list=view.list
@@ -91,6 +98,16 @@ list.rects,list.texts,list.textures={},{},{}
 list.doDrawItem(list,0,list.items[1],false)
 assert(list.texts[1]:find('IGUI_PuttingInContainer: Hammer',1,true) and list.textures[2]=='Hammer-icon')
 assert(not list.texts[1]:find('%%') and not list.items[1].header,'pending work must not impersonate native progress/header')
+assert(not list.items[1].tooltip,'a fully readable return needs no hover text')
+list.mouseX=8;list.doDrawItem(list,0,list.items[1],false)
+assert(list.items[1].tooltip=='UI_PZSurvivorToolkit_queue_drag_tip')
+list.mouseX=list:cancelX()+8;list.doDrawItem(list,0,list.items[1],false)
+assert(list.items[1].tooltip=='UI_PZSurvivorToolkit_queue_return_keep Hammer|1|3','the pending cross keeps the item')
+local oldName=a.item.getDisplayName
+a.item.getDisplayName=function()return string.rep('Hammer ',60)end
+list.mouseX=100;list.doDrawItem(list,0,list.items[1],false)
+assert(list.texts[#list.texts]:sub(-3)=='...' and list.items[1].tooltip==a.item:getDisplayName())
+a.item.getDisplayName=oldName;list.mouseX=30
 a.destinationProof={outer={}}
 view:update();local nestedRows=list.items
 view:update();assert(list.items==nestedRows,'equivalent nested ancestry rebuilt unchanged rows')
@@ -118,6 +135,10 @@ local x,y=list:cancelX()+12,16
 list:onMouseDown(x,y);assert(list.pressedPendingReturn.entry==b.entry)
 pending[1]=pending[2];table.remove(pending,2)
 list:onMouseUp(x,y);assert(kept==0,'stale row must not cancel replacement')
+list.mouseX,list.mouseY=7,y
+list.doDrawItem(list,0,list.items[1],false)
+assert(list.items[1].tooltip=='UI_PZSurvivorToolkit_queue_return_unavailable',
+    'a failed return edit must remain visible even over the drag grip')
 view:update();list:onMouseDown(x,y);list:onMouseUp(x,y);assert(kept==1 and pending[1]==c)
 view:update();list.overScrollbar=true;list:onMouseDown(x,16);list:onMouseUp(x,16);assert(kept==1)
 list.overScrollbar=false;list:onMouseDown(30,16);assert(not list.dragPendingReturn,'a lone waiting return has no drag affordance');list:onMouseUpOutside(-1,-1);assert(not list.dragPendingReturn)

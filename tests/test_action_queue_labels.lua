@@ -37,7 +37,28 @@ for _, language in ipairs({'EN', 'RU'}) do
         local args = {...}
         return (text:gsub('%%(%d+)', function(index) return tostring(args[tonumber(index)] or '%' .. index) end))
     end
+    getTextOrNull = function(key) return translations[key] end
     local e = expected[language]
+    for _, suffix in ipairs({'expand_tip','collapse_tip','expand_batch_tip','collapse_batch_tip',
+        'drag_tip','group','cancel_tip','cancel_step_tip','cancel_operation_tip'}) do
+        local text = assert(getTextOrNull('UI_PZSurvivorToolkit_queue_' .. suffix))
+        assert(not text:find('%%[1-9]') and not text:find('<LINE>', 1, true),
+            language .. ': action controls must have standalone hints')
+    end
+    local function container(bag)
+        return {class='ItemContainer', getType=function()return 'none' end, getParent=function()end,
+            getContainingItem=function()return bag end}
+    end
+    local inventory, pack = container(), container(item('Hiking pack'))
+    local transfer = {Type='ISInventoryTransferAction',character={getInventory=function()return inventory end},
+        srcContainer=inventory,destContainer=pack}
+    local inventoryTitle = getText('IGUI_InventoryTooltip')
+    assert(labels.describe(transfer).details == inventoryTitle .. ' -> Hiking pack',
+        'return route must identify the carried bag and the main inventory')
+    transfer.srcContainer,transfer.destContainer=pack,inventory
+    assert(labels.describe(transfer).details == 'Hiking pack -> ' .. inventoryTitle)
+    transfer.srcContainer=container()
+    assert(not labels.describe(transfer).details,'do not leak the missing container translation key')
     local blocker = {Type = 'MyModAction'}
     local details = labels.decisionDetails({reason = 'edit_unknown', blocker = blocker})
     assert(details == getText('UI_PZSurvivorToolkit_queue_blocked_by', e.unknown),
